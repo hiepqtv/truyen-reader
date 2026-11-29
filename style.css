@@ -188,3 +188,18 @@ body.light #reader{background:var(--bg)}
   height:auto!important;
 }
 #readerText{height:100%!important}
+
+/* v11: tighten paragraph flow, maximize reading area without overlapping iOS controls. */
+#readerText p{
+  margin-top:0!important;
+  margin-bottom:.48em!important;
+  padding:0!important;
+  break-before:auto!important;
+  break-after:auto!important;
+  break-inside:auto!important;
+  -webkit-column-break-inside:auto!important;
+  orphans:1!important;
+  widows:1!important;
+}
+#readerText{column-fill:auto!important}
+#readArea{bottom:max(4px, env(safe-area-inset-bottom, 0px))!important}
