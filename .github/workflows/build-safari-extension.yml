@@ -16,6 +16,8 @@ jobs:
         run: |
           node --check safari-extension/source.js
           node --check safari-extension/reader-bridge.js
+          node --check safari-extension/background.js
+          python3 -m py_compile ios/patch_generated.py
           python3 -m json.tool safari-extension/manifest.json >/dev/null
       - name: Generate iOS Safari Extension Xcode project
         run: |
@@ -42,6 +44,9 @@ jobs:
             --no-open \
             --no-prompt
           find build/generated -name '*.xcodeproj' -print
+      - name: Integrate full-screen native reader and Safari bridge
+        run: |
+          python3 ios/patch_generated.py build/generated
       - name: Build unsigned containing app and embedded appex
         run: |
           set -euo pipefail
@@ -72,6 +77,12 @@ jobs:
           test -n "$APP"
           test -d "$APP/PlugIns"
           find "$APP/PlugIns" -maxdepth 1 -name '*.appex' -type d | grep -q .
+          # Register native deep link after the unsigned build, before ESign.
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes array' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0 dict' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLName string com.hiepqtv.truyenreader' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes array' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string truyenreader' "$APP/Info.plist"
           cp -R "$APP" build/ipa/Payload/
           cd build/ipa
           zip -q -r -y TruyenReaderSafari-unsigned.ipa Payload
