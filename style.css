@@ -150,3 +150,24 @@ body.light #reader{background:var(--bg)}
  #reader{height:100dvh}
  #readArea{bottom:max(10px,calc(env(safe-area-inset-bottom,0px) + 8px))}
 }
+
+/* v9: use actual visual viewport and allow paragraphs to flow between pages. */
+#reader {
+  height: var(--reader-visible-height, 100dvh) !important;
+  max-height: none;
+}
+#readArea {
+  top: max(108px, calc(env(safe-area-inset-top, 0px) + 52px));
+  bottom: max(7px, env(safe-area-inset-bottom, 0px));
+}
+#readerText {
+  height: 100%;
+  column-fill: auto !important;
+}
+#readerText p {
+  break-inside: auto !important;
+  -webkit-column-break-inside: auto !important;
+  orphans: 1 !important;
+  widows: 1 !important;
+  margin-bottom: .7em;
+}
