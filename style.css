@@ -203,3 +203,7 @@ body.light #reader{background:var(--bg)}
 }
 #readerText{column-fill:auto!important}
 #readArea{bottom:max(4px, env(safe-area-inset-bottom, 0px))!important}
+
+/* v12: reclaim enough vertical room for roughly one more reading line. */
+#readArea{bottom:2px!important;top:max(103px,calc(env(safe-area-inset-top,0px) + 48px))!important}
+#readerText p{margin-bottom:.40em!important}
