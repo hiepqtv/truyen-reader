@@ -7,7 +7,7 @@
   const SITE=/^(www\.)?webtruyendich\.com$/;
   const SELECTORS=['.chapter-content','#chapter-content','[class*="chapterContent"]','.reading-content','.novel-content','.prose','article','main'];
   let lastFingerprint='',busy=false,autoOpen=false,observer,debounce;
-  let panel,action,status,autoBox;
+  let panel,action,status,autoBox,readyPacket=null;
 
   function nextLink(){
     const links=[...document.querySelectorAll('a[href]')];
@@ -36,14 +36,31 @@
     return {url:location.href,title:document.title.slice(0,180),chapter:chapter.trim().slice(0,180),body:best,nextUrl:nextLink()};
   }
   function label(text){if(status)status.textContent=text}
+  async function prepareChapter(packet){
+    if(!packet)return false;
+    try{
+      await api.storage.local.set({pendingChapter:packet});
+      readyPacket=packet;
+      action.href=READER;
+      action.style.opacity='1';
+      label('Sẵn sàng: '+packet.body.length+' ký tự. Chạm để mở Truyện Reader.');
+      return true;
+    }catch(e){
+      readyPacket=null;
+      label('Không thể lưu chương: '+e.message);
+      return false;
+    }
+  }
   async function sendChapter(openReader){
     if(busy)return;busy=true;
     try{
       const packet=extract();
       if(!packet){label('Chưa tìm thấy bản dịch. Chờ trang tải xong rồi thử lại.');return}
-      await api.storage.local.set({pendingChapter:packet});
-      label('Đã lấy '+packet.body.length+' ký tự'+(packet.nextUrl?' · có chương tiếp':''));
-      if(openReader){observer?.disconnect();location.assign(READER)}
+      const saved=await prepareChapter(packet);
+      if(saved&&openReader){
+        // Automatic navigation may be denied by Safari; manual anchor remains available.
+        location.href=READER;
+      }
     }catch(e){label('Lỗi lấy chương: '+e.message)}
     finally{busy=false}
   }
@@ -51,9 +68,13 @@
     try{const s=await api.storage.local.get('autoOpen');autoOpen=!!s.autoOpen}catch{}
     panel=document.createElement('div');panel.id='tr-reader-tool';
     panel.style.cssText='position:fixed;z-index:2147483647;right:12px;bottom:16px;background:#151515;color:white;border:1px solid #b99b62;border-radius:12px;padding:10px;max-width:280px;box-shadow:0 3px 15px #0009;font:14px -apple-system,sans-serif';
-    action=document.createElement('button');action.textContent='📖 Đọc bằng Truyện Reader';action.type='button';
-    action.style.cssText='border:0;border-radius:7px;background:#ad905c;color:#111;padding:9px 12px;font-weight:600;width:100%';
-    action.addEventListener('click',()=>sendChapter(true));
+    action=document.createElement('a');action.textContent='📖 Đọc bằng Truyện Reader';action.href=READER;
+    action.style.cssText='display:block;text-align:center;text-decoration:none;border:0;border-radius:7px;background:#ad905c;color:#111;padding:9px 12px;font-weight:600;box-sizing:border-box;width:100%';
+    action.addEventListener('click',event=>{
+      if(readyPacket?.url===location.href)return; // native anchor navigation: reliable on iPhone
+      event.preventDefault();
+      sendChapter(true);
+    });
     const row=document.createElement('label');row.style.cssText='display:flex;align-items:center;gap:6px;font-size:12px;margin-top:9px;color:#eee';
     autoBox=document.createElement('input');autoBox.type='checkbox';autoBox.checked=autoOpen;row.append(autoBox,document.createTextNode('Tự lấy chương khi mở trang'));
     autoBox.addEventListener('change',async()=>{autoOpen=autoBox.checked;await api.storage.local.set({autoOpen});if(autoOpen)inspect()});
@@ -68,7 +89,7 @@
     const fingerprint=p.url+'|'+p.body.length+'|'+p.body.slice(-100);
     if(lastFingerprint===fingerprint)return;lastFingerprint=fingerprint;
     label('Đã tìm thấy chương: '+p.body.length+' ký tự');
-    if(autoOpen)sendChapter(true);
+    if(autoOpen)sendChapter(true);else prepareChapter(p);
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initial,{once:true});else initial();
 })();
