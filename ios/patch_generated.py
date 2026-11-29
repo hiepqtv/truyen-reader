@@ -69,5 +69,35 @@ for storyboard in storyboards:
         tree.write(storyboard, encoding="utf-8", xml_declaration=True)
 if fixed_controllers != 1:
     sys.exit(f"Expected exactly one generated ViewController storyboard scene, found {fixed_controllers}")
+
+# Handle deep links in SceneDelegate. iOS 13+ scene lifecycle does not
+# necessarily forward URL opens to AppDelegate. The generated template uses a
+# SceneDelegate; fail loudly if its shape changes.
+scene_files = list(root.rglob("SceneDelegate.swift"))
+if len(scene_files) != 1:
+    sys.exit(f"Expected one SceneDelegate.swift for deep link routing, got {len(scene_files)}")
+scene_file = scene_files[0]
+scene = scene_file.read_text()
+if "class SceneDelegate" not in scene or "willConnectTo session:" not in scene:
+    sys.exit("Unknown SceneDelegate layout; cannot wire chapter deep link safely")
+if "func scene(_ scene: UIScene, openURLContexts" in scene:
+    sys.exit("SceneDelegate already implements URL contexts; inspect before editing")
+start = re.search(r"func scene\(\s*_ scene: UIScene,\s*willConnectTo session: UISceneSession,\s*options connectionOptions: UIScene\.ConnectionOptions\s*\)\s*\{", scene)
+if start is None:
+    sys.exit("Could not locate scene willConnect method")
+scene = (scene[:start.end()] +
+         "\n        ReaderIncomingLink.accept(connectionOptions.urlContexts.first?.url)" +
+         scene[start.end():])
+end = scene.rfind("}")
+if end == -1:
+    sys.exit("Missing SceneDelegate closing brace")
+scene = scene[:end] + """
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        ReaderIncomingLink.accept(URLContexts.first?.url)
+    }
+""" + scene[end:]
+scene_file.write_text(scene)
+print("Patched SceneDelegate for cold and warm deep links")
+
 print("Removed template storyboard bindings to prevent launch-time KVC crash")
 print("Patched generated Swift handlers and App Group entitlements; configurations:", count)
