@@ -24,7 +24,17 @@ function paginate(){if($('reader').classList.contains('hidden'))return;syncReade
 // scrollWidth is computed for all horizontally flowed columns in the fixed-height container.
 const fullWidth=host.scrollWidth;pages=Math.max(1,Math.ceil((fullWidth+1)/stride));setPage(Math.min(page,pages-1),false)}
 function setPage(n,persist=true){const b=active();if(!b)return;page=Math.max(0,Math.min(pages-1,n));const w=$('readArea').getBoundingClientRect().width;$('readerText').scrollLeft=page*w;if(persist){b.position=page;save()}}
-function next(){if(page<pages-1){setPage(page+1);return}const b=active();if(!b)return;if(b.url&&confirm('Đã đọc hết chương này. Mở Web Truyện Dịch để chọn chương tiếp theo, sau đó dùng Chia sẻ → Lấy chương?')){openOriginal(b.url)}else if(!b.url){alert('Đã đọc hết chương. Hãy mở Web Truyện Dịch và nhập chương tiếp theo.')}}function previous(){if(page>0)setPage(page-1)}function menu(showMenu){$('readerMenu').classList.toggle('hidden',!showMenu)}
+function chapterNumber(chapter){const m=String(chapter||'').match(/Chương\\s*(\\d+)/i);return m?Number(m[1]):null}
+function next(){if(page<pages-1){setPage(page+1);return}const b=active();if(!b)return;
+  const number=chapterNumber(b.chapter);
+  const cached=Object.entries(b.chapterCache||{}).map(([url,c])=>({url,...c})).find(c=>number!==null&&chapterNumber(c.chapter)===number+1&&typeof c.body==='string'&&c.body.trim());
+  if(cached){b.chapterCache[b.url]={chapter:b.chapter,body:b.body};b.url=cached.url;b.chapter=cached.chapter;b.body=cached.body;b.position=0;save();$('readerCaption').textContent=b.chapter;page=0;paginate();setPage(0);return}
+  // A web page behind Cloudflare cannot be fetched across origins or parsed from this PWA.
+  // Only follow an explicitly saved, verified next-chapter link; never guess the slug.
+  if(b.nextUrl){try{const u=new URL(b.nextUrl);if(u.protocol==='https:'&&['webtruyendich.com','www.webtruyendich.com'].includes(u.hostname)){openOriginal(u.href);return}}catch{}}
+  if(b.url){openOriginal(b.url);return}
+  alert('Đã hết nội dung đã lưu. Chưa có liên kết chương tiếp theo.')}
+function previous(){if(page>0)setPage(page-1)}function menu(showMenu){$('readerMenu').classList.toggle('hidden',!showMenu)}
 const FONT_DB='reader-personal-font-v1';
 function fontDatabase(){return new Promise((resolve,reject)=>{const req=indexedDB.open(FONT_DB,1);req.onupgradeneeded=()=>req.result.createObjectStore('fonts');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
 async function savePersonalFont(file){const db=await fontDatabase();await new Promise((resolve,reject)=>{const tx=db.transaction('fonts','readwrite');tx.objectStore('fonts').put(file,'Bookerly');tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});db.close();await loadPersonalFont()}
