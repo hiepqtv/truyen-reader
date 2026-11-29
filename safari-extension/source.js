@@ -39,11 +39,18 @@
   async function prepareChapter(packet){
     if(!packet)return false;
     try{
+      // Save in both places: Safari storage for fallback and native App Group
+      // so the full-screen iOS container can import the chapter.
       await api.storage.local.set({pendingChapter:packet});
+      let nativeOK=false;
+      try {
+        const response=await api.runtime.sendMessage({type:'STORE_NATIVE',packet});
+        nativeOK=response?.ok===true;
+      } catch(e) { console.warn('Native bridge unavailable',e); }
       readyPacket=packet;
-      action.href=READER;
+      action.href=nativeOK?'truyenreader://open':READER;
       action.style.opacity='1';
-      label('Sẵn sàng: '+packet.body.length+' ký tự. Chạm để mở Truyện Reader.');
+      label((nativeOK?'Sẵn sàng mở ứng dụng iOS: ':'Chỉ mở được bản Safari: ')+packet.body.length+' ký tự.');
       return true;
     }catch(e){
       readyPacket=null;
@@ -59,7 +66,7 @@
       const saved=await prepareChapter(packet);
       if(saved&&openReader){
         // Automatic navigation may be denied by Safari; manual anchor remains available.
-        location.href=READER;
+        location.href=action.href;
       }
     }catch(e){label('Lỗi lấy chương: '+e.message)}
     finally{busy=false}
