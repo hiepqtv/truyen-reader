@@ -28,6 +28,47 @@
     }
     return null;
   }
+  function coverFromPage(doc,base){
+    // Prefer explicit book-cover elements. OG image alone may be the site's logo.
+    const selectors=['.book-cover img','.novel-cover img','.story-cover img',
+      '[class*="book-cover"] img','[class*="novel-cover"] img',
+      'img[alt*="bìa"]','img[alt*="Bìa"]'];
+    for(const selector of selectors){
+      const img=doc.querySelector(selector);
+      const raw=img?.getAttribute('data-src')||img?.getAttribute('src');
+      if(!raw)continue;
+      try{
+        const url=new URL(raw,base);
+        if(url.protocol==='https:'&&url.href.length<2048)return url.href;
+      }catch{}
+    }
+    const meta=doc.querySelector('meta[property="og:image"],meta[name="twitter:image"]');
+    if(meta){
+      try{
+        const url=new URL(meta.content,base);
+        if(url.protocol==='https:'&&url.href.length<2048&&
+           /cover|book|novel|truyen|bia|poster/i.test(url.pathname)&&
+           !/logo|default|placeholder|avatar/i.test(url.pathname))return url.href;
+      }catch{}
+    }
+    return null;
+  }
+  async function enrichCover(packet){
+    if(!packet||packet.coverUrl)return packet;
+    // The book landing page is same-origin and may expose its real cover.
+    // Never block reading if it is protected or missing.
+    try{
+      const path=new URL(packet.url).pathname;
+      const slug=path.split('/')[2];
+      if(!slug)return packet;
+      const detailUrl=new URL('/truyen/'+slug,location.origin);
+      const response=await fetch(detailUrl.href,{credentials:'same-origin',signal:AbortSignal.timeout(3500)});
+      if(!response.ok)return packet;
+      const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+      packet.coverUrl=coverFromPage(doc,detailUrl.href)||null;
+    }catch{}
+    return packet;
+  }
   function extract(){
     const heading=document.querySelector('h1')?.innerText?.trim()||document.title;
     if(!/chương\s*\d+/i.test(heading+' '+location.pathname))return null;
@@ -44,7 +85,7 @@
     }
     if(best.length<450)return null;
     const chapter=(heading.match(/Chương\s*\d+[^\n|–-]*/i)||[])[0]||heading;
-    return {url:location.href,title:document.title.slice(0,180),chapter:chapter.trim().slice(0,180),body:best,nextUrl:nextLink(),prevUrl:previousLink()};
+    return {url:location.href,title:document.title.slice(0,180),chapter:chapter.trim().slice(0,180),body:best,nextUrl:nextLink(),prevUrl:previousLink(),coverUrl:coverFromPage(document,location.href)};
   }
   function label(text){if(status)status.textContent=text}
   function nativeChapterLink(packet){
@@ -65,6 +106,7 @@
     try{
       // Save in both places: Safari storage for fallback and native App Group
       // so the full-screen iOS container can import the chapter.
+      await enrichCover(packet);
       await api.storage.local.set({pendingChapter:packet});
       let nativeOK=false;
       try {
