@@ -58,3 +58,30 @@ body.light #reader{background:var(--bg)}
 @supports (height:100dvh){
   .screen{min-height:0;height:100dvh}
 }
+
+/* Reader viewport correction v7: reserve iPhone status bar, use actual visible height. */
+#reader{
+  position:fixed;
+  top:0;
+  right:0;
+  bottom:auto;
+  left:0;
+  height:var(--reader-visible-height, 100dvh);
+  max-height:100dvh;
+  background:var(--bg);
+}
+#readArea{
+  top:max(66px, calc(env(safe-area-inset-top, 0px) + 16px));
+  bottom:38px;
+  left:0;
+  right:0;
+}
+#readerFooter{
+  bottom:10px;
+  height:20px;
+}
+#readerText{top:0;bottom:0;height:100%}
+@media (display-mode:standalone){
+  #readArea{top:max(66px, calc(env(safe-area-inset-top, 0px) + 16px));bottom:max(38px, calc(env(safe-area-inset-bottom, 0px) + 25px))}
+  #readerFooter{bottom:max(10px, env(safe-area-inset-bottom, 0px))}
+}
