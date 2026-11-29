@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Patch Xcode-generated Safari Web Extension project for the full-screen reader.
+
+Fails closed when converter output changes. Works on GitHub macOS runner.
+"""
+from pathlib import Path
+import json
+import re
+import sys
+
+root = Path(sys.argv[1]).resolve()
+project = next(iter(root.rglob("*.xcodeproj")), None)
+if project is None:
+    sys.exit("No generated xcodeproj found")
+pbx = project / "project.pbxproj"
+source = pbx.read_text()
+app_sources = list(root.rglob("ViewController.swift"))
+extension_sources = list(root.rglob("SafariWebExtensionHandler.swift"))
+if len(app_sources) != 1 or len(extension_sources) != 1:
+    sys.exit(f"Expected one ViewController and one extension handler; got {app_sources} {extension_sources}")
+repo = Path(__file__).resolve().parents[1]
+app_sources[0].write_text((repo / "ios/ReaderViewController.swift").read_text())
+extension_sources[0].write_text((repo / "ios/SafariWebExtensionHandler.swift").read_text())
+
+# The App Group entitlement must match an actual provisioning profile for BOTH
+# the app and extension when signed. Unsigned CI compilation does not need it.
+group_id = "group.com.hiepqtv.truyenreader"
+entitlements = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>com.apple.security.application-groups</key>
+  <array><string>group.com.hiepqtv.truyenreader</string></array>
+</dict></plist>
+"""
+ent_path = root / "TruyenReaderShared.entitlements"
+ent_path.write_text(entitlements)
+# Add signing entitlement setting to each target build config containing a bundle ID.
+pattern = re.compile(r"(?m)^(\s*)(PRODUCT_BUNDLE_IDENTIFIER\s*=\s*[^;]+;)")
+count = 0
+def configure(match):
+    global count
+    count += 1
+    return (match.group(1) + "CODE_SIGN_ENTITLEMENTS = " + str(ent_path) + ";\n" +
+            match.group(1) + match.group(2))
+source = pattern.sub(configure, source)
+if count < 2:
+    sys.exit("No app/extension build settings found for App Group entitlements")
+pbx.write_text(source)
+print("Patched generated Swift handlers and App Group entitlements; configurations:", count)
