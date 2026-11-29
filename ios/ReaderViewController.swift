@@ -21,7 +21,7 @@ enum ReaderIncomingLink {
     }
 }
 
-final class ViewController: UIViewController, WKNavigationDelegate {
+final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private let groupID = "group.com.hiepqtv.truyenreader"
     private let chapterURL = URL(string: "https://hiepqtv.github.io/truyen-reader/")!
     private var reader: WKWebView!
@@ -37,6 +37,7 @@ final class ViewController: UIViewController, WKNavigationDelegate {
         let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
         reader = web
         web.navigationDelegate = self
+        web.uiDelegate = self
         web.isOpaque = false
         web.backgroundColor = .black
         web.scrollView.backgroundColor = .black
@@ -54,6 +55,19 @@ final class ViewController: UIViewController, WKNavigationDelegate {
                                                name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(importPending),
                                                name: Notification.Name("TRChapterLinkReceived"), object: nil)
+    }
+
+    // The PWA uses window.open(...) for "Đọc trên website".
+    // A standalone WKWebView ignores target=_blank unless its UI delegate handles it.
+    func webView(_ webView: WKWebView,
+                 createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction,
+                 windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = navigationAction.request.url, url.scheme == "https",
+           ["webtruyendich.com", "www.webtruyendich.com"].contains(url.host ?? "") {
+            UIApplication.shared.open(url)
+        }
+        return nil
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
