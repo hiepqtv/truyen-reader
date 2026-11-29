@@ -1,0 +1,86 @@
+import UIKit
+import WebKit
+
+// Container app: full-screen Kindle-style reader. No Safari address bar.
+// The existing PWA renderer is reused in a dedicated WKWebView; its storage is
+// independent from Safari and persists across app launches.
+final class ViewController: UIViewController, WKNavigationDelegate {
+    private let groupID = "group.com.hiepqtv.truyenreader"
+    private let chapterURL = URL(string: "https://hiepqtv.github.io/truyen-reader/")!
+    private var reader: WKWebView!
+    private var lastImported = ""
+    private var ready = false
+
+    override var prefersStatusBarHidden: Bool { true }
+    override var prefersHomeIndicatorAutoHidden: Bool { true }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        reader = web
+        web.navigationDelegate = self
+        web.isOpaque = false
+        web.backgroundColor = .black
+        web.scrollView.backgroundColor = .black
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(web)
+        NSLayoutConstraint.activate([
+            web.topAnchor.constraint(equalTo: view.topAnchor),
+            web.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            web.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        ])
+        web.load(URLRequest(url: chapterURL))
+        NotificationCenter.default.addObserver(self, selector: #selector(importPending),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView.url?.host == chapterURL.host else { return }
+        ready = true
+        importPending()
+    }
+
+    @objc private func importPending() {
+        guard ready, let defaults = UserDefaults(suiteName: groupID),
+              let packet = defaults.dictionary(forKey: "pendingChapter"),
+              let original = packet["url"] as? String,
+              let text = packet["body"] as? String,
+              text.count >= 100, text.count <= 200_000,
+              let source = URL(string: original),
+              source.scheme == "https",
+              ["webtruyendich.com", "www.webtruyendich.com"].contains(source.host ?? "") else { return }
+        // Base64-encode the JSON so chapter text cannot escape JavaScript source.
+        guard let data = try? JSONSerialization.data(withJSONObject: packet),
+              let key = packet["chapter"] as? String else { return }
+        let fingerprint = original + "|" + key + "|" + String(data.count)
+        if fingerprint == lastImported { return }
+        lastImported = fingerprint
+        let b64 = data.base64EncodedString()
+        // Reuses the PWA's existing, validated #import handler.
+        let js = """
+        (() => {
+          try {
+            const bin = atob('\(b64)');
+            const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+            const packet = JSON.parse(new TextDecoder().decode(bytes));
+            window.postMessage({ type:'TR_EXTENSION_CHAPTER', payload:packet }, location.origin);
+            return true;
+          } catch (e) { return String(e); }
+        })();
+        """
+        reader.evaluateJavaScript(js) { [weak self] result, error in
+            if error != nil || (result as? Bool) != true {
+                self?.lastImported = ""
+                return
+            }
+            // Do not clear before the page imports: the shared packet may be
+            // intentionally replayed after a temporary page-load failure.
+            // A later export replaces it. Keep it for offline recovery.
+        }
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+}
