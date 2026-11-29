@@ -46,4 +46,28 @@ source = pattern.sub(configure, source)
 if count < 2:
     sys.exit("No app/extension build settings found for App Group entitlements")
 pbx.write_text(source)
+# Remove storyboard outlet/action connections from the generated template.
+# The replacement ViewController creates its own WKWebView and has no template
+# IBOutlets. Old <outlet property="textView" ...> would trigger
+# NSUnknownKeyException during storyboard unarchiving on app launch.
+import xml.etree.ElementTree as ET
+storyboards = list(root.rglob("*.storyboard"))
+if not storyboards:
+    sys.exit("Missing generated Main.storyboard; cannot verify safe launch")
+fixed_controllers = 0
+for storyboard in storyboards:
+    tree = ET.parse(storyboard)
+    changed = False
+    for controller in tree.iter("viewController"):
+        if controller.attrib.get("customClass") != "ViewController":
+            continue
+        fixed_controllers += 1
+        for connections in list(controller.findall("connections")):
+            controller.remove(connections)
+            changed = True
+    if changed:
+        tree.write(storyboard, encoding="utf-8", xml_declaration=True)
+if fixed_controllers != 1:
+    sys.exit(f"Expected exactly one generated ViewController storyboard scene, found {fixed_controllers}")
+print("Removed template storyboard bindings to prevent launch-time KVC crash")
 print("Patched generated Swift handlers and App Group entitlements; configurations:", count)
