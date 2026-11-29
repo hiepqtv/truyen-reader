@@ -19,7 +19,7 @@
   }
   function previousLink(){
     const links=[...document.querySelectorAll('a[href]')];
-    const candidates=links.filter(a=>/chương\\s*(trước|trở về)|previous\\s*chapter|prev\\s*chapter/i.test(a.textContent||'')||a.rel==='prev');
+    const candidates=links.filter(a=>/chương\s*(trước|trở về)|previous\s*chapter|prev\s*chapter/i.test(a.textContent||'')||a.rel==='prev');
     for(const a of candidates){
       try{
         const u=new URL(a.href);
