@@ -117,7 +117,7 @@
       const direct=nativeChapterLink(packet);
       action.href=direct||(nativeOK?'truyenreader://open':READER);
       action.style.opacity='1';
-      label((direct?'Có thể chuyển trực tiếp vào ứng dụng: ':nativeOK?'Sẵn sàng qua App Group: ':'Chưa thể chuyển vào app, mở Safari: ')+packet.body.length+' ký tự.');
+      label((direct?'Đã sẵn sàng để bấm Đọc: ':nativeOK?'Đã chuẩn bị qua App Group: ':'Đã lưu, có thể mở Safari: ')+packet.body.length+' ký tự.');
       return true;
     }catch(e){
       readyPacket=null;
@@ -139,9 +139,10 @@
     finally{busy=false}
   }
   function syncAutoUI(){
-    // Auto mode requires only the iOS system confirmation. Hide the manual
-    // launch button so the user is not offered two separate open actions.
-    if(action)action.style.display=autoOpen?'none':'block';
+    // Auto only captures a chapter in the background. Opening a different
+    // iOS app always requires the reader to tap once deliberately.
+    if(action)action.style.display='block';
+    if(autoBox)autoBox.checked=autoOpen;
   }
   async function initial(){
     try{const s=await api.storage.local.get('autoOpen');autoOpen=!!s.autoOpen}catch{}
@@ -155,7 +156,7 @@
       sendChapter(true);
     });
     const row=document.createElement('label');row.style.cssText='display:flex;align-items:center;gap:6px;font-size:12px;margin-top:9px;color:#eee';
-    autoBox=document.createElement('input');autoBox.type='checkbox';autoBox.checked=autoOpen;row.append(autoBox,document.createTextNode('Tự lấy chương khi mở trang'));
+    autoBox=document.createElement('input');autoBox.type='checkbox';autoBox.checked=autoOpen;row.append(autoBox,document.createTextNode('Tự chuẩn bị chương (không tự mở app)'));
     autoBox.addEventListener('change',async()=>{autoOpen=autoBox.checked;syncAutoUI();await api.storage.local.set({autoOpen});if(autoOpen){lastFingerprint='';inspect()}});
     status=document.createElement('div');status.style.cssText='font-size:11px;color:#c0c0c0;margin-top:7px;line-height:1.4';status.textContent='Chỉ lấy nội dung đã hiển thị sau khi xác minh.';
     panel.append(action,row,status);document.body.append(panel);syncAutoUI();
@@ -168,7 +169,8 @@
     const fingerprint=p.url+'|'+p.body.length+'|'+p.body.slice(-100);
     if(lastFingerprint===fingerprint)return;lastFingerprint=fingerprint;
     label('Đã tìm thấy chương: '+p.body.length+' ký tự');
-    if(autoOpen)sendChapter(true);else prepareChapter(p);
+    // Never deep-link from page load or MutationObserver: prevents surprise iOS prompts.
+    prepareChapter(p);
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initial,{once:true});else initial();
 })();
