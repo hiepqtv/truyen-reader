@@ -17,6 +17,17 @@
     }
     return null;
   }
+  function previousLink(){
+    const links=[...document.querySelectorAll('a[href]')];
+    const candidates=links.filter(a=>/chương\\s*(trước|trở về)|previous\\s*chapter|prev\\s*chapter/i.test(a.textContent||'')||a.rel==='prev');
+    for(const a of candidates){
+      try{
+        const u=new URL(a.href);
+        if(u.protocol==='https:'&&SITE.test(u.hostname)&&u.pathname.startsWith('/truyen/')&&u.href!==location.href)return u.href;
+      }catch{}
+    }
+    return null;
+  }
   function extract(){
     const heading=document.querySelector('h1')?.innerText?.trim()||document.title;
     if(!/chương\s*\d+/i.test(heading+' '+location.pathname))return null;
@@ -33,7 +44,7 @@
     }
     if(best.length<450)return null;
     const chapter=(heading.match(/Chương\s*\d+[^\n|–-]*/i)||[])[0]||heading;
-    return {url:location.href,title:document.title.slice(0,180),chapter:chapter.trim().slice(0,180),body:best,nextUrl:nextLink()};
+    return {url:location.href,title:document.title.slice(0,180),chapter:chapter.trim().slice(0,180),body:best,nextUrl:nextLink(),prevUrl:previousLink()};
   }
   function label(text){if(status)status.textContent=text}
   function nativeChapterLink(packet){
