@@ -301,3 +301,13 @@ body.light #reader{background:var(--bg)}
   height:100%!important;
   max-height:100%!important;
 }
+
+/* v27: neutral white-and-black reading theme in addition to dark and sepia.
+   Restricted to reading surface; library retains its own dark palette. */
+body.white{--bg:#e4e3e0;--fg:#111111;--muted:#555555}
+body.white #reader{background:var(--bg)!important;color:var(--fg)}
+body.white #readerHeader{background:var(--bg);color:#444}
+body.white #readerHeader button{color:#444}
+body.white #readerMenu{background:#ecebea;color:#161616}
+body.white #readerMenu .controls button{border-color:#9c9c9c}
+body.white .reader-progress-control{background:rgba(0,0,0,.06)}
