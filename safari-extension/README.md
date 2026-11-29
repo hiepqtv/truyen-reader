@@ -31,3 +31,9 @@ Tài liệu: https://developer.apple.com/documentation/safariservices/packaging-
 - Tự động chuyển trang chỉ hoạt động khi người dùng đã mở trang chương và bản dịch đã hiện; không tự vượt Cloudflare, không thu thập hàng loạt.
 - Web app/PWA không thể tự kích hoạt mã extension nếu extension chưa cài trên iPhone.
 - Nên kiểm thử với chương 1691 → 1692 trước khi bật chế độ tự động.
+
+## v0.3 – Sửa lỗi bấm nút không rời Web Truyện Dịch
+
+Khi chương được phát hiện, extension tự lưu gói nội dung trước. Nút **Đọc bằng Truyện Reader** giờ là liên kết HTML trực tiếp (không dựa hoàn toàn vào điều hướng JavaScript bất đồng bộ). Nếu tự động điều hướng bị Safari chặn, người dùng vẫn có thể chạm nút. Cần build và ký lại IPA để nhận code extension mới; cập nhật PWA qua GitHub Pages không thể thay code đã đóng gói trong Safari Extension.
+
+Chú ý: nút mở Truyện Reader **trong tab Safari**, không thể ép iOS tự mở phiên bản PWA đã cài vào màn hình chính. Dữ liệu localStorage của hai môi trường có thể khác nhau.
