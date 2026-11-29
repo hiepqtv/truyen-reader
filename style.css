@@ -8,7 +8,7 @@
 .clipboard-box{margin:5px 16px 15px;background:#1c1c1c;border:1px solid #46413a;padding:14px;border-radius:12px}.clipboard-box label{font-size:13px;line-height:1.5}.clipboard-box textarea{display:block;width:100%;background:#111;color:#fafafa;border:1px solid #555;border-radius:8px;margin:10px 0;padding:10px;min-height:90px;font-size:13px}.library-tools>button{border-radius:9px;padding:10px}
 
 /* Kindle-style fullscreen reading: font is loaded privately from the user's Files app. */
-:root{--reader-size:27px;--reader-line:1.52;--reader-font:'ReaderBookerly','Literata','Iowan Old Style',Georgia,serif;--bg:#000;--fg:#f5f4f1}
+:root{--reader-size:22px;--reader-line:1.5;--reader-font:'ReaderBookerly','Literata','Iowan Old Style',Georgia,serif;--bg:#000;--fg:#f5f4f1}
 #reader{background:#000}
 #readArea{top:calc(env(safe-area-inset-top) + 30px);bottom:calc(env(safe-area-inset-bottom) + 27px)}
 .reader-head{height:24px;background:#000;color:#9f9f9f;opacity:.6;font-size:10px}
