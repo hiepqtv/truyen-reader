@@ -1,0 +1,73 @@
+name: Build Safari Extension IPA (unsigned)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate extension sources
+        run: |
+          node --check safari-extension/source.js
+          node --check safari-extension/reader-bridge.js
+          python3 -m json.tool safari-extension/manifest.json >/dev/null
+      - name: Generate iOS Safari Extension Xcode project
+        run: |
+          set -euo pipefail
+          mkdir -p build/generated
+          xcrun safari-web-extension-packager safari-extension \
+            --ios-only \
+            --app-name TruyenReaderSafari \
+            --bundle-identifier com.hiepqtv.truyenreader.safari \
+            --swift \
+            --copy-resources \
+            --project-location "$PWD/build/generated" \
+            --no-open \
+            --no-prompt
+          find build/generated -name '*.xcodeproj' -print
+      - name: Build unsigned containing app and embedded appex
+        run: |
+          set -euo pipefail
+          PROJECT="$(find "$PWD/build/generated" -name '*.xcodeproj' -type d | head -n 1)"
+          test -n "$PROJECT"
+          xcodebuild -list -json -project "$PROJECT" > /tmp/tr-reader-schemes.json
+          SCHEME="$(python3 - <<'PY'
+          import json
+          d=json.load(open('/tmp/tr-reader-schemes.json'))
+          schemes=d.get('project',{}).get('schemes',[])
+          matching=[s for s in schemes if '(iOS)' in s or 'iOS' in s]
+          if not matching: matching=schemes
+          if not matching: raise SystemExit('No Xcode scheme was generated')
+          print(matching[0])
+          PY
+          )"
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
+            -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$PWD/build/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build
+      - name: Package unsigned IPA for ESign
+        run: |
+          set -euo pipefail
+          mkdir -p build/ipa/Payload
+          APP="$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -n 1)"
+          test -n "$APP"
+          test -d "$APP/PlugIns"
+          find "$APP/PlugIns" -maxdepth 1 -name '*.appex' -type d | grep -q .
+          cp -R "$APP" build/ipa/Payload/
+          cd build/ipa
+          zip -q -r -y TruyenReaderSafari-unsigned.ipa Payload
+          unzip -l TruyenReaderSafari-unsigned.ipa | grep '\.appex/'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TruyenReaderSafari-unsigned-IPA
+          path: build/ipa/TruyenReaderSafari-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
