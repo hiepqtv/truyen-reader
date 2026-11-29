@@ -85,3 +85,68 @@ body.light #reader{background:var(--bg)}
   #readArea{top:max(66px, calc(env(safe-area-inset-top, 0px) + 16px));bottom:max(38px, calc(env(safe-area-inset-bottom, 0px) + 25px))}
   #readerFooter{bottom:max(10px, env(safe-area-inset-bottom, 0px))}
 }
+
+/* v8: Kindle page reader; chapter at top, no footer or progress counter. */
+#reader{
+ position:fixed;
+ inset:0;
+ width:100%;
+ height:100dvh;
+ max-height:none;
+ min-height:0;
+ padding:0;
+ overflow:hidden;
+ background:var(--bg);
+}
+#readerHeader{
+ display:flex!important;
+ position:absolute;
+ z-index:12;
+ top:max(60px, calc(env(safe-area-inset-top,0px) + 6px));
+ left:0;
+ right:0;
+ height:35px;
+ box-sizing:border-box;
+ padding:0 17px;
+ gap:8px;
+ background:var(--bg);
+ opacity:1;
+ color:#9c9c9c;
+ font-size:12px;
+}
+#readerHeader #readerCaption{
+ flex:1;
+ overflow:hidden;
+ text-overflow:ellipsis;
+ white-space:nowrap;
+ text-align:center;
+ font-size:13px;
+}
+#readerHeader button{
+ color:#bababa;
+ font-size:25px;
+ min-height:32px;
+ line-height:30px;
+ opacity:1;
+}
+#readerFooter{display:none!important}
+#readArea{
+ position:absolute;
+ top:max(103px, calc(env(safe-area-inset-top,0px) + 48px));
+ bottom:max(10px, calc(env(safe-area-inset-bottom,0px) + 8px));
+ left:0;
+ right:0;
+ height:auto;
+ overflow:hidden;
+}
+#readerText{
+ position:absolute;
+ top:0;
+ bottom:0;
+ height:100%;
+}
+#readerMenu{bottom:max(0px,env(safe-area-inset-bottom,0px))}
+@media (display-mode:standalone){
+ #reader{height:100dvh}
+ #readArea{bottom:max(10px,calc(env(safe-area-inset-bottom,0px) + 8px))}
+}
