@@ -138,6 +138,11 @@
     }catch(e){label('Lỗi lấy chương: '+e.message)}
     finally{busy=false}
   }
+  function syncAutoUI(){
+    // Auto mode requires only the iOS system confirmation. Hide the manual
+    // launch button so the user is not offered two separate open actions.
+    if(action)action.style.display=autoOpen?'none':'block';
+  }
   async function initial(){
     try{const s=await api.storage.local.get('autoOpen');autoOpen=!!s.autoOpen}catch{}
     panel=document.createElement('div');panel.id='tr-reader-tool';
@@ -151,9 +156,9 @@
     });
     const row=document.createElement('label');row.style.cssText='display:flex;align-items:center;gap:6px;font-size:12px;margin-top:9px;color:#eee';
     autoBox=document.createElement('input');autoBox.type='checkbox';autoBox.checked=autoOpen;row.append(autoBox,document.createTextNode('Tự lấy chương khi mở trang'));
-    autoBox.addEventListener('change',async()=>{autoOpen=autoBox.checked;await api.storage.local.set({autoOpen});if(autoOpen)inspect()});
+    autoBox.addEventListener('change',async()=>{autoOpen=autoBox.checked;syncAutoUI();await api.storage.local.set({autoOpen});if(autoOpen){lastFingerprint='';inspect()}});
     status=document.createElement('div');status.style.cssText='font-size:11px;color:#c0c0c0;margin-top:7px;line-height:1.4';status.textContent='Chỉ lấy nội dung đã hiển thị sau khi xác minh.';
-    panel.append(action,row,status);document.body.append(panel);
+    panel.append(action,row,status);document.body.append(panel);syncAutoUI();
     observer=new MutationObserver(()=>{clearTimeout(debounce);debounce=setTimeout(inspect,900)});
     observer.observe(document.body,{childList:true,subtree:true,characterData:true});
     inspect();
