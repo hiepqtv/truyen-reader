@@ -16,7 +16,7 @@ function openOriginal(url){if(!url){alert('Truyện này chưa có URL.');return
 
 function importFromClipboardText(s){const data=String(s||'').trim();const prefix='https://hiepqtv.github.io/truyen-reader/#import=';if(!data.startsWith(prefix)){alert('Dữ liệu không hợp lệ. Hãy dùng phím tắt Lấy chương để sao chép kết quả.');return}location.hash='#import='+data.slice(prefix.length);receiveChapterFromHash()}
 function validChapterLink(link){try{const u=new URL(link);return u.protocol==='https:'&&['webtruyendich.com','www.webtruyendich.com'].includes(u.hostname)?u.href:null}catch{return null}}
-function importChapterPacket(p){const u=new URL(p.url);if(u.protocol!=='https:'||!['webtruyendich.com','www.webtruyendich.com'].includes(u.hostname))throw Error('Nguồn truyện không hợp lệ');if(typeof p.body!=='string'||p.body.trim().length<100||p.body.length>200000)throw Error('Nội dung chương không hợp lệ');const key=u.pathname.replace(/\/$/,'').split('/').slice(0,-1).join('/');let b=books.find(x=>{try{return new URL(x.url).pathname.replace(/\/$/,'').split('/').slice(0,-1).join('/')===key}catch{return false}});if(!b){b={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),title:p.title||'Truyện mới',url:p.url,chapter:p.chapter||'Chương mới',body:p.body,position:0,chapterCache:{},nextUrl:validChapterLink(p.nextUrl)};books.unshift(b)}else{b.chapterCache=b.chapterCache||{};if(b.body&&b.url&&b.url!==p.url)b.chapterCache[b.url]={chapter:b.chapter,body:b.body,nextUrl:b.nextUrl||null};b.url=p.url;b.chapter=p.chapter||'Chương mới';b.body=p.body;b.position=0;b.nextUrl=validChapterLink(p.nextUrl)}save();renderBooks();openBook(b.id)}
+function importChapterPacket(p){const u=new URL(p.url);if(u.protocol!=='https:'||!['webtruyendich.com','www.webtruyendich.com'].includes(u.hostname))throw Error('Nguồn truyện không hợp lệ');if(typeof p.body!=='string'||p.body.trim().length<100||p.body.length>200000)throw Error('Nội dung chương không hợp lệ');const key=u.pathname.replace(/\/$/,'').split('/').slice(0,-1).join('/');let b=books.find(x=>{try{return new URL(x.url).pathname.replace(/\/$/,'').split('/').slice(0,-1).join('/')===key}catch{return false}});if(!b){b={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),title:p.title||'Truyện mới',url:p.url,chapter:p.chapter||'Chương mới',body:p.body,position:0,chapterCache:{},nextUrl:validChapterLink(p.nextUrl),prevUrl:validChapterLink(p.prevUrl)};books.unshift(b)}else{b.chapterCache=b.chapterCache||{};if(b.body&&b.url&&b.url!==p.url)b.chapterCache[b.url]={chapter:b.chapter,body:b.body,nextUrl:b.nextUrl||null,prevUrl:b.prevUrl||null};b.url=p.url;b.chapter=p.chapter||'Chương mới';b.body=p.body;b.position=0;b.nextUrl=validChapterLink(p.nextUrl);b.prevUrl=validChapterLink(p.prevUrl)}save();renderBooks();openBook(b.id)}
 function receiveChapterFromHash(){const hash=location.hash;if(!hash.startsWith('#import='))return;try{const token=hash.slice(8).replace(/-/g,'+').replace(/_/g,'/');const bin=atob(token);const bytes=Uint8Array.from(bin,c=>c.charCodeAt(0));const p=JSON.parse(new TextDecoder().decode(bytes));importChapterPacket(p);history.replaceState(null,'',location.pathname+location.search)}catch(e){history.replaceState(null,'',location.pathname+location.search);alert('Không nhập được chương: '+e.message)}}
 window.addEventListener('message',event=>{if(event.source!==window||event.origin!==location.origin||event.data?.type!=='TR_EXTENSION_CHAPTER')return;try{importChapterPacket(event.data.payload);window.postMessage({type:'TR_READER_IMPORTED',url:event.data.payload.url},location.origin)}catch(e){console.warn('Import failed',e);window.postMessage({type:'TR_READER_IMPORT_ERROR',message:String(e.message)},location.origin)}});
 
@@ -28,16 +28,49 @@ function paginate(){if($('reader').classList.contains('hidden'))return;syncReade
 const fullWidth=host.scrollWidth;pages=Math.max(1,Math.ceil((fullWidth+1)/stride));setPage(Math.min(page,pages-1),false)}
 function setPage(n,persist=true){const b=active();if(!b)return;page=Math.max(0,Math.min(pages-1,n));const w=$('readArea').getBoundingClientRect().width;$('readerText').scrollLeft=page*w;const slider=$('chapterProgress');if(slider){slider.max=String(pages);slider.value=String(page+1);slider.style.setProperty('--seek-percent',pages>1?(100*page/(pages-1)).toFixed(2)+'%':'0%');$('progressLabel').textContent=`Trang ${page+1} / ${pages} · ${pages>1?Math.round(100*page/(pages-1)):100}%`}if(persist){b.position=page;save()}}
 function chapterNumber(chapter){const m=String(chapter||'').match(/Chương\s*(\d+)/i);return m?Number(m[1]):null}
-function next(){if(page<pages-1){setPage(page+1);return}const b=active();if(!b)return;
-  const number=chapterNumber(b.chapter);
-  const cached=Object.entries(b.chapterCache||{}).map(([url,c])=>({url,...c})).find(c=>number!==null&&chapterNumber(c.chapter)===number+1&&typeof c.body==='string'&&c.body.trim());
-  if(cached){b.chapterCache[b.url]={chapter:b.chapter,body:b.body};b.url=cached.url;b.chapter=cached.chapter;b.body=cached.body;b.nextUrl=validChapterLink(cached.nextUrl);b.position=0;save();$('readerCaption').textContent=b.chapter;page=0;paginate();setPage(0);return}
-  // A web page behind Cloudflare cannot be fetched across origins or parsed from this PWA.
-  // Only follow an explicitly saved, verified next-chapter link; never guess the slug.
-  if(b.nextUrl){try{const u=new URL(b.nextUrl);if(u.protocol==='https:'&&['webtruyendich.com','www.webtruyendich.com'].includes(u.hostname)){openOriginal(u.href);return}}catch{}}
-  if(b.url){openOriginal(b.url);return}
-  alert('Đã hết nội dung đã lưu. Chưa có liên kết chương tiếp theo.')}
-function previous(){if(page>0)setPage(page-1)}function menu(showMenu){$('readerMenu').classList.toggle('hidden',!showMenu)}
+function storeCurrentInCache(b){
+  if(b.url&&b.body?.trim()){
+    b.chapterCache=b.chapterCache||{};
+    b.chapterCache[b.url]={chapter:b.chapter,body:b.body,nextUrl:b.nextUrl||null,prevUrl:b.prevUrl||null};
+  }
+}
+function moveToCachedChapter(b,cached,atEnd){
+  storeCurrentInCache(b);
+  b.url=cached.url;
+  b.chapter=cached.chapter;
+  b.body=cached.body;
+  b.nextUrl=validChapterLink(cached.nextUrl);
+  b.prevUrl=validChapterLink(cached.prevUrl);
+  b.position=0;
+  page=0;
+  save();
+  $('readerCaption').textContent=b.chapter;
+  paginate();
+  setPage(atEnd?pages-1:0);
+}
+function cachedAdjacent(b,step){
+  const current=chapterNumber(b.chapter);
+  if(current===null)return null;
+  return Object.entries(b.chapterCache||{}).map(([url,c])=>({url,...c}))
+    .find(c=>chapterNumber(c.chapter)===current+step&&typeof c.body==='string'&&c.body.trim());
+}
+function next(){
+  if(page<pages-1){setPage(page+1);return}
+  const b=active();if(!b)return;
+  const cached=cachedAdjacent(b,1);
+  if(cached){moveToCachedChapter(b,cached,false);return}
+  if(validChapterLink(b.nextUrl)){openOriginal(b.nextUrl);return}
+  alert('Chưa có chương tiếp theo trong thư viện. Hãy mở chương tiếp theo trên Safari để nhập.');
+}
+function previous(){
+  if(page>0){setPage(page-1);return}
+  const b=active();if(!b)return;
+  const cached=cachedAdjacent(b,-1);
+  if(cached){moveToCachedChapter(b,cached,true);return}
+  if(validChapterLink(b.prevUrl)){openOriginal(b.prevUrl);return}
+  alert('Chưa lưu chương trước hoặc chưa tìm thấy liên kết. Hãy mở chương trước trên Safari và bấm Đọc bằng Truyện Reader một lần.');
+}
+function menu(showMenu){$('readerMenu').classList.toggle('hidden',!showMenu)}
 const FONT_DB='reader-personal-font-v1';
 function fontDatabase(){return new Promise((resolve,reject)=>{const req=indexedDB.open(FONT_DB,1);req.onupgradeneeded=()=>req.result.createObjectStore('fonts');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
 async function savePersonalFont(file){const db=await fontDatabase();await new Promise((resolve,reject)=>{const tx=db.transaction('fonts','readwrite');tx.objectStore('fonts').put(file,'Bookerly');tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});db.close();await loadPersonalFont()}
@@ -45,7 +78,7 @@ async function loadPersonalFont(){try{const db=await fontDatabase();const blob=a
 function setAppearance(){document.body.classList.toggle('light',settings.light);document.documentElement.style.setProperty('--reader-size',settings.size+'px');document.documentElement.style.setProperty('--reader-line',settings.line);document.documentElement.style.setProperty('--reader-font',settings.font==='Bookerly'?"'ReaderBookerly','Literata','Iowan Old Style',Georgia,serif":settings.font==='Literata'?"'Literata','Iowan Old Style',Georgia,serif":settings.font==='Iowan'?"'Iowan Old Style',Georgia,serif":settings.font==='Georgia'?'Georgia,serif':'-apple-system,sans-serif');$('fontSize').value=settings.size;$('fontValue').textContent=settings.size;$('lineHeight').value=settings.line;$('lineValue').textContent=settings.line;$('themeBtn').textContent=settings.light?'Nền: Giấy vàng':'Nền: Đen';$('fontBtn').textContent='Font: '+settings.font}
 function reflow(){const b=active();const frac=(pages>1?page/(pages-1):0);settings.size=Number($('fontSize').value);settings.line=Number($('lineHeight').value);saveSettings();setAppearance();requestAnimationFrame(()=>{paginate();setPage(Math.round(frac*(pages-1)))})}
 $('clipboardImportBtn').onclick=async()=>{try{const t=await navigator.clipboard.readText();importFromClipboardText(t)}catch(e){$('clipboardBox').classList.remove('hidden');$('clipboardInput').focus();alert('Safari chưa cho phép đọc bộ nhớ tạm. Hãy nhấn giữ trong ô và chọn Dán.')}};$('clipboardPasteBtn').onclick=()=>importFromClipboardText($('clipboardInput').value);$('importHelpBtn').onclick=()=>{$('bookmarkletCode').value=BOOKMARKLET;show('importHelp')};$('importHelpBack').onclick=()=>show('library');$('copyBookmarklet').onclick=async()=>{try{await navigator.clipboard.writeText(BOOKMARKLET);alert('Đã sao chép. Hãy dán vào địa chỉ của dấu trang Safari.')}catch{$('bookmarkletCode').focus();$('bookmarkletCode').select();alert('Hãy chọn Sao chép trong ô mã bên dưới.')}};$('addBtn').onclick=()=>edit(null);$('saveBtn').onclick=persistForm;document.querySelectorAll('[data-back="library"]').forEach(x=>x.onclick=()=>{renderBooks();show('library')});$('removeBtn').onclick=()=>{if(!formId||!confirm('Xóa truyện này khỏi thư viện?'))return;books=books.filter(x=>x.id!==formId);save();renderBooks();show('library')};$('openOrigBtn').onclick=()=>openOriginal($('urlInput').value.trim());$('importBtn').onclick=()=>$('fileInput').click();$('fileInput').onchange=async e=>{const f=e.target.files?.[0];if(!f)return;if(f.size>5*1024*1024){alert('Tệp TXT phải nhỏ hơn 5 MB.');return}const buf=await f.arrayBuffer();const decoder=new TextDecoder('utf-8');$('bodyInput').value=decoder.decode(buf);e.target.value=''};
-$('readerBack').onclick=()=>{menu(false);renderBooks();show('library')};$('menuLibrary').onclick=()=>{menu(false);renderBooks();show('library')};$('readerEdit').onclick=()=>menu($('readerMenu').classList.contains('hidden'));$('touchLeft').onclick=next;$('touchRight').onclick=next;$('touchCenter').onclick=()=>menu($('readerMenu').classList.contains('hidden'));$('closeMenu').onclick=()=>menu(false);$('chapterProgress').oninput=e=>setPage(Number(e.target.value)-1);$('fontSize').oninput=reflow;$('lineHeight').oninput=reflow;$('themeBtn').onclick=()=>{settings.light=!settings.light;saveSettings();setAppearance()};$('personalFontBtn').onclick=()=>$('personalFontFile').click();$('personalFontFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>4000000||!file.name.toLowerCase().endsWith('.ttf')){alert('Chỉ chọn tệp Bookerly.ttf (tối đa 4MB), không chọn tệp ZIP.');return}try{await savePersonalFont(file);settings.font='Bookerly';saveSettings();setAppearance();alert('Đã nạp font Bookerly trên thiết bị này. Font không được tải lên GitHub.')}catch(err){alert('Không lưu được font: '+err.message)}finally{e.target.value=''}};$('fontBtn').onclick=()=>{const opts=['Bookerly','Literata','Iowan','Georgia','System'];settings.font=opts[(opts.indexOf(settings.font)+1)%opts.length];saveSettings();setAppearance();requestAnimationFrame(paginate)};$('sourceBtn').onclick=()=>openOriginal(active()?.url);$('editBtn').onclick=()=>{menu(false);edit(activeId)};
+$('readerBack').onclick=()=>{menu(false);renderBooks();show('library')};$('menuLibrary').onclick=()=>{menu(false);renderBooks();show('library')};$('readerEdit').onclick=()=>menu($('readerMenu').classList.contains('hidden'));$('touchLeft').onclick=previous;$('touchRight').onclick=next;$('touchCenter').onclick=()=>menu($('readerMenu').classList.contains('hidden'));$('closeMenu').onclick=()=>menu(false);$('chapterProgress').oninput=e=>setPage(Number(e.target.value)-1);$('fontSize').oninput=reflow;$('lineHeight').oninput=reflow;$('themeBtn').onclick=()=>{settings.light=!settings.light;saveSettings();setAppearance()};$('personalFontBtn').onclick=()=>$('personalFontFile').click();$('personalFontFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>4000000||!file.name.toLowerCase().endsWith('.ttf')){alert('Chỉ chọn tệp Bookerly.ttf (tối đa 4MB), không chọn tệp ZIP.');return}try{await savePersonalFont(file);settings.font='Bookerly';saveSettings();setAppearance();alert('Đã nạp font Bookerly trên thiết bị này. Font không được tải lên GitHub.')}catch(err){alert('Không lưu được font: '+err.message)}finally{e.target.value=''}};$('fontBtn').onclick=()=>{const opts=['Bookerly','Literata','Iowan','Georgia','System'];settings.font=opts[(opts.indexOf(settings.font)+1)%opts.length];saveSettings();setAppearance();requestAnimationFrame(paginate)};$('sourceBtn').onclick=()=>openOriginal(active()?.url);$('editBtn').onclick=()=>{menu(false);edit(activeId)};
 function syncReaderViewport(){const vv=window.visualViewport;const h=vv?vv.height:window.innerHeight;document.documentElement.style.setProperty('--reader-visible-height',Math.round(h)+'px')}
 syncReaderViewport();window.visualViewport?.addEventListener('resize',syncReaderViewport);window.visualViewport?.addEventListener('scroll',syncReaderViewport);
 let start=null;const area=$('readArea');area.addEventListener('touchstart',e=>{if(e.touches.length!==1)return;start={x:e.touches[0].clientX,y:e.touches[0].clientY,t:Date.now()}},{passive:true});area.addEventListener('touchend',e=>{if(!start||!e.changedTouches.length)return;const dx=e.changedTouches[0].clientX-start.x,dy=e.changedTouches[0].clientY-start.y;start=null;if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.3){e.preventDefault();if(dx<0)next();else previous();suppressClick=true;setTimeout(()=>suppressClick=false,350)}},{passive:false});let suppressClick=false;area.addEventListener('click',e=>{if(suppressClick){e.stopPropagation();e.preventDefault()}},true);
