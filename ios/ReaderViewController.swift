@@ -24,6 +24,7 @@ enum ReaderIncomingLink {
 final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private let groupID = "group.com.hiepqtv.truyenreader"
     private let chapterURL = URL(string: "https://hiepqtv.github.io/truyen-reader/")!
+    private var lastForegroundRefresh = Date.distantPast
     private var reader: WKWebView!
     private var lastImported = ""
     private var ready = false
@@ -50,11 +51,27 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             web.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         ])
-        web.load(URLRequest(url: chapterURL))
-        NotificationCenter.default.addObserver(self, selector: #selector(importPending),
+        loadLatestReader()
+        NotificationCenter.default.addObserver(self, selector: #selector(enteredForeground),
                                                name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(importPending),
                                                name: Notification.Name("TRChapterLinkReceived"), object: nil)
+    }
+
+    // URL cache-busting affects only the document request, never the origin or
+    // WebKit website data. Books, fonts, and reading positions remain intact.
+    private func loadLatestReader() {
+        var components = URLComponents(url: chapterURL, resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "ios_refresh", value: String(Int(Date().timeIntervalSince1970)))]
+        let request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData)
+        ready = false
+        reader.load(request)
+    }
+
+    @objc private func enteredForeground() {
+        // Refresh after returning to the app rather than repeatedly reloading
+        // while the user is actively reading. Import still occurs afterward.
+        importPending()
     }
 
     // The PWA uses window.open(...) for "Đọc trên website".
