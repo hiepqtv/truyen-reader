@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Truyện Reader – Lấy chương",
+  "version": "0.1.0",
+  "description": "Lấy chương đã hiển thị trên Web Truyện Dịch và chuyển sang Truyện Reader.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://webtruyendich.com/*",
+    "https://www.webtruyendich.com/*",
+    "https://hiepqtv.github.io/truyen-reader/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://webtruyendich.com/*",
+        "https://www.webtruyendich.com/*"
+      ],
+      "js": [
+        "source.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://hiepqtv.github.io/truyen-reader/*"
+      ],
+      "js": [
+        "reader-bridge.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Truyện Reader"
+  },
+  "icons": {}
+}
