@@ -36,6 +36,19 @@
     return {url:location.href,title:document.title.slice(0,180),chapter:chapter.trim().slice(0,180),body:best,nextUrl:nextLink()};
   }
   function label(text){if(status)status.textContent=text}
+  function nativeChapterLink(packet){
+    // iOS custom URL scheme provides a fallback when ESign's App Group
+    // provisioning does not permit shared storage. Keep URLs bounded.
+    try{
+      const bytes=new TextEncoder().encode(JSON.stringify(packet));
+      if(bytes.length>24000)return null;
+      let binary='';
+      for(let i=0;i<bytes.length;i+=8192)
+        binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+      const encoded=btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+      return 'truyenreader://import?data='+encoded;
+    }catch{return null}
+  }
   async function prepareChapter(packet){
     if(!packet)return false;
     try{
@@ -48,9 +61,10 @@
         nativeOK=response?.ok===true;
       } catch(e) { console.warn('Native bridge unavailable',e); }
       readyPacket=packet;
-      action.href=nativeOK?'truyenreader://open':READER;
+      const direct=nativeChapterLink(packet);
+      action.href=direct||(nativeOK?'truyenreader://open':READER);
       action.style.opacity='1';
-      label((nativeOK?'Sẵn sàng mở ứng dụng iOS: ':'Chỉ mở được bản Safari: ')+packet.body.length+' ký tự.');
+      label((direct?'Có thể chuyển trực tiếp vào ứng dụng: ':nativeOK?'Sẵn sàng qua App Group: ':'Chưa thể chuyển vào app, mở Safari: ')+packet.body.length+' ký tự.');
       return true;
     }catch(e){
       readyPacket=null;
