@@ -3,3 +3,5 @@
 .book{flex-wrap:wrap}.book>div:nth-child(2){flex:1;min-width:160px}.book-actions{flex:0 0 100%;display:flex;justify-content:flex-end}.book-actions .web-read-btn{border:1px solid #b49b66;border-radius:10px;padding:7px 13px;color:#e7cd90;background:#242019;font-size:14px}.book-actions .web-read-btn:disabled{opacity:.4}
 
 .library-tools{margin:12px 16px}.action-primary{background:#453925;border:1px solid #9c8249;border-radius:10px;padding:10px 14px;color:#f4d99c;font-size:14px}#importHelp .form{line-height:1.6}#importHelp li{margin-bottom:10px}#bookmarkletCode{font-size:12px;word-break:break-all}
+
+.clipboard-box{margin:5px 16px 15px;background:#1c1c1c;border:1px solid #46413a;padding:14px;border-radius:12px}.clipboard-box label{font-size:13px;line-height:1.5}.clipboard-box textarea{display:block;width:100%;background:#111;color:#fafafa;border:1px solid #555;border-radius:8px;margin:10px 0;padding:10px;min-height:90px;font-size:13px}.library-tools>button{border-radius:9px;padding:10px}
