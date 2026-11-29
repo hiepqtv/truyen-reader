@@ -4,6 +4,23 @@ import WebKit
 // Container app: full-screen Kindle-style reader. No Safari address bar.
 // The existing PWA renderer is reused in a dedicated WKWebView; its storage is
 // independent from Safari and persists across app launches.
+// Inbound Safari deep links are retained across cold launches until WebKit is ready.
+enum ReaderIncomingLink {
+    static var packet: [String: Any]?
+    static func accept(_ url: URL?) {
+        guard let url, url.scheme == "truyenreader", url.host == "import",
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let encoded = components.queryItems?.first(where: { $0.name == "data" })?.value else { return }
+        let normalized = encoded.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        let padded = normalized + String(repeating: "=", count: (4 - normalized.count % 4) % 4)
+        guard let bytes = Data(base64Encoded: padded), bytes.count <= 120_000,
+              let object = try? JSONSerialization.jsonObject(with: bytes),
+              let packet = object as? [String: Any] else { return }
+        self.packet = packet
+        NotificationCenter.default.post(name: Notification.Name("TRChapterLinkReceived"), object: nil)
+    }
+}
+
 final class ViewController: UIViewController, WKNavigationDelegate {
     private let groupID = "group.com.hiepqtv.truyenreader"
     private let chapterURL = URL(string: "https://hiepqtv.github.io/truyen-reader/")!
@@ -35,6 +52,8 @@ final class ViewController: UIViewController, WKNavigationDelegate {
         web.load(URLRequest(url: chapterURL))
         NotificationCenter.default.addObserver(self, selector: #selector(importPending),
                                                name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(importPending),
+                                               name: Notification.Name("TRChapterLinkReceived"), object: nil)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -44,8 +63,11 @@ final class ViewController: UIViewController, WKNavigationDelegate {
     }
 
     @objc private func importPending() {
-        guard ready, let defaults = UserDefaults(suiteName: groupID),
-              let packet = defaults.dictionary(forKey: "pendingChapter"),
+        guard ready else { return }
+        // Deep link is the fallback if the ESign profile does not permit App Groups.
+        let packet = ReaderIncomingLink.packet ??
+            UserDefaults(suiteName: groupID)?.dictionary(forKey: "pendingChapter")
+        guard let packet,
               let original = packet["url"] as? String,
               let text = packet["body"] as? String,
               text.count >= 100, text.count <= 200_000,
