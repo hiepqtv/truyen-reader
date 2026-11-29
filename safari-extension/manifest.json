@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Truyện Reader – Lấy chương",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Lấy chương đã hiển thị trên Web Truyện Dịch và chuyển sang Truyện Reader.",
   "permissions": [
-    "storage"
+    "storage",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "https://webtruyendich.com/*",
@@ -35,5 +36,10 @@
   "action": {
     "default_title": "Truyện Reader"
   },
-  "icons": {}
+  "icons": {},
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  }
 }
