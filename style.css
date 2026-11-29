@@ -311,3 +311,11 @@ body.white #readerHeader button{color:#444}
 body.white #readerMenu{background:#ecebea;color:#161616}
 body.white #readerMenu .controls button{border-color:#9c9c9c}
 body.white .reader-progress-control{background:rgba(0,0,0,.06)}
+
+/* v28: three explicit theme choices; no hidden cycling and no reader layout changes. */
+.theme-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0 8px}
+.theme-choice{border:2px solid #626262;border-radius:11px;min-height:50px!important;padding:9px 6px;font-size:14px;text-align:center}
+.theme-choice[data-theme=dark]{background:#090909;color:#fff}
+.theme-choice[data-theme=paper]{background:#f3ead6;color:#29221b}
+.theme-choice[data-theme=white]{background:#e4e3e0;color:#111}
+.theme-choice.selected{outline:2px solid #d9c08d;outline-offset:2px;border-color:#d9c08d}
