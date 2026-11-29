@@ -21,7 +21,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/generated
-          xcrun safari-web-extension-packager safari-extension \
+          xcodebuild -version
+          if xcrun --find safari-web-extension-packager >/dev/null 2>&1; then
+            EXT_TOOL=safari-web-extension-packager
+          elif xcrun --find safari-web-extension-converter >/dev/null 2>&1; then
+            EXT_TOOL=safari-web-extension-converter
+          else
+            echo "::error::Neither Safari Web Extension packager nor converter is included in the selected Xcode"
+            xcode-select -p
+            exit 1
+          fi
+          echo "Using $EXT_TOOL"
+          xcrun "$EXT_TOOL" safari-extension \
             --ios-only \
             --app-name TruyenReaderSafari \
             --bundle-identifier com.hiepqtv.truyenreader.safari \
