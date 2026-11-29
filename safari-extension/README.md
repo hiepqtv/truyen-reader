@@ -1,13 +1,13 @@
 # Truyện Reader – Safari Web Extension (iPhone)
 
-**Trạng thái:** mã nguồn thử nghiệm, chưa đóng gói/ký và chưa kiểm thử trên iPhone.
+**Trạng thái:** bản nguyên mẫu v0.2.0; đã nối đường chuyển nội dung vào PWA v19, chưa đóng gói/ký và chưa kiểm thử trên iPhone.
 
 ## Mục tiêu
 - Chỉ chạy trên `webtruyendich.com` và `hiepqtv.github.io/truyen-reader/`.
 - Đọc nội dung chương đã xuất hiện trong trang Safari **sau khi người dùng xác minh Cloudflare**, không vượt xác minh hay gọi API ẩn.
 - Hiện nút **Đọc bằng Truyện Reader** ngay trên trang chương.
 - Tùy chọn **Tự lấy chương khi mở trang** (tắt mặc định). Khi bật, mỗi lần người dùng mở một chương và nội dung đã tải xong, tiện ích tự lưu bản đang hiển thị rồi chuyển về Reader.
-- Chuyển nội dung trực tiếp qua bộ nhớ tiện ích trên thiết bị, không dùng URL dài hoặc Clipboard.
+- Chuyển nội dung trực tiếp qua bộ nhớ tiện ích trên thiết bị và xác nhận PWA đã nhập thành công trước khi xoá gói chờ; không dùng URL dài hoặc Clipboard.
 - Tự lưu liên kết **Chương tiếp** nếu trang có liên kết rõ ràng. Không tự đoán tên URL chương tiếp theo.
 
 ## Tệp
