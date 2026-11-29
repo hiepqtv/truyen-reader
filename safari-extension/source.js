@@ -48,7 +48,7 @@
     finally{busy=false}
   }
   async function initial(){
-    try{const s=await api.storage.local.get('autoOpen');autoOpen===true;autoOpen=!!s.autoOpen}catch{}
+    try{const s=await api.storage.local.get('autoOpen');autoOpen=!!s.autoOpen}catch{}
     panel=document.createElement('div');panel.id='tr-reader-tool';
     panel.style.cssText='position:fixed;z-index:2147483647;right:12px;bottom:16px;background:#151515;color:white;border:1px solid #b99b62;border-radius:12px;padding:10px;max-width:280px;box-shadow:0 3px 15px #0009;font:14px -apple-system,sans-serif';
     action=document.createElement('button');action.textContent='📖 Đọc bằng Truyện Reader';action.type='button';
