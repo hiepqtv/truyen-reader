@@ -29,3 +29,11 @@ Chương trình `ios/patch_generated.py` sẽ chỉnh dự án Xcode được c�
 5. Kiểm tra quay lại, phân trang, lưu vị trí, cỡ chữ và font Bookerly trong app.
 
 **Giới hạn:** Không thể tự động vượt Cloudflare hoặc đảm bảo lấy chương chưa được tải. Ứng dụng chính cần có mạng để tải giao diện Reader khi khởi động lần đầu.
+
+## Khắc phục lỗi mở ứng dụng rồi văng (2026-11-30)
+
+Build đầu của native reader có thể giữ lại các kết nối `IBOutlet` của giao diện Storyboard do Xcode tự tạo, trong khi `ViewController` được thay thế hoàn toàn. Khi iOS nạp Storyboard, kết nối IBOutlet không còn tồn tại có thể gây `NSUnknownKeyException` và ứng dụng thoát ngay.
+
+Bản vá `ios/patch_generated.py` hiện loại bỏ các kết nối Storyboard cũ khỏi `ViewController` và dừng build nếu không phát hiện đúng một scene. Đây là **nguyên nhân nghi ngờ**, chưa xác nhận bằng crash log thiết bị.
+
+Nếu sau khi cài bản mới vẫn văng: trên iPhone vào **Cài đặt → Quyền riêng tư & Bảo mật → Phân tích & Cải tiến → Dữ liệu phân tích**, tìm bản ghi gần nhất có tên `TruyenReaderSafari` hoặc `JetsamEvent`; bản ghi lỗi có thể giúp phân biệt crash Storyboard, ký App Groups và lỗi WebKit. Không gửi dữ liệu định danh hoặc nội dung nhạy cảm từ báo cáo.
