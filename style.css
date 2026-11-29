@@ -291,3 +291,13 @@ body.light #reader{background:var(--bg)}
 
 /* v25: keep the final baseline clear of the bottom screen edge on iPhone. */
 #readArea{bottom:max(24px, env(safe-area-inset-bottom, 0px))!important}
+
+/* v26: reserve one full text line plus iOS bottom safe area.
+   CSS columns must paginate within the smaller layout box, not clip the last line. */
+#readArea{
+  bottom:max(76px, calc(env(safe-area-inset-bottom, 0px) + 43px))!important;
+}
+#readerText{
+  height:100%!important;
+  max-height:100%!important;
+}
