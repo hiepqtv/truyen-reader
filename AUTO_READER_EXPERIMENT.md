@@ -23,3 +23,11 @@ Nhánh: `experiment/reader-auto-chapter`. **Không gộp vào main.**
 - Mã chưa được xác nhận chạy trên iPhone; ưu tiên kiểm thử trang có bản dịch tự tải, trang yêu cầu xác minh Cloudflare, việc chuyển chương, trạng thái offline và dữ liệu đọc.
 - Không thay thế nội dung trang web và không thử né hệ thống bảo vệ của nguồn.
 - Nếu ứng dụng nguồn thay đổi cấu trúc DOM, bộ trích xuất sẽ cần điều chỉnh. Không khẳng định có thể tự tải ở mọi trang.
+
+## Danh sách chương (bản Auto)
+
+- Trong giao diện đọc, chạm biểu tượng **☷** cạnh nút ba chấm để mở danh sách chương từ trang giới thiệu truyện ngay trong WebView của ứng dụng.
+- Có thể chạm liên kết chương trực tiếp trên trang nguồn. Khi nội dung dịch ổn định, ứng dụng tự lấy và quay về chế độ đọc.
+- Thanh trên có ô **Số chương** và nút **Tìm**. Bản thử nghiệm thử trang danh sách theo tham số `?page=` (khoảng 50 chương/trang), rồi chỉ mở **liên kết chương có thật tìm thấy trên trang**. Nếu trang không có liên kết chính xác, vẫn có thể duyệt và bấm thủ công trong trang nguồn; ứng dụng không tự tạo URL chương.
+- Website thay đổi cách phân trang hoặc chặn tải danh sách sẽ ảnh hưởng việc tìm kiếm tự động. Phần này chưa được xác nhận chạy trên iPhone, trong khi luồng tự tải chương đã được người dùng thử thành công ở bản trước.
+- Không có thay đổi nào đối với nhánh `main` hoặc kho dữ liệu bản ổn định.
