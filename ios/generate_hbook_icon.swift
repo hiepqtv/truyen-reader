@@ -7,7 +7,6 @@ let output = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "hbook
 let width = 1024
 let image = NSImage(size: NSSize(width: width, height: width))
 image.lockFocus()
-defer { image.unlockFocus() }
 NSGraphicsContext.current?.imageInterpolation = .high
 NSColor(calibratedRed: 0.985, green: 0.985, blue: 0.985, alpha: 1).setFill()
 NSRect(x: 0, y: 0, width: width, height: width).fill()
@@ -72,6 +71,7 @@ let attributes: [NSAttributedString.Key: Any] = [
 ]
 let measured = text.size(withAttributes: attributes)
 text.draw(at: NSPoint(x: (CGFloat(width) - measured.width) / 2, y: 194), withAttributes: attributes)
+image.unlockFocus()
 guard let tiff = image.tiffRepresentation,
       let bitmap = NSBitmapImageRep(data: tiff),
       let data = bitmap.representation(using: .png, properties: [:]) else {
