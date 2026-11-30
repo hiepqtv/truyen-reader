@@ -80,6 +80,72 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
     }
 
+
+    // Native Bookerly storage survives WKWebView file-origin changes.
+    private var fontBuffer = Data()
+    private var fontExpectedSize = 0
+    private var fontInProgress = false
+    private var fontFile: URL? {
+        snapshotFolder?.appendingPathComponent("Bookerly-personal.ttf")
+    }
+    private func handleFontStorage(_ payload: [String: Any]) {
+        guard let action = payload["action"] as? String else { return }
+        switch action {
+        case "fontBegin":
+            let size = payload["size"] as? Int ?? 0
+            guard (1024...4_000_000).contains(size) else {
+                fontInProgress = false
+                fontBuffer = Data()
+                return
+            }
+            fontExpectedSize = size
+            fontBuffer = Data(capacity: size)
+            fontInProgress = true
+        case "fontChunk":
+            guard fontInProgress,
+                  let encoded = payload["data"] as? String,
+                  encoded.count <= 50_000,
+                  let chunk = Data(base64Encoded: encoded),
+                  !chunk.isEmpty, chunk.count <= 32_768,
+                  fontBuffer.count + chunk.count <= fontExpectedSize else {
+                fontInProgress = false
+                fontBuffer = Data()
+                return
+            }
+            fontBuffer.append(chunk)
+        case "fontEnd":
+            guard fontInProgress, fontBuffer.count == fontExpectedSize,
+                  let folder = snapshotFolder, let file = fontFile else {
+                fontInProgress = false
+                fontBuffer = Data()
+                return
+            }
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try fontBuffer.write(to: file, options: .atomic)
+            } catch {
+                NSLog("Hbook font native write error: %@", String(describing: error))
+            }
+            fontInProgress = false
+            fontBuffer = Data()
+        case "fontRestore":
+            guard let file = fontFile,
+                  let data = try? Data(contentsOf: file),
+                  (1024...4_000_000).contains(data.count) else { return }
+            let base64 = data.base64EncodedString()
+            let stride = 32_768
+            for offset in stride(from: 0, to: base64.count, by: stride) {
+                let start = base64.index(base64.startIndex, offsetBy: offset)
+                let end = base64.index(start, offsetBy: min(stride, base64.count - offset))
+                let piece = String(base64[start..<end])
+                reader.evaluateJavaScript("window.hbookFontRestoreChunk(" + String(reflecting: piece) + ");", completionHandler: nil)
+            }
+            reader.evaluateJavaScript("window.hbookFontRestoreFinish();", completionHandler: nil)
+        default:
+            break
+        }
+    }
+
     private var chapterBrowser: WKWebView!
     private var sourcePanel: UIView!
     private var sourceLabel: UILabel!
@@ -363,7 +429,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "vibookStorage" {
             guard message.webView === reader, let payload = message.body as? [String: Any] else { return }
-            persistReaderValue(payload)
+            if payload["action"] != nil {
+                handleFontStorage(payload)
+            } else {
+                persistReaderValue(payload)
+            }
             return
         }
         if message.name == "autoReaderUI" {
