@@ -1,7 +1,7 @@
 (()=>{
 'use strict';
 const api=typeof browser!=='undefined'?browser:chrome;
-const rows=document.getElementById('rules'),enabled=document.getElementById('enabled'),msg=document.getElementById('message');
+const rows=document.getElementById('rules'),enabled=document.getElementById('enabled'),msg=document.getElementById('message'),keepLatestTab=document.getElementById('keepLatestTab');
 function addRule(from='',to=''){
   if(rows.children.length>=100){msg.textContent='Tối đa 100 quy tắc.';return}
   const div=document.createElement('div');div.className='rule';
@@ -15,6 +15,8 @@ async function init(){
     const data=await api.storage.local.get('pronounSettings');
     const p=data.pronounSettings||{enabled:false,rules:[]};
     enabled.checked=!!p.enabled;
+    const tabSetting=await api.storage.local.get('keepLatestChapterTab');
+    keepLatestTab.checked=tabSetting.keepLatestChapterTab!==false;
     for(const rule of Array.isArray(p.rules)?p.rules:[])addRule(rule.from,rule.to);
     if(!rows.children.length){addRule('anh ấy','hắn');addRule('anh','hắn');}
   }catch(e){msg.textContent='Không đọc được cài đặt: '+String(e)}
@@ -27,7 +29,7 @@ document.getElementById('save').onclick=async()=>{
   const cleaned=TruyenPronouns.cleanRules(nonempty);
   if(cleaned.length!==nonempty.length){msg.textContent='Có quy tắc trùng hoặc không hợp lệ. Hãy kiểm tra lại.';return}
   try{
-    await api.storage.local.set({pronounSettings:{enabled:enabled.checked,rules:cleaned}});
+    await api.storage.local.set({pronounSettings:{enabled:enabled.checked,rules:cleaned},keepLatestChapterTab:keepLatestTab.checked});
     msg.textContent='Đã lưu. Quy tắc áp dụng từ chương lấy tiếp theo.';
   }catch(e){msg.textContent='Không lưu được: '+String(e)}
 };
