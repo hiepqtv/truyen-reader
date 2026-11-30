@@ -205,43 +205,35 @@ function isDialoguePronounRule(rule){
 }
 // Common Vietnamese compounds and kinship titles in which "anh" is not a
 // replaceable third-person pronoun. Check whole next words, never a prefix.
-const HBOOK_ANH_NEXT_WORDS=new Set([
-  // Lexical compounds / Sino-Vietnamese terms
+// Whitelist entire next words: "anh" may be part of a fixed expression,
+// a family title, or the name of a person. Do not replace those occurrences.
+const HBOOK_ANH_COMPOUNDS=new Set([
+  // Literary/Sino-Vietnamese and other established compounds
   'hùng','linh','tài','hào','kiệt','dũng','thư','tú','minh',
   'tuấn','hoa','khí','phong','đào','thảo','túc','vũ',
-  // Relatives and forms of address
-  'em','chị','trai','rể','họ','ruột','nuôi','cả','hai','ba',
-  'tư','út','kết','chàng','bạn',
-  // Occupational labels, not the character's pronoun
-  'lính','thợ',
-  // English language / country nouns
-  'văn','ngữ','quốc'
+  'văn','ngữ','quốc',
+  // Relationships and noun phrases (not third-person standalone "anh")
+  'em','chị','trai','rể','họ','ruột','nuôi','cả','hai','ba','tư','út',
+  'chàng','bạn','lính','thợ'
 ]);
-const HBOOK_ANH_PREVIOUS_WORDS=new Set([
-  'tinh', 'quần'
+const HBOOK_ANH_PRECEDING_COMPOUNDS=new Set(['tinh','quần']);
+const HBOOK_ANH_PROFESSION_PHRASES=new Set([
+  'bác sĩ','cảnh sát','tài xế','nhân viên','thanh niên'
 ]);
-const HBOOK_ANH_EXACT_PHRASES=[
-  'anh hùng','anh linh','anh tài','anh hào','anh kiệt',
-  'anh dũng','anh thư','anh tú','anh minh','anh tuấn',
-  'anh hoa','anh khí','anh phong','anh đào','anh thảo',
-  'anh túc','anh vũ','anh em','anh chị','anh trai',
-  'anh rể','anh họ','anh ruột','anh nuôi','anh cả',
-  'anh hai','anh ba','anh tư','anh út','anh kết nghĩa',
-  'anh chàng','anh bạn','anh lính','anh thợ',
-  'anh bác sĩ','anh cảnh sát','anh tài xế',
-  'anh nhân viên','anh thanh niên','anh văn','anh ngữ',
-  'anh quốc','tinh anh','quần anh'
-];
-const HBOOK_ANH_SAFE_PHRASES=HBOOK_ANH_EXACT_PHRASES.map(phrase=>phrase.toLocaleLowerCase('vi'));
 function isProtectedAnhCompound(input,pos,length){
-  // Match adjacent whole words; never confuse 'anh' with an arbitrary substring.
-  const following=/^\s+([\p{L}\p{M}]+)/u.exec(input.slice(pos+length));
-  if(following&&HBOOK_ANH_NEXT_WORDS.has(following[1].normalize('NFC').toLocaleLowerCase('vi')))return true;
-  const wordsAfter=/^\s+([\p{L}\p{M}]+)\s+([\p{L}\p{M}]+)/u.exec(input.slice(pos+length));
-  if(wordsAfter&&new Set(['bác sĩ','cảnh sát','tài xế','nhân viên','thanh niên']).has((wordsAfter[1]+' '+wordsAfter[2]).normalize('NFC').toLocaleLowerCase('vi')))return true;
-  const before=/([\p{L}\p{M}]+)\s+$/u.exec(input.slice(0,pos));
-  if(before&&HBOOK_ANH_PREVIOUS_WORDS.has(before[1].normalize('NFC').toLocaleLowerCase('vi')))return true;
-  return false;
+  const next=/^\s+([\p{L}\p{M}]+)/u.exec(input.slice(pos+length));
+  if(next){
+    const word=next[1].normalize('NFC').toLocaleLowerCase('vi');
+    if(HBOOK_ANH_COMPOUNDS.has(word))return true;
+    // "anh Tường", "anh Trần": a title followed by a proper name.
+    if(/^\p{Lu}/u.test(next[1]))return true;
+    const two=/^\s+([\p{L}\p{M}]+)\s+([\p{L}\p{M}]+)/u.exec(input.slice(pos+length));
+    if(two&&HBOOK_ANH_PROFESSION_PHRASES.has(
+      (two[1]+' '+two[2]).normalize('NFC').toLocaleLowerCase('vi')))return true;
+  }
+  const prior=/([\p{L}\p{M}]+)\s+$/u.exec(input.slice(0,pos));
+  return !!prior&&HBOOK_ANH_PRECEDING_COMPOUNDS.has(
+    prior[1].normalize('NFC').toLocaleLowerCase('vi'));
 }
 function replaceForDisplay(text){
   // Narrator pronouns are built into Hbook; manually entered terminology is
