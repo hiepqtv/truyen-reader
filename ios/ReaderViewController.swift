@@ -223,6 +223,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         chapterNumberField.isHidden = false
         chapterSearchButton.isHidden = false
         sourceLabel.text = "Danh sách chương"
+        chapterNumberField.text = ""
         sourcePanel.isHidden = false
         chapterBrowser.load(URLRequest(url: root))
     }
@@ -391,16 +392,22 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         return nil
     }
 
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        guard webView === chapterBrowser, let url = webView.url else { return }
-        if url.path.range(of: "/chuong-[0-9]+", options: .regularExpression) != nil {
+    func webView(_ webView: WKWebView,
+                 decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if webView === chapterBrowser, let target = navigationAction.request.url,
+           ["webtruyendich.com", "www.webtruyendich.com"].contains(target.host ?? ""),
+           target.path.range(of: "/chuong-[0-9]+", options: .regularExpression) != nil {
+            // A chapter selected from the website's visible list is now the
+            // capture target. Preserve its normal loading and Cloudflare flow.
             browsingCatalog = false
             requestedChapterNumber = nil
-            pendingSourceURL = url
+            pendingSourceURL = target
             chapterNumberField.isHidden = true
             chapterSearchButton.isHidden = true
             sourceLabel.text = "Đang tải bản dịch..."
         }
+        decisionHandler(.allow)
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if webView === chapterBrowser {
