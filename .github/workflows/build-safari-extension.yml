@@ -3,7 +3,7 @@ name: Build Hbook standalone IPA
 on:
   workflow_dispatch:
   push:
-    branches: [experiment/hbook-dialogue-pronouns]
+    branches: [experiment/hbook-pronoun-compounds]
     paths:
       - 'safari-extension/**'
       - 'ios/**'
