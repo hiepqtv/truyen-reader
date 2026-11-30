@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Truyện Reader – Lấy chương",
-  "version": "0.4.0",
-  "description": "Lấy chương đã hiển thị trên Web Truyện Dịch và chuyển sang Truyện Reader.",
+  "version": "0.5.0",
+  "description": "Nhận chương tự động; tùy chọn thay đại từ an toàn; mở ứng dụng bằng một lần chạm.",
   "permissions": [
     "storage",
     "nativeMessaging"
@@ -19,6 +19,7 @@
         "https://www.webtruyendich.com/*"
       ],
       "js": [
+        "pronouns.js",
         "source.js"
       ],
       "run_at": "document_idle"
@@ -34,10 +35,15 @@
     }
   ],
   "action": {
-    "default_title": "Truyện Reader"
+    "default_title": "Truyện Reader",
+    "default_popup": "settings.html"
   },
   "icons": {},
   "background": {
     "service_worker": "background.js"
+  },
+  "options_ui": {
+    "page": "settings.html",
+    "open_in_tab": true
   }
 }
