@@ -8,7 +8,7 @@ import WebKit
 enum ReaderIncomingLink {
     static var packet: [String: Any]?
     static func accept(_ url: URL?) {
-        guard let url, url.scheme == "truyenreader", url.host == "import",
+        guard let url, url.scheme == "truyenreaderauto", url.host == "import",
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let encoded = components.queryItems?.first(where: { $0.name == "data" })?.value else { return }
         let normalized = encoded.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
@@ -22,7 +22,7 @@ enum ReaderIncomingLink {
 }
 
 final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
-    private let groupID = "group.com.hiepqtv.truyenreader"
+    private let groupID = "group.com.hiepqtv.truyenreader.auto"
     private let chapterURL = URL(string: "https://hiepqtv.github.io/truyen-reader/")!
     private var lastForegroundRefresh = Date.distantPast
     private var reader: WKWebView!
