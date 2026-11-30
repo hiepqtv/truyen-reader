@@ -35,7 +35,7 @@ jobs:
           node --check safari-extension/source.js
           node --check safari-extension/reader-bridge.js
           node --check safari-extension/background.js
-          python3 -m py_compile ios/patch_generated.py
+          python3 -m py_compile ios/patch_generated.py ios/apply_hbook_icon.py
           python3 -m json.tool safari-extension/manifest.json >/dev/null
       - name: Generate iOS Safari Extension Xcode project
         run: |
@@ -65,6 +65,11 @@ jobs:
       - name: Integrate full-screen native reader and Safari bridge
         run: |
           python3 ios/patch_generated.py build/generated
+      - name: Generate and install H-BOOK app icon
+        run: |
+          set -euo pipefail
+          swift ios/generate_hbook_icon.swift "$PWD/build/hbook-icon-1024.png"
+          python3 ios/apply_hbook_icon.py build/generated build/hbook-icon-1024.png
       - name: Build unsigned containing app and embedded appex
         run: |
           set -euo pipefail
@@ -102,7 +107,7 @@ jobs:
             echo "::error::Reader still uses remote GitHub Pages"
             exit 1
           fi
-          /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Hbook' "$APP/Info.plist" || /usr/libexec/PlistBuddy -c 'Add :CFBundleDisplayName string Vibook' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Hbook' "$APP/Info.plist" || /usr/libexec/PlistBuddy -c 'Add :CFBundleDisplayName string Hbook' "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c 'Set :CFBundleName Hbook' "$APP/Info.plist"
           test "$(find "$APP/VibookWeb" -maxdepth 1 -type f | wc -l | xargs)" -ge 6
       - name: Package unsigned IPA for ESign
