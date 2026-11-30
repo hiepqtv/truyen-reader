@@ -6,7 +6,11 @@ const demo={id:'sample-1689',title:'Danh Sách Đường Cái Cầu Sinh: Ta T�
 const $=id=>document.getElementById(id);
 function load(k,fallback){try{const v=JSON.parse(localStorage.getItem(k));return v??fallback}catch{return fallback}}
 let books=load(STORE,[demo]),settings=load(SETTINGS,{size:22,line:1.5,light:false,font:'Bookerly'}),activeId=null,pages=1,page=0,formId=null,resizeTimer;
-function save(){localStorage.setItem(STORE,JSON.stringify(books))}function saveSettings(){localStorage.setItem(SETTINGS,JSON.stringify(settings))}
+function vibookBackup(key,value){
+  try{window.webkit?.messageHandlers?.vibookStorage?.postMessage({key,value})}catch(e){console.warn('Vibook backup:',e)}
+}
+function save(){const value=JSON.stringify(books);localStorage.setItem(STORE,value);vibookBackup(STORE,value)}
+function saveSettings(){const value=JSON.stringify(settings);localStorage.setItem(SETTINGS,value);vibookBackup(SETTINGS,value)}
 function active(){return books.find(b=>b.id===activeId)}function show(name){for(const x of ['library','form','reader'])$(x).classList.toggle('hidden',x!==name)}
 let libraryQuery='',librarySort='recent';
 const coverThemes=[
@@ -179,7 +183,7 @@ function saveDictionary(){
   if(new Set(keys).size!==keys.length){alert('Có quy tắc trùng nhau.');return}
   const fraction=pages>1?page/(pages-1):0;
   dictionary={enabled:$('dictionaryEnabled').checked,rules};
-  try{localStorage.setItem(DICTIONARY_STORE,JSON.stringify(dictionary))}catch(e){alert('Không lưu được từ điển: '+e.message);return}
+  try{const value=JSON.stringify(dictionary);localStorage.setItem(DICTIONARY_STORE,value);vibookBackup(DICTIONARY_STORE,value)}catch(e){alert('Không lưu được từ điển: '+e.message);return}
   closeDictionary();
   // The saved page fraction is restored only after the iOS keyboard/viewport settles.
   setTimeout(()=>{if(!$('reader').classList.contains('hidden')){paginate();setPage(Math.round(fraction*(pages-1)))}} ,160);
