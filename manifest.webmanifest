@@ -1,1 +1,25 @@
-{"name":"Truyện Reader","short_name":"Truyện Reader","description":"Thư viện và trình đọc truyện phân trang cá nhân","lang":"vi","start_url":"./","scope":"./","display":"standalone","background_color":"#090909","theme_color":"#090909","icons":[{"src":"icon.png","sizes":"192x192","type":"image/png","purpose":"any"},{"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"}]}
+{
+  "name": "Vibook",
+  "short_name": "Vibook",
+  "description": "Thư viện và trình đọc truyện phân trang cá nhân",
+  "lang": "vi",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#090909",
+  "theme_color": "#090909",
+  "icons": [
+    {
+      "src": "icon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
