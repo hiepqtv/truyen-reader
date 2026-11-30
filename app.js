@@ -45,6 +45,18 @@ function bookDisplayTitle(b){
   // prefix so the library groups by work title rather than current chapter.
   return String(b.title||'Truyện chưa đặt tên').replace(/^Chương\\s*\\d+[^-–|]*[-–|]\\s*/i,'').trim();
 }
+function deleteLibraryBook(id){
+  const b=books.find(item=>item.id===id);
+  if(!b)return;
+  const name=bookDisplayTitle(b);
+  if(!confirm('Xóa “'+name+'” khỏi thư viện Hbook?\\nCác chương đã tải và tiến độ của truyện này cũng sẽ bị xóa.'))return;
+  books=books.filter(item=>item.id!==id);
+  if(activeId===id)activeId=null;
+  if(formId===id)formId=null;
+  save();
+  renderBooks();
+  show('library');
+}
 function renderBooks(){
   const host=$('books');host.replaceChildren();
   const query=libraryQuery.trim().toLocaleLowerCase('vi');
@@ -84,7 +96,15 @@ function renderBooks(){
     const actions=document.createElement('div');actions.className='book-actions';
     const webBtn=document.createElement('button');webBtn.className='web-read-btn';webBtn.textContent='↗';webBtn.title='Mở trên website';webBtn.setAttribute('aria-label','Mở '+bookDisplayTitle(b)+' trên website');
     webBtn.disabled=!b.url;webBtn.onclick=e=>{e.stopPropagation();openOriginal(b.url)};
-    actions.append(webBtn);cover.append(actions);
+    const deleteBtn=document.createElement('button');
+    deleteBtn.type='button';
+    deleteBtn.className='book-delete-btn';
+    deleteBtn.textContent='×';
+    deleteBtn.title='Xóa truyện khỏi thư viện';
+    deleteBtn.setAttribute('aria-label','Xóa '+bookDisplayTitle(b)+' khỏi thư viện');
+    deleteBtn.onclick=e=>{e.stopPropagation();deleteLibraryBook(b.id)};
+    deleteBtn.onkeydown=e=>e.stopPropagation();
+    actions.append(webBtn,deleteBtn);cover.append(actions);
     row.append(cover,info);
     row.onclick=()=>openBook(b.id);
     row.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openBook(b.id)}};
@@ -407,7 +427,7 @@ $('librarySortBtn').onclick=()=>{
   $('librarySortBtn').title='Sắp xếp: '+(librarySort==='title'?'Tên truyện':librarySort==='chapter'?'Số chương':'Mới thêm');
   renderBooks();
 };
-$('addBtn').onclick=()=>edit(null);$('saveBtn').onclick=persistForm;document.querySelectorAll('[data-back="library"]').forEach(x=>x.onclick=()=>{renderBooks();show('library')});$('removeBtn').onclick=()=>{if(!formId||!confirm('Xóa truyện này khỏi thư viện?'))return;books=books.filter(x=>x.id!==formId);save();renderBooks();show('library')};$('openOrigBtn').onclick=()=>openOriginal($('urlInput').value.trim());$('importBtn').onclick=()=>$('fileInput').click();$('fileInput').onchange=async e=>{const f=e.target.files?.[0];if(!f)return;if(f.size>5*1024*1024){alert('Tệp TXT phải nhỏ hơn 5 MB.');return}const buf=await f.arrayBuffer();const decoder=new TextDecoder('utf-8');$('bodyInput').value=decoder.decode(buf);e.target.value=''};
+$('addBtn').onclick=()=>edit(null);$('saveBtn').onclick=persistForm;document.querySelectorAll('[data-back="library"]').forEach(x=>x.onclick=()=>{renderBooks();show('library')});$('removeBtn').onclick=()=>deleteLibraryBook(formId);$('openOrigBtn').onclick=()=>openOriginal($('urlInput').value.trim());$('importBtn').onclick=()=>$('fileInput').click();$('fileInput').onchange=async e=>{const f=e.target.files?.[0];if(!f)return;if(f.size>5*1024*1024){alert('Tệp TXT phải nhỏ hơn 5 MB.');return}const buf=await f.arrayBuffer();const decoder=new TextDecoder('utf-8');$('bodyInput').value=decoder.decode(buf);e.target.value=''};
 $('dictionaryOpen').onclick=openDictionary;
 $('dictionaryAdd').onclick=()=>dictionaryRow();
 $('dictionarySave').onclick=saveDictionary;
