@@ -1,6 +1,6 @@
 {
-  "name": "Vibook",
-  "short_name": "Vibook",
+  "name": "Hbook",
+  "short_name": "Hbook",
   "description": "Thư viện và trình đọc truyện phân trang cá nhân",
   "lang": "vi",
   "start_url": "./",
