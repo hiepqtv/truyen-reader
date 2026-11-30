@@ -133,14 +133,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private func loadLatestReader() {
         ready = false
         guard let file = localReaderFile else {
-            showFatalReaderError("Thiếu giao diện Vibook trong IPA. Hãy cài lại bản build.")
+            showFatalReaderError("Thiếu giao diện Hbook trong IPA. Hãy cài lại bản build.")
             return
         }
         reader.loadFileURL(file, allowingReadAccessTo: file.deletingLastPathComponent())
     }
 
     private func showFatalReaderError(_ message: String) {
-        let alert = UIAlertController(title: "Vibook", message: message, preferredStyle: .alert)
+        let alert = UIAlertController(title: "Hbook", message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Đóng", style: .default))
         present(alert, animated: true)
     }
