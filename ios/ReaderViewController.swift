@@ -31,6 +31,54 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var reader: WKWebView!
     private var lastImported = ""
     private var ready = false
+    // Version-stable native backup: file:// origins can change between IPA updates.
+    private let persistedReaderKeys = [
+        "truyen-reader-books-v1",
+        "truyen-reader-settings-v1",
+        "truyen-reader-global-dictionary-v1",
+        "reader-bookerly-default-v1"
+    ]
+    private var snapshotFolder: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?.appendingPathComponent("VibookBackup", isDirectory: true)
+    }
+    private func snapshotScript() -> String {
+        guard let folder = snapshotFolder else { return "" }
+        var snapshot: [String: String] = [:]
+        for key in persistedReaderKeys {
+            let url = folder.appendingPathComponent(key + ".txt")
+            if let value = try? String(contentsOf: url, encoding: .utf8) { snapshot[key] = value }
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: snapshot) else { return "" }
+        let token = data.base64EncodedString()
+        return """
+        (() => {
+          try {
+            const bytes = Uint8Array.from(atob('\(token)'), c => c.charCodeAt(0));
+            const values = JSON.parse(new TextDecoder().decode(bytes));
+            for (const [key, value] of Object.entries(values)) {
+              if (typeof value === 'string' && !localStorage.getItem(key)) {
+                localStorage.setItem(key, value);
+              }
+            }
+          } catch (error) { console.warn('Vibook restore:', error); }
+        })();
+        """
+    }
+    private func persistReaderValue(_ data: [String: Any]) {
+        guard let key = data["key"] as? String,
+              let value = data["value"] as? String,
+              persistedReaderKeys.contains(key),
+              value.utf8.count <= 12_000_000,
+              let folder = snapshotFolder else { return }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try value.write(to: folder.appendingPathComponent(key + ".txt"), atomically: true, encoding: .utf8)
+        } catch {
+            NSLog("Vibook backup write error: %@", String(describing: error))
+        }
+    }
+
     private var chapterBrowser: WKWebView!
     private var sourcePanel: UIView!
     private var sourceLabel: UILabel!
@@ -52,6 +100,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let readerConfig = WKWebViewConfiguration()
         let readerScripts = WKUserContentController()
         readerScripts.add(self, name: "autoReaderUI")
+        readerScripts.add(self, name: "vibookStorage")
+        readerScripts.addUserScript(WKUserScript(source: snapshotScript(),
+                                               injectionTime: .atDocumentStart,
+                                               forMainFrameOnly: true))
         readerScripts.addUserScript(WKUserScript(source: Self.catalogButtonScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         readerConfig.userContentController = readerScripts
         let web = WKWebView(frame: .zero, configuration: readerConfig)
@@ -308,6 +360,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         chapterBrowser.load(URLRequest(url: url))
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "vibookStorage" {
+            guard message.webView === reader, let payload = message.body as? [String: Any] else { return }
+            persistReaderValue(payload)
+            return
+        }
         if message.name == "autoReaderUI" {
             guard message.webView === reader,
                   let info = message.body as? [String: Any],
