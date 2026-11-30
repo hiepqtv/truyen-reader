@@ -123,6 +123,20 @@ let dictionary=load(DICTIONARY_STORE,DICTIONARY_DEFAULT);
 // Existing dictionaries retain all rules. Dialogue protection defaults ON,
 // including when the saved schema predates this feature.
 if(typeof dictionary.protectDialogue!=='boolean')dictionary.protectDialogue=true;
+const HBOOK_NARRATION_PRONOUNS=[
+  {from:'anh ấy',to:'hắn'},
+  {from:'anh ta',to:'hắn ta'},
+  {from:'anh',to:'hắn'}
+];
+const HBOOK_PRONOUN_KEYS=new Set(HBOOK_NARRATION_PRONOUNS.map(r=>r.from));
+if(!Array.isArray(dictionary.rules))dictionary.rules=[];
+const legacyCount=dictionary.rules.length;
+dictionary.rules=dictionary.rules.filter(r=>!HBOOK_PRONOUN_KEYS.has(String(r.from||'').trim().normalize('NFC').toLocaleLowerCase('vi')));
+if(dictionary.rules.length!==legacyCount){
+  const value=JSON.stringify(dictionary);
+  vibookBackup(DICTIONARY_STORE,value);
+  writeLocal(DICTIONARY_STORE,value);
+}
 function escapeRule(text){return text.replace(/[^\p{L}\p{M}\p{N}\s]/gu, c=>'\\'+c)}
 function compiledRules(){
   const seen=new Set(),rules=[];
@@ -190,18 +204,22 @@ function isDialoguePronounRule(rule){
     && COMMON_PRONOUNS.has(rule.to.toLocaleLowerCase('vi'));
 }
 function replaceForDisplay(text){
-  if(!dictionary.enabled)return text;
-  const rules=compiledRules();if(!rules.length)return text;
+  // Narrator pronouns are built into Hbook; manually entered terminology is
+  // independent and can still be disabled without disabling pronoun handling.
+  const builtin=HBOOK_NARRATION_PRONOUNS.map(r=>({...r,key:r.from,kind:'pronoun'}));
+  const terms=dictionary.enabled?compiledRules().map(r=>({...r,kind:'term'})):[];
+  const rules=[...builtin,...terms].sort((a,b)=>[...b.from].length-[...a.from].length);
+  const lookup=new Map(rules.map(r=>[r.key,r]));
   const exp=new RegExp(rules.map(r=>escapeRule(r.from)).join('|'),'giu');
   const dialogue=dictionary.protectDialogue!==false?dialogueMask(text):null;
   return text.replace(exp,(match,pos,input)=>{
-    const before=pos>0?Array.from(input.slice(0,pos)).at(-1)||'':'',after=Array.from(input.slice(pos+match.length))[0]||'';
-    if((before&&/[\p{L}\p{M}\p{N}_]/u.test(before))||(after&&/[\p{L}\p{M}\p{N}_]/u.test(after)))return match;
-    const key=match.toLocaleLowerCase('vi');
-    const rule=rules.find(r=>r.key===key);
+    const before=pos>0?(Array.from(input.slice(0,pos)).at(-1)||''):'';
+    const after=Array.from(input.slice(pos+match.length))[0]||'';
+    if((before&&/[\p{L}\p{M}\p{N}_]/u.test(before))||
+       (after&&/[\p{L}\p{M}\p{N}_]/u.test(after)))return match;
+    const rule=lookup.get(match.toLocaleLowerCase('vi'));
     if(!rule)return match;
-    if(dialogue&&isDialoguePronounRule(rule)){
-      // If any part of the matched pronoun falls in dialogue, preserve it.
+    if(dialogue&&rule.kind==='pronoun'){
       for(let i=pos;i<pos+match.length;i++)if(dialogue[i])return match;
     }
     return adaptCase(match,rule.to,input.slice(0,pos));
@@ -234,6 +252,10 @@ function closeDictionary(){
 }
 function saveDictionary(){
   const rules=[...$('dictionaryRules').children].map(row=>({from:row.children[0].value.trim(),to:row.children[1].value.trim()}));
+  if(rules.some(r=>HBOOK_PRONOUN_KEYS.has(r.from.normalize('NFC').toLocaleLowerCase('vi')))){
+    alert('Anh, anh ta và anh ấy đã được Hbook tự xử lý. Chỉ nhập tên gọi hoặc thuật ngữ cần sửa.');
+    return;
+  }
   if(rules.some(r=>!r.from||!r.to)){alert('Hãy nhập đủ hai ô trong mỗi quy tắc.');return}
   if(rules.length>200){alert('Tối đa 200 quy tắc.');return}
   const keys=rules.map(r=>r.from.normalize('NFC').toLocaleLowerCase('vi'));
