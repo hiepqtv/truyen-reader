@@ -11,6 +11,9 @@ test('does not touch partial words',()=>{
 test('preserves case',()=>{
   assert.equal(apply('Anh ấy, ANH ẤY và Anh gặp ANH.',rules),'Hắn, HẮN và Hắn gặp HẮN.');
 });
+test('title case in multiword pronouns',()=>{
+  assert.equal(apply('Anh Ấy gặp anh ấy.',rules),'Hắn gặp hắn.');
+});
 test('does not reapply replacement output',()=>{
   assert.equal(apply('anh', {enabled:true,rules:[{from:'anh',to:'hắn'},{from:'hắn',to:'ta'}]}),'hắn');
 });
