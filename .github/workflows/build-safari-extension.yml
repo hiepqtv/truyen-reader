@@ -16,7 +16,7 @@ on:
       - '.github/workflows/build-safari-extension.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-ios:
@@ -123,9 +123,18 @@ jobs:
           cd build/ipa
           zip -q -r -y Hbook-unsigned.ipa Payload
           unzip -l Hbook-unsigned.ipa | grep '\.appex/'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Hbook-unsigned-IPA
-          path: build/ipa/Hbook-unsigned.ipa
-          if-no-files-found: error
-          retention-days: 7
+      # GitHub Releases assets are not Actions artifacts and do not consume
+      # the Actions artifact-storage quota. The repository remains private.
+      - name: Publish private Hbook IPA release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -s build/ipa/Hbook-unsigned.ipa
+          TAG="hbook-build-${GITHUB_RUN_NUMBER}-attempt-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$TAG" build/ipa/Hbook-unsigned.ipa \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Hbook build ${GITHUB_RUN_NUMBER} (unsigned IPA)" \
+            --notes "Unsigned Hbook IPA for ESign. Branch: ${GITHUB_REF_NAME}. Commit: ${GITHUB_SHA}. Keep the app bundle ID when signing to preserve data." \
+            --prerelease
