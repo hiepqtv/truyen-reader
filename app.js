@@ -49,7 +49,7 @@ function deleteLibraryBook(id){
   const b=books.find(item=>item.id===id);
   if(!b)return;
   const name=bookDisplayTitle(b);
-  if(!confirm('Xóa “'+name+'” khỏi thư viện Hbook?\\nCác chương đã tải và tiến độ của truyện này cũng sẽ bị xóa.'))return;
+  if(!confirm('Xóa “'+name+'” khỏi thư viện Hbook?\nCác chương đã tải và tiến độ của truyện này cũng sẽ bị xóa.'))return;
   books=books.filter(item=>item.id!==id);
   if(activeId===id)activeId=null;
   if(formId===id)formId=null;
