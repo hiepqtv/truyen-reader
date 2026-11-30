@@ -3,7 +3,7 @@ name: Build Hbook standalone IPA
 on:
   workflow_dispatch:
   push:
-    branches: [experiment/hbook-rename]
+    branches: [experiment/hbook-header-clock]
     paths:
       - 'safari-extension/**'
       - 'ios/**'
