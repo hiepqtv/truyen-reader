@@ -4,13 +4,23 @@ const STORE='truyen-reader-books-v1',SETTINGS='truyen-reader-settings-v1';
 const demoURL='https://webtruyendich.com/truyen/danh-sach-duong-cai-cau-sinh-ta-tai-tan-the-thang-cap-vat-tu/fanqie/chuong-1689-phong-tu';
 const demo={id:'sample-1689',title:'Danh Sách Đường Cái Cầu Sinh: Ta Tại Tận Thế Thăng Cấp Vật Tư',url:demoURL,chapter:'Chương 1689: Phong Tử',body:'',position:0};
 const $=id=>document.getElementById(id);
-function load(k,fallback){try{const v=JSON.parse(localStorage.getItem(k));return v??fallback}catch{return fallback}}
+function readLocal(key){try{return localStorage.getItem(key)}catch{return null}}
+function writeLocal(key,value){try{localStorage.setItem(key,value)}catch(error){console.warn('Hbook local storage:',error)}}
+function load(k,fallback){
+  // The native Application Support backup is authoritative. A file:// WebView
+  // can lose its localStorage origin across launches and signed IPA updates.
+  const native=window.__hbookNativeState;
+  const raw=native&&Object.prototype.hasOwnProperty.call(native,k)?native[k]:readLocal(k);
+  try{const parsed=JSON.parse(raw);return parsed??fallback}catch{return fallback}
+}
 let books=load(STORE,[demo]),settings=load(SETTINGS,{size:22,line:1.5,light:false,font:'Bookerly'}),activeId=null,pages=1,page=0,formId=null,resizeTimer;
 function vibookBackup(key,value){
   try{window.webkit?.messageHandlers?.vibookStorage?.postMessage({key,value})}catch(e){console.warn('Vibook backup:',e)}
 }
-function save(){const value=JSON.stringify(books);localStorage.setItem(STORE,value);vibookBackup(STORE,value)}
-function saveSettings(){const value=JSON.stringify(settings);localStorage.setItem(SETTINGS,value);vibookBackup(SETTINGS,value)}
+function save(){const value=JSON.stringify(books);vibookBackup(STORE,value);writeLocal(STORE,value)}
+function saveSettings(){const value=JSON.stringify(settings);vibookBackup(SETTINGS,value);writeLocal(SETTINGS,value)}
+// Share the canonical in-memory books with the native chapter-list button.
+window.hbookGetBooks=()=>books;
 function active(){return books.find(b=>b.id===activeId)}function show(name){for(const x of ['library','form','reader'])$(x).classList.toggle('hidden',x!==name)}
 let libraryQuery='',librarySort='recent';
 const coverThemes=[
@@ -183,7 +193,7 @@ function saveDictionary(){
   if(new Set(keys).size!==keys.length){alert('Có quy tắc trùng nhau.');return}
   const fraction=pages>1?page/(pages-1):0;
   dictionary={enabled:$('dictionaryEnabled').checked,rules};
-  try{const value=JSON.stringify(dictionary);localStorage.setItem(DICTIONARY_STORE,value);vibookBackup(DICTIONARY_STORE,value)}catch(e){alert('Không lưu được từ điển: '+e.message);return}
+  try{const value=JSON.stringify(dictionary);vibookBackup(DICTIONARY_STORE,value);writeLocal(DICTIONARY_STORE,value)}catch(e){alert('Không lưu được từ điển: '+e.message);return}
   closeDictionary();
   // The saved page fraction is restored only after the iOS keyboard/viewport settles.
   setTimeout(()=>{if(!$('reader').classList.contains('hidden')){paginate();setPage(Math.round(fraction*(pages-1)))}} ,160);
@@ -259,5 +269,15 @@ $('touchLeft').onclick=next;$('touchRight').onclick=next;$('touchCenter').onclic
 function syncReaderViewport(){const vv=window.visualViewport;const h=vv?vv.height:window.innerHeight;document.documentElement.style.setProperty('--reader-visible-height',Math.round(h)+'px')}
 syncReaderViewport();window.visualViewport?.addEventListener('resize',syncReaderViewport);window.visualViewport?.addEventListener('scroll',syncReaderViewport);
 let start=null;const area=$('readArea');area.addEventListener('touchstart',e=>{if(e.touches.length!==1)return;start={x:e.touches[0].clientX,y:e.touches[0].clientY,t:Date.now()}},{passive:true});area.addEventListener('touchend',e=>{if(!start||!e.changedTouches.length)return;const dx=e.changedTouches[0].clientX-start.x,dy=e.changedTouches[0].clientY-start.y;start=null;if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.3){e.preventDefault();if(dx<0)next();else previous();suppressClick=true;setTimeout(()=>suppressClick=false,350)}},{passive:false});let suppressClick=false;area.addEventListener('click',e=>{if(suppressClick){e.stopPropagation();e.preventDefault()}},true);
-window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{syncReaderViewport();if(!$('reader').classList.contains('hidden'))paginate()},180)});document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')save()});// Local IPA resources are versioned by the application; no service worker needed.if(!localStorage.getItem('reader-bookerly-default-v1')){if(!localStorage.getItem(SETTINGS)){settings.font='Bookerly';settings.size=22;settings.line=1.5;settings.light=false;saveSettings()}localStorage.setItem('reader-bookerly-default-v1','yes')}loadPersonalFont();renderBooks();receiveChapterFromHash();window.addEventListener('hashchange',receiveChapterFromHash);window.postMessage({type:'TR_READER_READY'},'*');
+window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{syncReaderViewport();if(!$('reader').classList.contains('hidden'))paginate()},180)});document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')save()});// Local IPA resources are versioned with the app; no service worker.
+if(!load('reader-bookerly-default-v1',false)){
+  if(!load(SETTINGS,null)){settings.font='Bookerly';settings.size=22;settings.line=1.5;settings.light=false;saveSettings()}
+  vibookBackup('reader-bookerly-default-v1','yes');
+  writeLocal('reader-bookerly-default-v1','yes');
+}
+loadPersonalFont();
+renderBooks();
+receiveChapterFromHash();
+window.addEventListener('hashchange',receiveChapterFromHash);
+window.postMessage({type:'TR_READER_READY'},'*');
 })();
