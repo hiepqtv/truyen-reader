@@ -1,9 +1,9 @@
-name: Build Vibook standalone IPA
+name: Build Hbook standalone IPA
 
 on:
   workflow_dispatch:
   push:
-    branches: [experiment/vibook-standalone]
+    branches: [experiment/hbook-rename]
     paths:
       - 'safari-extension/**'
       - 'ios/**'
@@ -54,7 +54,7 @@ jobs:
           echo "Using $EXT_TOOL"
           xcrun "$EXT_TOOL" safari-extension \
             --ios-only \
-            --app-name Vibook \
+            --app-name Hbook \
             --bundle-identifier com.hiepqtv.vibook \
             --swift \
             --copy-resources \
@@ -102,8 +102,8 @@ jobs:
             echo "::error::Reader still uses remote GitHub Pages"
             exit 1
           fi
-          /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Vibook' "$APP/Info.plist" || /usr/libexec/PlistBuddy -c 'Add :CFBundleDisplayName string Vibook' "$APP/Info.plist"
-          /usr/libexec/PlistBuddy -c 'Set :CFBundleName Vibook' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Hbook' "$APP/Info.plist" || /usr/libexec/PlistBuddy -c 'Add :CFBundleDisplayName string Vibook' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleName Hbook' "$APP/Info.plist"
           test "$(find "$APP/VibookWeb" -maxdepth 1 -type f | wc -l | xargs)" -ge 6
       - name: Package unsigned IPA for ESign
         run: |
@@ -121,11 +121,11 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string vibook' "$APP/Info.plist"
           cp -R "$APP" build/ipa/Payload/
           cd build/ipa
-          zip -q -r -y Vibook-unsigned.ipa Payload
-          unzip -l Vibook-unsigned.ipa | grep '\.appex/'
+          zip -q -r -y Hbook-unsigned.ipa Payload
+          unzip -l Hbook-unsigned.ipa | grep '\.appex/'
       - uses: actions/upload-artifact@v4
         with:
-          name: Vibook-unsigned-IPA
-          path: build/ipa/Vibook-unsigned.ipa
+          name: Hbook-unsigned-IPA
+          path: build/ipa/Hbook-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
