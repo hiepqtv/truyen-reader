@@ -131,7 +131,7 @@
       showPopup();
     }catch(e){
       if(generation===prepareGeneration){readyPacket=null;label('Không thể chuẩn bị chương: '+e.message);showErrorPopup()}
-    }finally{busy=false}
+    }finally{busy=false;if(lastFingerprint!==preparedFingerprint){clearTimeout(debounce);debounce=setTimeout(inspect,300)}}
   }
   function showErrorPopup(){if(panel&&dismissedFingerprint!==lastFingerprint)panel.hidden=false}
   function inspect(){
@@ -139,10 +139,10 @@
     if(!p)return;
     const fingerprint=p.url+'|'+p.body.length+'|'+p.body.slice(-100);
     if(lastFingerprint===fingerprint)return;
+    // Do not modify the fingerprint until preparation is free to start.
+    if(busy)return;
     lastFingerprint=fingerprint;
     readyPacket=null;hidePopup();
-    // Only one prepare at a time; queued rechecks keep the final translated text.
-    if(busy){clearTimeout(debounce);debounce=setTimeout(()=>{busy=false;inspect()},1200);return}
     prepareChapter(p,fingerprint);
   }
   async function initial(){
@@ -174,6 +174,7 @@
     panel.append(top,action,status);document.body.append(panel);
     observer=new MutationObserver(()=>{clearTimeout(debounce);debounce=setTimeout(inspect,850)});
     observer.observe(document.body,{childList:true,subtree:true,characterData:true});
+    api.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&changes.pronounSettings){lastFingerprint='';inspect()}});
     inspect();
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initial,{once:true});else initial();
