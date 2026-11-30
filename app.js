@@ -123,6 +123,10 @@ function persistForm(){
     const changed=b.body!==body&&body.trim()!=='';
     b.title=title;
     if(coverValue)b.coverUrl=validCoverUrl(coverValue);
+    // If the editor switches to a different novel, do not keep unrelated text.
+    if(url&&b.url&&novelSlugFromURL(b.url)!==slug){
+      b.body='';b.chapter='';b.position=0;b.chapterCache={};
+    }
     if(url)b.url=url;
     if(chapter)b.chapter=chapter;
     if(body.trim())b.body=body;
@@ -157,7 +161,7 @@ window.vibookImportChapter = function(packet){ importChapterPacket(packet); retu
 function receiveChapterFromHash(){const hash=location.hash;if(!hash.startsWith('#import='))return;try{const token=hash.slice(8).replace(/-/g,'+').replace(/_/g,'/');const bin=atob(token);const bytes=Uint8Array.from(bin,c=>c.charCodeAt(0));const p=JSON.parse(new TextDecoder().decode(bytes));importChapterPacket(p);history.replaceState(null,'',location.pathname+location.search)}catch(e){history.replaceState(null,'',location.pathname+location.search);alert('Không nhập được chương: '+e.message)}}
 window.addEventListener('message',event=>{if(event.source!==window||event.origin!==location.origin||event.data?.type!=='TR_EXTENSION_CHAPTER')return;try{importChapterPacket(event.data.payload);window.postMessage({type:'TR_READER_IMPORTED',url:event.data.payload.url},'*')}catch(e){console.warn('Import failed',e);window.postMessage({type:'TR_READER_IMPORT_ERROR',message:String(e.message)},'*')}});
 
-function openBook(id){const b=books.find(x=>x.id===id);if(!b)return;activeId=id;if(!b.body.trim()){if(confirm('Chưa có nội dung để phân trang. OK: mở trang gốc để đọc. Hủy: nhập nội dung.'))openOriginal(b.url);else edit(id);return}show('reader');$('readerCaption').textContent=b.chapter||b.title;setAppearance();requestAnimationFrame(()=>{paginate();setPage(Math.min(b.position||0,pages-1));document.fonts?.ready.then(()=>{if(activeId===id&&!$('reader').classList.contains('hidden'))paginate()})})}
+function openBook(id){const b=books.find(x=>x.id===id);if(!b)return;activeId=id;if(!b.body.trim()){if(b.url){openOriginal(b.url)}else{edit(id)}return}show('reader');$('readerCaption').textContent=b.chapter||b.title;setAppearance();requestAnimationFrame(()=>{paginate();setPage(Math.min(b.position||0,pages-1));document.fonts?.ready.then(()=>{if(activeId===id&&!$('reader').classList.contains('hidden'))paginate()})})}
 function cleanText(s){return s.replace(/\r\n?/g,'\n').trim()}
 const DICTIONARY_STORE='truyen-reader-global-dictionary-v1';
 const DICTIONARY_DEFAULT={enabled:false,rules:[]};
