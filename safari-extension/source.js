@@ -88,10 +88,10 @@
     return {url:location.href,title:document.title.slice(0,180),chapter:chapter.trim().slice(0,180),body:best,nextUrl:nextLink(),prevUrl:previousLink(),coverUrl:coverFromPage(document,location.href)};
   }
   function label(text){if(status)status.textContent=text}
-  function hidePopup(){if(panel)panel.hidden=true}
+  function hidePopup(){if(panel){panel.hidden=true;panel.style.display='none'}}
   function showPopup(){
     if(!panel||!readyPacket||dismissedFingerprint===preparedFingerprint)return;
-    panel.hidden=false;
+    panel.hidden=false;panel.style.display='block';
     label('Chương đã sẵn sàng · '+readyPacket.body.length+' ký tự');
   }
   function nativeChapterLink(packet){
@@ -133,10 +133,10 @@
       if(generation===prepareGeneration){readyPacket=null;label('Không thể chuẩn bị chương: '+e.message);showErrorPopup()}
     }finally{busy=false;if(queued){queued=false;clearTimeout(debounce);debounce=setTimeout(inspect,300)}}
   }
-  function showErrorPopup(){if(panel&&dismissedFingerprint!==lastFingerprint)panel.hidden=false}
+  function showErrorPopup(){if(panel&&dismissedFingerprint!==lastFingerprint){panel.hidden=false;panel.style.display='block'}}
   function inspect(){
     const p=extract();
-    if(!p)return;
+    if(!p){if(readyPacket&&readyPacket.url!==location.href){readyPacket=null;hidePopup()}return}
     const fingerprint=p.url+'|'+p.body.length+'|'+p.body.slice(-100);
     if(lastFingerprint===fingerprint)return;
     // Do not modify the fingerprint until preparation is free to start.
@@ -149,7 +149,7 @@
     panel=document.createElement('div');
     panel.id='tr-reader-ready';
     panel.hidden=true;
-    panel.style.cssText='position:fixed;z-index:2147483647;right:12px;bottom:18px;width:min(280px,calc(100vw - 24px));background:#191919;color:#fff;border:1px solid #b99b62;border-radius:13px;padding:11px;box-shadow:0 5px 22px #000a;font:13px -apple-system,sans-serif';
+    panel.style.cssText='display:none;'+'position:fixed;z-index:2147483647;right:12px;bottom:18px;width:min(280px,calc(100vw - 24px));background:#191919;color:#fff;border:1px solid #b99b62;border-radius:13px;padding:11px;box-shadow:0 5px 22px #000a;font:13px -apple-system,sans-serif';
     const top=document.createElement('div');
     top.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px';
     const title=document.createElement('span');title.textContent='📖 Truyện Reader';title.style.fontWeight='600';
