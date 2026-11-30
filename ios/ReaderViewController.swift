@@ -8,7 +8,7 @@ import WebKit
 enum ReaderIncomingLink {
     static var packet: [String: Any]?
     static func accept(_ url: URL?) {
-        guard let url, url.scheme == "truyenreaderauto", url.host == "import",
+        guard let url, url.scheme == "vibook", url.host == "import",
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let encoded = components.queryItems?.first(where: { $0.name == "data" })?.value else { return }
         let normalized = encoded.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
@@ -22,9 +22,12 @@ enum ReaderIncomingLink {
 }
 
 final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
-    private let groupID = "group.com.hiepqtv.truyenreader.auto"
-    private let chapterURL = URL(string: "https://hiepqtv.github.io/truyen-reader/")!
-    private var lastForegroundRefresh = Date.distantPast
+    private let groupID = "group.com.hiepqtv.vibook"
+    // Reader HTML, JavaScript, CSS and images are packaged in Vibook.app.
+    // No GitHub Pages request is necessary to launch or read saved chapters.
+    private var localReaderFile: URL? {
+        Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "VibookWeb")
+    }
     private var reader: WKWebView!
     private var lastImported = ""
     private var ready = false
@@ -75,14 +78,19 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                                name: Notification.Name("TRChapterLinkReceived"), object: nil)
     }
 
-    // URL cache-busting affects only the document request, never the origin or
-    // WebKit website data. Books, fonts, and reading positions remain intact.
     private func loadLatestReader() {
-        var components = URLComponents(url: chapterURL, resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "ios_refresh", value: String(Int(Date().timeIntervalSince1970)))]
-        let request = URLRequest(url: components.url!, cachePolicy: .reloadIgnoringLocalCacheData)
         ready = false
-        reader.load(request)
+        guard let file = localReaderFile else {
+            showFatalReaderError("Thiếu giao diện Vibook trong IPA. Hãy cài lại bản build.")
+            return
+        }
+        reader.loadFileURL(file, allowingReadAccessTo: file.deletingLastPathComponent())
+    }
+
+    private func showFatalReaderError(_ message: String) {
+        let alert = UIAlertController(title: "Vibook", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Đóng", style: .default))
+        present(alert, animated: true)
     }
 
     @objc private func enteredForeground() {
@@ -414,7 +422,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             if browsingCatalog, let n = requestedChapterNumber { findExactChapterLink(n) }
             return
         }
-        guard webView === reader, webView.url?.host == chapterURL.host else { return }
+        guard webView === reader, webView.url?.isFileURL == true else { return }
         ready = true
         importPending()
     }
@@ -438,14 +446,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if fingerprint == lastImported { return }
         lastImported = fingerprint
         let b64 = data.base64EncodedString()
-        // Reuses the PWA's existing, validated #import handler.
+        // Calls the packaged reader import directly; file:// has no HTTPS origin.
         let js = """
         (() => {
           try {
             const bin = atob('\(b64)');
             const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
             const packet = JSON.parse(new TextDecoder().decode(bytes));
-            window.postMessage({ type:'TR_EXTENSION_CHAPTER', payload:packet }, location.origin);
+            if (typeof window.vibookImportChapter !== 'function') return 'Vibook reader not ready';
+            window.vibookImportChapter(packet);
             return true;
           } catch (e) { return String(e); }
         })();
