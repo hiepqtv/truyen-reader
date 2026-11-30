@@ -4,7 +4,7 @@ import SafariServices
 // Safari native messaging endpoint (called by extension background.js).
 // Only user-visible, already-rendered text from the allowed source is persisted.
 class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
-    private let groupID = "group.com.hiepqtv.truyenreader"
+    private let groupID = "group.com.hiepqtv.truyenreader.auto"
 
     func beginRequest(with context: NSExtensionContext) {
         let item = context.inputItems.first as? NSExtensionItem
