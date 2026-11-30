@@ -92,7 +92,72 @@ window.addEventListener('message',event=>{if(event.source!==window||event.origin
 
 function openBook(id){const b=books.find(x=>x.id===id);if(!b)return;activeId=id;if(!b.body.trim()){if(confirm('Chưa có nội dung để phân trang. OK: mở trang gốc để đọc. Hủy: nhập nội dung.'))openOriginal(b.url);else edit(id);return}show('reader');$('readerCaption').textContent=b.chapter||b.title;setAppearance();requestAnimationFrame(()=>{paginate();setPage(Math.min(b.position||0,pages-1));document.fonts?.ready.then(()=>{if(activeId===id&&!$('reader').classList.contains('hidden'))paginate()})})}
 function cleanText(s){return s.replace(/\r\n?/g,'\n').trim()}
-function renderContent(){const b=active();if(!b)return;const host=$('readerText');host.replaceChildren();let chunks=cleanText(b.body).split(/\n\s*\n/).filter(Boolean);if(chunks.length===1)chunks=cleanText(b.body).split('\n').filter(Boolean);for(const t of chunks){const p=document.createElement('p');p.textContent=t.replace(/\n/g,' ');host.append(p)}}
+const DICTIONARY_STORE='truyen-reader-global-dictionary-v1';
+const DICTIONARY_DEFAULT={enabled:false,rules:[]};
+let dictionary=load(DICTIONARY_STORE,DICTIONARY_DEFAULT);
+function escapeRule(text){return text.replace(/[.*+?^\u0024{}()|[\]\\]/g,'\\function renderContent(){')}
+function compiledRules(){
+  const seen=new Set(),rules=[];
+  for(const r of (Array.isArray(dictionary.rules)?dictionary.rules:[]).slice(0,200)){
+    const from=String(r.from||'').trim().normalize('NFC');
+    const to=String(r.to||'').trim().normalize('NFC');
+    const key=from.toLocaleLowerCase('vi');
+    if(!from||!to||from.length>120||to.length>120||seen.has(key))continue;
+    seen.add(key);rules.push({from,to,key});
+  }
+  rules.sort((a,b)=>[...b.from].length-[...a.from].length);
+  return rules;
+}
+function adaptCase(original,replacement){
+  const upper=original.toLocaleUpperCase('vi'),lower=original.toLocaleLowerCase('vi');
+  if(original===upper&&original!==lower)return replacement.toLocaleUpperCase('vi');
+  const first=[...original][0];
+  if(first&&first===first.toLocaleUpperCase('vi')){
+    const chars=[...replacement];return (chars[0]||'').toLocaleUpperCase('vi')+chars.slice(1).join('');
+  }
+  return replacement;
+}
+function replaceForDisplay(text){
+  if(!dictionary.enabled)return text;
+  const rules=compiledRules();if(!rules.length)return text;
+  const exp=new RegExp(rules.map(r=>escapeRule(r.from)).join('|'),'giu');
+  return text.replace(exp,(match,pos,input)=>{
+    const before=pos>0?input[pos-1]:'',after=input[pos+match.length]||'';
+    if((before&&/[\\p{L}\\p{M}\\p{N}_]/u.test(before))||(after&&/[\\p{L}\\p{M}\\p{N}_]/u.test(after)))return match;
+    const key=match.toLocaleLowerCase('vi');
+    const rule=rules.find(r=>r.key===key);
+    return rule?adaptCase(match,rule.to):match;
+  });
+}
+function dictionaryRow(from='',to=''){
+  const row=document.createElement('div');row.className='dictionary-row';
+  const before=document.createElement('input'),after=document.createElement('input'),remove=document.createElement('button');
+  before.placeholder='Từ/cụm gốc';after.placeholder='Thay bằng';
+  before.value=from;after.value=to;before.maxLength=120;after.maxLength=120;
+  remove.type='button';remove.textContent='×';remove.title='Xóa quy tắc';
+  remove.onclick=()=>row.remove();
+  row.append(before,after,remove);$('dictionaryRules').append(row);
+}
+function openDictionary(){
+  $('readerMenu').classList.add('hidden');
+  const host=$('dictionaryRules');host.replaceChildren();
+  $('dictionaryEnabled').checked=!!dictionary.enabled;
+  for(const rule of (dictionary.rules||[]))dictionaryRow(rule.from,rule.to);
+  $('dictionaryScreen').classList.remove('hidden');
+}
+function saveDictionary(){
+  const rules=[...$('dictionaryRules').children].map(row=>({from:row.children[0].value.trim(),to:row.children[1].value.trim()}));
+  if(rules.some(r=>!r.from||!r.to)){alert('Hãy nhập đủ hai ô trong mỗi quy tắc.');return}
+  if(rules.length>200){alert('Tối đa 200 quy tắc.');return}
+  const keys=rules.map(r=>r.from.normalize('NFC').toLocaleLowerCase('vi'));
+  if(new Set(keys).size!==keys.length){alert('Có quy tắc trùng nhau.');return}
+  const fraction=pages>1?page/(pages-1):0;
+  dictionary={enabled:$('dictionaryEnabled').checked,rules};
+  try{localStorage.setItem(DICTIONARY_STORE,JSON.stringify(dictionary))}catch(e){alert('Không lưu được từ điển: '+e.message);return}
+  $('dictionaryScreen').classList.add('hidden');
+  requestAnimationFrame(()=>{paginate();setPage(Math.round(fraction*(pages-1)))});
+}
+function renderContent(){const b=active();if(!b)return;const host=$('readerText');host.replaceChildren();let chunks=replaceForDisplay(cleanText(b.body)).split(/\n\s*\n/).filter(Boolean);if(chunks.length===1)chunks=replaceForDisplay(cleanText(b.body)).split('\n').filter(Boolean);for(const t of chunks){const p=document.createElement('p');p.textContent=t.replace(/\n/g,' ');host.append(p)}}
 function paginate(){if($('reader').classList.contains('hidden'))return;syncReaderViewport();renderContent();const area=$('readArea'),host=$('readerText');const areaW=area.getBoundingClientRect().width;const inset=areaW<=360?20:25;const innerW=Math.max(1,areaW-inset*2);const stride=innerW+inset*2;host.style.columnWidth=innerW+'px';host.style.columnGap=(inset*2)+'px';host.scrollLeft=0; // Nội dung nhiều cột được cuộn ngang theo từng trang.
 // scrollWidth is computed for all horizontally flowed columns in the fixed-height container.
 const fullWidth=host.scrollWidth;pages=Math.max(1,Math.ceil((fullWidth+1)/stride));setPage(Math.min(page,pages-1),false)}
@@ -154,6 +219,10 @@ $('librarySortBtn').onclick=()=>{
   renderBooks();
 };
 $('addBtn').onclick=()=>edit(null);$('saveBtn').onclick=persistForm;document.querySelectorAll('[data-back="library"]').forEach(x=>x.onclick=()=>{renderBooks();show('library')});$('removeBtn').onclick=()=>{if(!formId||!confirm('Xóa truyện này khỏi thư viện?'))return;books=books.filter(x=>x.id!==formId);save();renderBooks();show('library')};$('openOrigBtn').onclick=()=>openOriginal($('urlInput').value.trim());$('importBtn').onclick=()=>$('fileInput').click();$('fileInput').onchange=async e=>{const f=e.target.files?.[0];if(!f)return;if(f.size>5*1024*1024){alert('Tệp TXT phải nhỏ hơn 5 MB.');return}const buf=await f.arrayBuffer();const decoder=new TextDecoder('utf-8');$('bodyInput').value=decoder.decode(buf);e.target.value=''};
+$('dictionaryOpen').onclick=openDictionary;
+$('dictionaryAdd').onclick=()=>dictionaryRow();
+$('dictionarySave').onclick=saveDictionary;
+$('dictionaryCancel').onclick=()=>$('dictionaryScreen').classList.add('hidden');
 $('readerBack').onclick=()=>{menu(false);renderBooks();show('library')};$('menuLibrary').onclick=()=>{menu(false);renderBooks();show('library')};$('readerEdit').onclick=()=>menu($('readerMenu').classList.contains('hidden'));// Both side touch areas always advance a page. Only a rightward swipe goes back.
 $('touchLeft').onclick=next;$('touchRight').onclick=next;$('touchCenter').onclick=()=>menu($('readerMenu').classList.contains('hidden'));$('closeMenu').onclick=()=>menu(false);$('chapterProgress').oninput=e=>setPage(Number(e.target.value)-1);$('fontSize').oninput=reflow;$('lineHeight').oninput=reflow;document.querySelectorAll('.theme-choice').forEach(btn=>btn.addEventListener('click',()=>{settings.theme=btn.dataset.theme;settings.light=settings.theme==='paper';saveSettings();setAppearance()}));$('personalFontBtn').onclick=()=>$('personalFontFile').click();$('personalFontFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>4000000||!file.name.toLowerCase().endsWith('.ttf')){alert('Chỉ chọn tệp Bookerly.ttf (tối đa 4MB), không chọn tệp ZIP.');return}try{await savePersonalFont(file);settings.font='Bookerly';saveSettings();setAppearance();alert('Đã nạp font Bookerly trên thiết bị này. Font không được tải lên GitHub.')}catch(err){alert('Không lưu được font: '+err.message)}finally{e.target.value=''}};$('fontBtn').onclick=()=>{const opts=['Bookerly','Literata','Iowan','Georgia','System'];settings.font=opts[(opts.indexOf(settings.font)+1)%opts.length];saveSettings();setAppearance();requestAnimationFrame(paginate)};$('sourceBtn').onclick=()=>openOriginal(active()?.url);$('editBtn').onclick=()=>{menu(false);edit(activeId)};
 function syncReaderViewport(){const vv=window.visualViewport;const h=vv?vv.height:window.innerHeight;document.documentElement.style.setProperty('--reader-visible-height',Math.round(h)+'px')}
