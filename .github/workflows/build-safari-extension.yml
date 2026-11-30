@@ -1,12 +1,18 @@
-name: Build TruyenReader Auto IPA (experimental)
+name: Build Vibook standalone IPA
 
 on:
   workflow_dispatch:
   push:
-    branches: [experiment/reader-auto-chapter]
+    branches: [experiment/vibook-standalone]
     paths:
       - 'safari-extension/**'
       - 'ios/**'
+      - 'app.js'
+      - 'index.html'
+      - 'style.css'
+      - 'manifest.webmanifest'
+      - 'icon.png'
+      - 'icon-512.png'
       - '.github/workflows/build-safari-extension.yml'
 
 permissions:
@@ -46,8 +52,8 @@ jobs:
           echo "Using $EXT_TOOL"
           xcrun "$EXT_TOOL" safari-extension \
             --ios-only \
-            --app-name TruyenReaderAuto \
-            --bundle-identifier com.hiepqtv.truyenreader.auto \
+            --app-name Vibook \
+            --bundle-identifier com.hiepqtv.vibook \
             --swift \
             --copy-resources \
             --project-location "$PWD/build/generated" \
@@ -79,6 +85,24 @@ jobs:
             -derivedDataPath "$PWD/build/DerivedData" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             build
+      - name: Package offline Vibook reader resources
+        run: |
+          set -euo pipefail
+          APP="$(find build/DerivedData/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -n 1)"
+          test -n "$APP"
+          mkdir -p "$APP/VibookWeb"
+          cp index.html app.js style.css manifest.webmanifest icon.png icon-512.png "$APP/VibookWeb/"
+          test -s "$APP/VibookWeb/index.html"
+          test -s "$APP/VibookWeb/app.js"
+          test -s "$APP/VibookWeb/style.css"
+          # Fail the build if the reader still depends on GitHub Pages.
+          if grep -q 'https://hiepqtv.github.io/truyen-reader/' ios/ReaderViewController.swift; then
+            echo "::error::Reader still uses remote GitHub Pages"
+            exit 1
+          fi
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Vibook' "$APP/Info.plist" || /usr/libexec/PlistBuddy -c 'Add :CFBundleDisplayName string Vibook' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleName Vibook' "$APP/Info.plist"
+          test "$(find "$APP/VibookWeb" -maxdepth 1 -type f | wc -l | xargs)" -ge 6
       - name: Package unsigned IPA for ESign
         run: |
           set -euo pipefail
@@ -90,16 +114,16 @@ jobs:
           # Register native deep link after the unsigned build, before ESign.
           /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes array' "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0 dict' "$APP/Info.plist"
-          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLName string com.hiepqtv.truyenreader.auto' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLName string com.hiepqtv.vibook' "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes array' "$APP/Info.plist"
-          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string truyenreaderauto' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string vibook' "$APP/Info.plist"
           cp -R "$APP" build/ipa/Payload/
           cd build/ipa
-          zip -q -r -y TruyenReaderAuto-unsigned.ipa Payload
-          unzip -l TruyenReaderAuto-unsigned.ipa | grep '\.appex/'
+          zip -q -r -y Vibook-unsigned.ipa Payload
+          unzip -l Vibook-unsigned.ipa | grep '\.appex/'
       - uses: actions/upload-artifact@v4
         with:
-          name: TruyenReaderAuto-unsigned-IPA
-          path: build/ipa/TruyenReaderAuto-unsigned.ipa
+          name: Vibook-unsigned-IPA
+          path: build/ipa/Vibook-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
