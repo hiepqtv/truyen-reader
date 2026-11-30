@@ -203,6 +203,46 @@ function isDialoguePronounRule(rule){
   return /^(?:anh|anh ấy|anh ta)$/iu.test(rule.key)
     && COMMON_PRONOUNS.has(rule.to.toLocaleLowerCase('vi'));
 }
+// Common Vietnamese compounds and kinship titles in which "anh" is not a
+// replaceable third-person pronoun. Check whole next words, never a prefix.
+const HBOOK_ANH_NEXT_WORDS=new Set([
+  // Lexical compounds / Sino-Vietnamese terms
+  'hùng','linh','tài','hào','kiệt','dũng','thư','tú','minh',
+  'tuấn','hoa','khí','phong','đào','thảo','túc','vũ',
+  // Relatives and forms of address
+  'em','chị','trai','rể','họ','ruột','nuôi','cả','hai','ba',
+  'tư','út','kết','chàng','bạn',
+  // Occupational labels, not the character's pronoun
+  'lính','thợ',
+  // English language / country nouns
+  'văn','ngữ','quốc'
+]);
+const HBOOK_ANH_PREVIOUS_WORDS=new Set([
+  'tinh', 'quần'
+]);
+const HBOOK_ANH_EXACT_PHRASES=[
+  'anh hùng','anh linh','anh tài','anh hào','anh kiệt',
+  'anh dũng','anh thư','anh tú','anh minh','anh tuấn',
+  'anh hoa','anh khí','anh phong','anh đào','anh thảo',
+  'anh túc','anh vũ','anh em','anh chị','anh trai',
+  'anh rể','anh họ','anh ruột','anh nuôi','anh cả',
+  'anh hai','anh ba','anh tư','anh út','anh kết nghĩa',
+  'anh chàng','anh bạn','anh lính','anh thợ',
+  'anh bác sĩ','anh cảnh sát','anh tài xế',
+  'anh nhân viên','anh thanh niên','anh văn','anh ngữ',
+  'anh quốc','tinh anh','quần anh'
+];
+const HBOOK_ANH_SAFE_PHRASES=HBOOK_ANH_EXACT_PHRASES.map(phrase=>phrase.toLocaleLowerCase('vi'));
+function isProtectedAnhCompound(input,pos,length){
+  // Match adjacent whole words; never confuse 'anh' with an arbitrary substring.
+  const following=/^\s+([\p{L}\p{M}]+)/u.exec(input.slice(pos+length));
+  if(following&&HBOOK_ANH_NEXT_WORDS.has(following[1].normalize('NFC').toLocaleLowerCase('vi')))return true;
+  const wordsAfter=/^\s+([\p{L}\p{M}]+)\s+([\p{L}\p{M}]+)/u.exec(input.slice(pos+length));
+  if(wordsAfter&&new Set(['bác sĩ','cảnh sát','tài xế','nhân viên','thanh niên']).has((wordsAfter[1]+' '+wordsAfter[2]).normalize('NFC').toLocaleLowerCase('vi')))return true;
+  const before=/([\p{L}\p{M}]+)\s+$/u.exec(input.slice(0,pos));
+  if(before&&HBOOK_ANH_PREVIOUS_WORDS.has(before[1].normalize('NFC').toLocaleLowerCase('vi')))return true;
+  return false;
+}
 function replaceForDisplay(text){
   // Narrator pronouns are built into Hbook; manually entered terminology is
   // independent and can still be disabled without disabling pronoun handling.
@@ -219,6 +259,7 @@ function replaceForDisplay(text){
        (after&&/[\p{L}\p{M}\p{N}_]/u.test(after)))return match;
     const rule=lookup.get(match.toLocaleLowerCase('vi'));
     if(!rule)return match;
+    if(rule.kind==='pronoun'&&rule.key==='anh'&&isProtectedAnhCompound(input,pos,match.length))return match;
     if(dialogue&&rule.kind==='pronoun'){
       for(let i=pos;i<pos+match.length;i++)if(dialogue[i])return match;
     }
