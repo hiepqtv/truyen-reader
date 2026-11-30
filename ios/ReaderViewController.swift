@@ -21,13 +21,18 @@ enum ReaderIncomingLink {
     }
 }
 
-final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private let groupID = "group.com.hiepqtv.truyenreader"
     private let chapterURL = URL(string: "https://hiepqtv.github.io/truyen-reader/")!
     private var lastForegroundRefresh = Date.distantPast
     private var reader: WKWebView!
     private var lastImported = ""
     private var ready = false
+    private var chapterBrowser: WKWebView!
+    private var sourcePanel: UIView!
+    private var sourceLabel: UILabel!
+    private var pendingSourceURL: URL?
+    private var lastCaptured = ""
 
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
@@ -51,6 +56,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             web.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         ])
+        setupAutoChapterBrowser()
         loadLatestReader()
         NotificationCenter.default.addObserver(self, selector: #selector(enteredForeground),
                                                name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -74,6 +80,152 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         importPending()
     }
 
+
+    private func setupAutoChapterBrowser() {
+        let controller = WKUserContentController()
+        controller.add(self, name: "autoChapter")
+        controller.addUserScript(WKUserScript(source: Self.captureScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.userContentController = controller
+        let panel = UIView()
+        panel.backgroundColor = .black
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        panel.isHidden = true
+        sourcePanel = panel
+        view.addSubview(panel)
+        NSLayoutConstraint.activate([
+            panel.topAnchor.constraint(equalTo: view.topAnchor),
+            panel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            panel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        ])
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.translatesAutoresizingMaskIntoConstraints = false
+        chapterBrowser = web
+        panel.addSubview(web)
+        let toolbar = UIView()
+        toolbar.translatesAutoresizingMaskIntoConstraints = false
+        toolbar.backgroundColor = UIColor.black.withAlphaComponent(0.9)
+        panel.addSubview(toolbar)
+        let title = UILabel()
+        title.textColor = .white
+        title.text = "Chờ trang dịch tải xong..."
+        title.font = .systemFont(ofSize: 13)
+        title.translatesAutoresizingMaskIntoConstraints = false
+        title.textAlignment = .center
+        sourceLabel = title
+        toolbar.addSubview(title)
+        let close = UIButton(type: .system)
+        close.setTitle("Đóng", for: .normal)
+        close.translatesAutoresizingMaskIntoConstraints = false
+        close.addTarget(self, action: #selector(closeSource), for: .touchUpInside)
+        toolbar.addSubview(close)
+        NSLayoutConstraint.activate([
+            toolbar.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+            toolbar.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
+            toolbar.topAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.topAnchor),
+            toolbar.heightAnchor.constraint(equalToConstant: 46),
+            title.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 12),
+            title.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -4),
+            title.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
+            close.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -12),
+            close.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
+            close.widthAnchor.constraint(equalToConstant: 54),
+            web.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+            web.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
+            web.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo: panel.trailingAnchor)
+        ])
+    }
+    @objc private func closeSource() {
+        pendingSourceURL = nil
+        chapterBrowser.stopLoading()
+        sourcePanel.isHidden = true
+    }
+    private func openSource(_ url: URL) {
+        guard url.scheme == "https",
+              ["webtruyendich.com","www.webtruyendich.com"].contains(url.host ?? ""),
+              url.path.hasPrefix("/truyen/") else { return }
+        pendingSourceURL = url
+        lastCaptured = ""
+        sourceLabel.text = "Đang tải chương và chờ bản dịch..."
+        sourcePanel.isHidden = false
+        chapterBrowser.load(URLRequest(url: url))
+    }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "autoChapter",
+              message.webView === chapterBrowser,
+              let packet = message.body as? [String:Any],
+              let urlText = packet["url"] as? String,
+              let url = URL(string: urlText),
+              let body = packet["body"] as? String,
+              body.count >= 450, body.count <= 200_000,
+              pendingSourceURL != nil,
+              chapterBrowser.url == url,
+              ["webtruyendich.com","www.webtruyendich.com"].contains(url.host ?? ""),
+              ["webtruyendich.com","www.webtruyendich.com"].contains(message.frameInfo.securityOrigin.host) else { return }
+        let fingerprint = urlText + "|" + String(body.count) + "|" + String(body.suffix(80))
+        if lastCaptured == fingerprint { return }
+        lastCaptured = fingerprint
+        ReaderIncomingLink.packet = packet
+        sourcePanel.isHidden = true
+        pendingSourceURL = nil
+        importPending()
+    }
+    private static let captureScript = #"""
+    (() => {
+      if (window.__trAutoCapture) return;
+      window.__trAutoCapture = true;
+      if (!/^\/truyen\//.test(location.pathname)) return;
+      let last = '', stable = 0, sent = '';
+      const allowed = /^https:\/\/(?:www\.)?webtruyendich\.com\/truyen\//i;
+      function neighbor(re) {
+        for (const a of document.querySelectorAll('a[href]')) {
+          if (!re.test(a.textContent || '') && !re.test(a.rel || '')) continue;
+          try {
+            const u = new URL(a.href, location.href);
+            if (allowed.test(u.href) && u.href !== location.href) return u.href;
+          } catch {}
+        }
+        return null;
+      }
+      function check() {
+        const heading = (document.querySelector('h1')?.innerText || document.title || '').trim();
+        if (!/chương\s*\d+/i.test(heading + location.pathname)) return;
+        let body = '';
+        for (const selector of ['.chapter-content','#chapter-content','[class*="chapterContent"]','.reading-content','.novel-content','.prose','article','main']) {
+          for (const node of document.querySelectorAll(selector)) {
+            const clone = node.cloneNode(true);
+            clone.querySelectorAll('nav,header,footer,aside,script,style,button,form,.comments,[class*="advert"],[id*="advert"]').forEach(n=>n.remove());
+            const paragraphs = Array.from(clone.querySelectorAll('p')).map(p=>p.textContent.trim()).filter(t=>t.length>25);
+            const candidate = paragraphs.length>=3 ? paragraphs.join('\n\n') : (clone.textContent||'').trim();
+            if (candidate.length > body.length && candidate.length<=200000) body = candidate;
+          }
+        }
+        if (body.length<450) return;
+        const fingerprint = location.href+'|'+body.length+'|'+body.slice(-80);
+        if (fingerprint===sent) return;
+        stable = fingerprint===last ? stable+1 : 0;
+        last = fingerprint;
+        if (stable<2) return;
+        sent = fingerprint;
+        window.webkit.messageHandlers.autoChapter.postMessage({
+          url:location.href, title:document.title.slice(0,180),
+          chapter:(heading.match(/Chương\s*\d+[^\n|–-]*/i)?.[0]||heading).slice(0,180),
+          body, nextUrl:neighbor(/chương\s*(tiếp|sau)|next\s*chapter|next/i),
+          prevUrl:neighbor(/chương\s*(trước|trở về)|previous\s*chapter|prev/i)
+        });
+      }
+      const observer = new MutationObserver(()=>{clearTimeout(window.__trAutoDelay);window.__trAutoDelay=setTimeout(check,550)});
+      observer.observe(document.documentElement,{childList:true,characterData:true,subtree:true});
+      setInterval(check,1000);
+      check();
+    })();
+    """#
+
     // The PWA uses window.open(...) for "Đọc trên website".
     // A standalone WKWebView ignores target=_blank unless its UI delegate handles it.
     func webView(_ webView: WKWebView,
@@ -82,13 +234,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = navigationAction.request.url, url.scheme == "https",
            ["webtruyendich.com", "www.webtruyendich.com"].contains(url.host ?? "") {
-            UIApplication.shared.open(url)
+            openSource(url)
         }
         return nil
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard webView.url?.host == chapterURL.host else { return }
+        guard webView === reader, webView.url?.host == chapterURL.host else { return }
         ready = true
         importPending()
     }
