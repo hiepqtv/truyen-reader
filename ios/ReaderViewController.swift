@@ -56,12 +56,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           try {
             const bytes = Uint8Array.from(atob('\(token)'), c => c.charCodeAt(0));
             const values = JSON.parse(new TextDecoder().decode(bytes));
+            window.__hbookNativeState = values;
             for (const [key, value] of Object.entries(values)) {
-              if (typeof value === 'string' && !localStorage.getItem(key)) {
-                localStorage.setItem(key, value);
-              }
+              if (typeof value !== 'string') continue;
+              try { localStorage.setItem(key, value); }
+              catch (e) { console.warn('Hbook localStorage unavailable:', e); }
             }
-          } catch (error) { console.warn('Vibook restore:', error); }
+          } catch (error) { console.warn('Hbook restore:', error); }
         })();
         """
     }
@@ -166,7 +167,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       button.style.cssText = 'font-size:23px;min-width:38px;min-height:42px;color:inherit';
       button.addEventListener('click', () => {
         let books = [];
-        try { books = JSON.parse(localStorage.getItem('truyen-reader-books-v1') || '[]'); } catch {}
+        try { books = window.hbookGetBooks ? window.hbookGetBooks() : JSON.parse(localStorage.getItem('truyen-reader-books-v1') || '[]'); } catch {}
         const title = document.getElementById('readerCaption')?.textContent || '';
         const book = books.find(b => b.chapter === title && /^https:\/\/(?:www\.)?webtruyendich\.com\/truyen\//i.test(b.url || ''));
         if (!book) { alert('Chưa xác định được liên kết truyện. Hãy mở một chương đã tải.'); return; }
