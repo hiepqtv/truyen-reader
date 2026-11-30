@@ -95,7 +95,7 @@ function cleanText(s){return s.replace(/\r\n?/g,'\n').trim()}
 const DICTIONARY_STORE='truyen-reader-global-dictionary-v1';
 const DICTIONARY_DEFAULT={enabled:false,rules:[]};
 let dictionary=load(DICTIONARY_STORE,DICTIONARY_DEFAULT);
-function escapeRule(text){return text.replace(/[.*+?^\u0024{}()|[\]\\]/g,'\\function renderContent(){')}
+function escapeRule(text){return text.replace(/[^\p{L}\p{M}\p{N}\s]/gu, c=>'\\'+c)}
 function compiledRules(){
   const seen=new Set(),rules=[];
   for(const r of (Array.isArray(dictionary.rules)?dictionary.rules:[]).slice(0,200)){
@@ -122,8 +122,8 @@ function replaceForDisplay(text){
   const rules=compiledRules();if(!rules.length)return text;
   const exp=new RegExp(rules.map(r=>escapeRule(r.from)).join('|'),'giu');
   return text.replace(exp,(match,pos,input)=>{
-    const before=pos>0?input[pos-1]:'',after=input[pos+match.length]||'';
-    if((before&&/[\\p{L}\\p{M}\\p{N}_]/u.test(before))||(after&&/[\\p{L}\\p{M}\\p{N}_]/u.test(after)))return match;
+    const before=pos>0?Array.from(input.slice(0,pos)).at(-1)||'':'',after=Array.from(input.slice(pos+match.length))[0]||'';
+    if((before&&/[\p{L}\p{M}\p{N}_]/u.test(before))||(after&&/[\p{L}\p{M}\p{N}_]/u.test(after)))return match;
     const key=match.toLocaleLowerCase('vi');
     const rule=rules.find(r=>r.key===key);
     return rule?adaptCase(match,rule.to):match;
