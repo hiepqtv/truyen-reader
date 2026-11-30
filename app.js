@@ -108,13 +108,20 @@ function compiledRules(){
   rules.sort((a,b)=>[...b.from].length-[...a.from].length);
   return rules;
 }
-function adaptCase(original,replacement){
-  const upper=original.toLocaleUpperCase('vi'),lower=original.toLocaleLowerCase('vi');
-  if(original===upper&&original!==lower)return replacement.toLocaleUpperCase('vi');
-  const first=[...original][0];
-  if(first&&first===first.toLocaleUpperCase('vi')){
-    const chars=[...replacement];return (chars[0]||'').toLocaleUpperCase('vi')+chars.slice(1).join('');
+const COMMON_PRONOUNS=new Set(['hắn','hắn ta','nàng','nàng ta','gã','lão','y','ta','ngươi','anh','anh ấy','cô','cô ấy','chị','ông','bà','nó','họ','bọn họ','chàng','cậu','em','tôi','mình','thiếp']);
+function adaptCase(original,replacement,sourcePrefix){
+  // Pronouns follow Vietnamese sentence casing, NOT capitalization of the
+  // original translation or capitalization typed into a dictionary rule.
+  const normalized=replacement.toLocaleLowerCase('vi');
+  if(COMMON_PRONOUNS.has(normalized)){
+    const before=sourcePrefix.slice(-240);
+    const startsSentence=/(?:^|[.!?…。！？]\s*|\n\s*\n)[\s"'“”‘’(\[–—-]*$/u.test(before);
+    const value=normalized;
+    if(!startsSentence)return value;
+    const chars=[...value];
+    return (chars[0]||'').toLocaleUpperCase('vi')+chars.slice(1).join('');
   }
+  // Terms and proper names keep the exact casing configured by the reader.
   return replacement;
 }
 function replaceForDisplay(text){
@@ -126,7 +133,7 @@ function replaceForDisplay(text){
     if((before&&/[\p{L}\p{M}\p{N}_]/u.test(before))||(after&&/[\p{L}\p{M}\p{N}_]/u.test(after)))return match;
     const key=match.toLocaleLowerCase('vi');
     const rule=rules.find(r=>r.key===key);
-    return rule?adaptCase(match,rule.to):match;
+    return rule?adaptCase(match,rule.to,input.slice(0,pos)):match;
   });
 }
 function dictionaryRow(from='',to=''){
