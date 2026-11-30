@@ -6,7 +6,7 @@
   const READER='https://hiepqtv.github.io/truyen-reader/';
   const SITE=/^(www\.)?webtruyendich\.com$/;
   const SELECTORS=['.chapter-content','#chapter-content','[class*="chapterContent"]','.reading-content','.novel-content','.prose','article','main'];
-  let lastFingerprint='',busy=false,observer,debounce,prepareGeneration=0;
+  let lastFingerprint='',busy=false,observer,debounce,prepareGeneration=0,queued=false;
   let panel,action,status,readyPacket=null,dismissedFingerprint='',preparedFingerprint='';
 
   function nextLink(){
@@ -131,7 +131,7 @@
       showPopup();
     }catch(e){
       if(generation===prepareGeneration){readyPacket=null;label('Không thể chuẩn bị chương: '+e.message);showErrorPopup()}
-    }finally{busy=false;if(lastFingerprint!==preparedFingerprint){clearTimeout(debounce);debounce=setTimeout(inspect,300)}}
+    }finally{busy=false;if(queued){queued=false;clearTimeout(debounce);debounce=setTimeout(inspect,300)}}
   }
   function showErrorPopup(){if(panel&&dismissedFingerprint!==lastFingerprint)panel.hidden=false}
   function inspect(){
@@ -140,7 +140,7 @@
     const fingerprint=p.url+'|'+p.body.length+'|'+p.body.slice(-100);
     if(lastFingerprint===fingerprint)return;
     // Do not modify the fingerprint until preparation is free to start.
-    if(busy)return;
+    if(busy){queued=true;return}
     lastFingerprint=fingerprint;
     readyPacket=null;hidePopup();
     prepareChapter(p,fingerprint);
