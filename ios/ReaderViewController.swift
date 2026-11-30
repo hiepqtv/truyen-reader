@@ -33,6 +33,12 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var sourceLabel: UILabel!
     private var pendingSourceURL: URL?
     private var lastCaptured = ""
+    private var browsingCatalog = false
+    private var requestedChapterNumber: Int?
+    private var catalogBookURL: URL?
+    private var chapterNumberField: UITextField!
+    private var chapterSearchButton: UIButton!
+
 
     override var prefersStatusBarHidden: Bool { true }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
@@ -40,7 +46,12 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let readerConfig = WKWebViewConfiguration()
+        let readerScripts = WKUserContentController()
+        readerScripts.add(self, name: "autoReaderUI")
+        readerScripts.addUserScript(WKUserScript(source: Self.catalogButtonScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        readerConfig.userContentController = readerScripts
+        let web = WKWebView(frame: .zero, configuration: readerConfig)
         reader = web
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -80,6 +91,31 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         importPending()
     }
 
+
+    private static let catalogButtonScript = #"""
+    (() => {
+      if (window.__autoReaderCatalogButton) return;
+      const header = document.getElementById('readerHeader');
+      const settingsButton = document.getElementById('readerEdit');
+      if (!header || !settingsButton) return;
+      const button = document.createElement('button');
+      button.id = 'autoCatalogButton';
+      button.textContent = '☷';
+      button.title = 'Danh sách chương';
+      button.setAttribute('aria-label', 'Danh sách chương');
+      button.style.cssText = 'font-size:23px;min-width:38px;min-height:42px;color:inherit';
+      button.addEventListener('click', () => {
+        let books = [];
+        try { books = JSON.parse(localStorage.getItem('truyen-reader-books-v1') || '[]'); } catch {}
+        const title = document.getElementById('readerCaption')?.textContent || '';
+        const book = books.find(b => b.chapter === title && /^https:\/\/(?:www\.)?webtruyendich\.com\/truyen\//i.test(b.url || ''));
+        if (!book) { alert('Chưa xác định được liên kết truyện. Hãy mở một chương đã tải.'); return; }
+        window.webkit.messageHandlers.autoReaderUI.postMessage({action:'catalog',url:book.url});
+      });
+      header.insertBefore(button, settingsButton);
+      window.__autoReaderCatalogButton = true;
+    })();
+    """#
 
     private func setupAutoChapterBrowser() {
         let controller = WKUserContentController()
@@ -123,13 +159,39 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         close.translatesAutoresizingMaskIntoConstraints = false
         close.addTarget(self, action: #selector(closeSource), for: .touchUpInside)
         toolbar.addSubview(close)
+        let chapterField = UITextField()
+        chapterField.placeholder = "Số chương"
+        chapterField.keyboardType = .numberPad
+        chapterField.backgroundColor = .white
+        chapterField.textColor = .black
+        chapterField.layer.cornerRadius = 7
+        chapterField.font = .systemFont(ofSize: 15)
+        chapterField.textAlignment = .center
+        chapterField.translatesAutoresizingMaskIntoConstraints = false
+        chapterField.isHidden = true
+        chapterNumberField = chapterField
+        toolbar.addSubview(chapterField)
+        let jump = UIButton(type: .system)
+        jump.setTitle("Tìm", for: .normal)
+        jump.translatesAutoresizingMaskIntoConstraints = false
+        jump.isHidden = true
+        jump.addTarget(self, action: #selector(findChapterNumber), for: .touchUpInside)
+        chapterSearchButton = jump
+        toolbar.addSubview(jump)
         NSLayoutConstraint.activate([
             toolbar.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
             toolbar.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
             toolbar.topAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.topAnchor),
             toolbar.heightAnchor.constraint(equalToConstant: 46),
             title.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 12),
-            title.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -4),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: chapterField.leadingAnchor, constant: -6),
+            chapterField.trailingAnchor.constraint(equalTo: jump.leadingAnchor, constant: -4),
+            chapterField.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
+            chapterField.widthAnchor.constraint(equalToConstant: 85),
+            chapterField.heightAnchor.constraint(equalToConstant: 32),
+            jump.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -2),
+            jump.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
+            jump.widthAnchor.constraint(equalToConstant: 34),
             title.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
             close.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -12),
             close.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
@@ -140,8 +202,85 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             web.trailingAnchor.constraint(equalTo: panel.trailingAnchor)
         ])
     }
+    private func catalogRoot(from chapterURL: URL) -> URL? {
+        guard chapterURL.scheme == "https",
+              ["webtruyendich.com", "www.webtruyendich.com"].contains(chapterURL.host ?? "") else { return nil }
+        let parts = chapterURL.pathComponents.filter { $0 != "/" }
+        guard parts.count >= 2, parts[0] == "truyen", !parts[1].isEmpty else { return nil }
+        var url = URLComponents()
+        url.scheme = "https"
+        url.host = chapterURL.host
+        url.path = "/truyen/" + parts[1]
+        return url.url
+    }
+    private func openCatalog(_ chapterURL: URL) {
+        guard let root = catalogRoot(from: chapterURL) else { return }
+        catalogBookURL = root
+        browsingCatalog = true
+        requestedChapterNumber = nil
+        pendingSourceURL = nil
+        lastCaptured = ""
+        chapterNumberField.isHidden = false
+        chapterSearchButton.isHidden = false
+        sourceLabel.text = "Danh sách chương"
+        sourcePanel.isHidden = false
+        chapterBrowser.load(URLRequest(url: root))
+    }
+    @objc private func findChapterNumber() {
+        guard browsingCatalog, let root = catalogBookURL,
+              let value = chapterNumberField.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let number = Int(value), (1...100000).contains(number) else {
+            sourceLabel.text = "Nhập số chương hợp lệ"
+            return
+        }
+        chapterNumberField.resignFirstResponder()
+        requestedChapterNumber = number
+        // The source currently shows around 50 chapters/page. Look up the real
+        // anchor on that page; never synthesize a chapter URL from a number.
+        var components = URLComponents(url: root, resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "page", value: String((number - 1) / 50 + 1))]
+        sourceLabel.text = "Đang tìm chương \(number)…"
+        if let url = components.url { chapterBrowser.load(URLRequest(url: url)) }
+    }
+    private func findExactChapterLink(_ number: Int, attempts: Int = 0) {
+        guard browsingCatalog, requestedChapterNumber == number, attempts < 7,
+              let loadedURL = chapterBrowser.url,
+              catalogRoot(from: loadedURL) == catalogBookURL else { return }
+        let js = #"""
+        (() => {
+          const target = TARGET_NUMBER;
+          for (const a of document.querySelectorAll('a[href]')) {
+            const text = (a.textContent || '').trim();
+            const m = text.match(/^\s*Chương\s*(\d+)(?!\d)/i);
+            if (!m || Number(m[1]) !== target) continue;
+            try {
+              const u = new URL(a.href,location.href);
+              if (/^https:\/\/(?:www\.)?webtruyendich\.com\/truyen\//i.test(u.href) && /\/chuong-\d+/i.test(u.pathname)) return u.href;
+            } catch {}
+          }
+          return null;
+        })();
+        """#.replacingOccurrences(of: "TARGET_NUMBER", with: String(number))
+        chapterBrowser.evaluateJavaScript(js) { [weak self] result, error in
+            guard let self = self, self.browsingCatalog, self.requestedChapterNumber == number else { return }
+            if let value = result as? String, let url = URL(string: value) {
+                self.requestedChapterNumber = nil
+                self.openSource(url)
+            } else if attempts < 6 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
+                    self.findExactChapterLink(number, attempts: attempts + 1)
+                }
+            } else {
+                self.sourceLabel.text = "Chưa thấy chương \(number) trong trang này"
+            }
+        }
+    }
+
     @objc private func closeSource() {
         pendingSourceURL = nil
+        browsingCatalog = false
+        requestedChapterNumber = nil
+        chapterNumberField.resignFirstResponder()
         chapterBrowser.stopLoading()
         sourcePanel.isHidden = true
     }
@@ -149,13 +288,26 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         guard url.scheme == "https",
               ["webtruyendich.com","www.webtruyendich.com"].contains(url.host ?? ""),
               url.path.hasPrefix("/truyen/") else { return }
+        browsingCatalog = false
+        requestedChapterNumber = nil
         pendingSourceURL = url
+        chapterNumberField.isHidden = true
+        chapterSearchButton.isHidden = true
         lastCaptured = ""
         sourceLabel.text = "Đang tải chương và chờ bản dịch..."
         sourcePanel.isHidden = false
         chapterBrowser.load(URLRequest(url: url))
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "autoReaderUI" {
+            guard message.webView === reader,
+                  let info = message.body as? [String: Any],
+                  info["action"] as? String == "catalog",
+                  let link = info["url"] as? String,
+                  let url = URL(string: link) else { return }
+            openCatalog(url)
+            return
+        }
         guard message.name == "autoChapter",
               message.webView === chapterBrowser,
               let packet = message.body as? [String:Any],
@@ -239,7 +391,22 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         return nil
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard webView === chapterBrowser, let url = webView.url else { return }
+        if url.path.range(of: "/chuong-[0-9]+", options: .regularExpression) != nil {
+            browsingCatalog = false
+            requestedChapterNumber = nil
+            pendingSourceURL = url
+            chapterNumberField.isHidden = true
+            chapterSearchButton.isHidden = true
+            sourceLabel.text = "Đang tải bản dịch..."
+        }
+    }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if webView === chapterBrowser {
+            if browsingCatalog, let n = requestedChapterNumber { findExactChapterLink(n) }
+            return
+        }
         guard webView === reader, webView.url?.host == chapterURL.host else { return }
         ready = true
         importPending()
