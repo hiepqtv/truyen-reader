@@ -378,3 +378,8 @@ body.white .reader-progress-control{background:rgba(0,0,0,.06)}
   line-height:1;
 }
 #books .book-delete-btn:focus-visible{outline:2px solid #e7ca89;outline-offset:2px}
+
+/* Ensure cover overlays never intercept the explicit action buttons. */
+#books .book-actions{z-index:5;pointer-events:auto}
+#books .book-actions button{position:relative;z-index:6;pointer-events:auto;touch-action:manipulation}
+#books .cover-photo,#books .cover-glyph,#books .cover-name,#books .cover-tag{pointer-events:none}
