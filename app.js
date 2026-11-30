@@ -275,6 +275,14 @@ if(!load('reader-bookerly-default-v1',false)){
   vibookBackup('reader-bookerly-default-v1','yes');
   writeLocal('reader-bookerly-default-v1','yes');
 }
+// Migrate an existing localStorage library to the native backup once.
+// Never persist the built-in sample as a user library.
+for(const key of [STORE,SETTINGS,DICTIONARY_STORE,'reader-bookerly-default-v1']){
+  const value=readLocal(key);
+  if(value!==null && !Object.prototype.hasOwnProperty.call(window.__hbookNativeState||{},key)){
+    vibookBackup(key,value);
+  }
+}
 loadPersonalFont();
 renderBooks();
 receiveChapterFromHash();
