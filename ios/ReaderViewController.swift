@@ -133,10 +133,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                   let data = try? Data(contentsOf: file),
                   (1024...4_000_000).contains(data.count) else { return }
             let base64 = data.base64EncodedString()
-            let stride = 32_768
-            for offset in stride(from: 0, to: base64.count, by: stride) {
+            let chunkSize = 32_768
+            for offset in Swift.stride(from: 0, to: base64.count, by: chunkSize) {
                 let start = base64.index(base64.startIndex, offsetBy: offset)
-                let end = base64.index(start, offsetBy: min(stride, base64.count - offset))
+                let end = base64.index(start, offsetBy: min(chunkSize, base64.count - offset))
                 let piece = String(base64[start..<end])
                 reader.evaluateJavaScript("window.hbookFontRestoreChunk(" + String(reflecting: piece) + ");", completionHandler: nil)
             }
