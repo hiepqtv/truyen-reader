@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Truyện Reader – Lấy chương",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Nhận chương tự động; tùy chọn thay đại từ an toàn; mở ứng dụng bằng một lần chạm.",
   "permissions": [
     "storage",
-    "nativeMessaging"
+    "nativeMessaging",
+    "tabs"
   ],
   "host_permissions": [
     "https://webtruyendich.com/*",
