@@ -126,6 +126,10 @@
       if(generation!==prepareGeneration||location.href!==original.url)return;
       readyPacket=prepared;
       preparedFingerprint=fingerprint;
+      // Only after a complete chapter was captured; never close a tab
+      // before its contents are available to the Reader.
+      try { await api.runtime.sendMessage({type:'KEEP_LATEST_TAB',url:original.url}); }
+      catch(e) { console.warn('Safari tab cleanup unavailable',e); }
       const direct=nativeChapterLink(prepared);
       action.href=direct||(nativeOK?'truyenreader://open':READER);
       showPopup();
