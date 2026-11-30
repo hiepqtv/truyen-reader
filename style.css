@@ -319,3 +319,15 @@ body.white .reader-progress-control{background:rgba(0,0,0,.06)}
 .theme-choice[data-theme=paper]{background:#f3ead6;color:#29221b}
 .theme-choice[data-theme=white]{background:#e4e3e0;color:#111}
 .theme-choice.selected{outline:2px solid #d9c08d;outline-offset:2px;border-color:#d9c08d}
+
+/* v29: Shared read-time dictionary. Modal above the reader, no book data mutation. */
+.dictionary-screen{position:fixed;inset:0;z-index:40;background:#1b1b1b;color:#f4f4f4;overflow-y:auto;padding:calc(env(safe-area-inset-top) + 18px) 18px calc(env(safe-area-inset-bottom) + 28px);font:15px -apple-system,BlinkMacSystemFont,sans-serif}
+.dictionary-head{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:21px;margin-bottom:22px}
+.dictionary-head button,.dictionary-actions button,.dictionary-row button{color:#e3c486;border:1px solid #777;border-radius:10px;padding:9px 12px}
+.dictionary-switch{display:flex;align-items:center;gap:12px;font-size:17px;font-weight:600}
+.dictionary-switch input{width:22px;height:22px;accent-color:#d9c08d}
+.dictionary-screen p{font-size:13px;color:#bbb;line-height:1.55}
+.dictionary-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 38px;gap:7px;margin:10px 0}
+.dictionary-row input{min-width:0;width:100%;border:1px solid #666;border-radius:8px;background:#2b2b2b;color:white;padding:10px 7px;font-size:14px}
+.dictionary-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}
+.dictionary-actions #dictionarySave{background:#d9c08d;color:#161616}
