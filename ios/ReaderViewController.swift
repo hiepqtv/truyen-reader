@@ -447,6 +447,26 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     // The PWA uses window.open(...) for "Đọc trên website".
     // A standalone WKWebView ignores target=_blank unless its UI delegate handles it.
+    // Confirmations need an explicit WKUIDelegate implementation.
+    func webView(_ webView: WKWebView,
+                 runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (Bool) -> Void) {
+        guard webView === reader else {
+            completionHandler(false)
+            return
+        }
+        let dialog = UIAlertController(title: "Hbook", message: message,
+                                       preferredStyle: .alert)
+        dialog.addAction(UIAlertAction(title: "Hủy", style: .cancel) { _ in
+            completionHandler(false)
+        })
+        dialog.addAction(UIAlertAction(title: "Xóa", style: .destructive) { _ in
+            completionHandler(true)
+        })
+        present(dialog, animated: true)
+    }
+
     func webView(_ webView: WKWebView,
                  createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction,
