@@ -1,9 +1,9 @@
-name: Build Safari Extension IPA (unsigned)
+name: Build TruyenReader Auto IPA (experimental)
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [experiment/reader-auto-chapter]
     paths:
       - 'safari-extension/**'
       - 'ios/**'
@@ -46,8 +46,8 @@ jobs:
           echo "Using $EXT_TOOL"
           xcrun "$EXT_TOOL" safari-extension \
             --ios-only \
-            --app-name TruyenReaderSafari \
-            --bundle-identifier com.hiepqtv.truyenreader.safari \
+            --app-name TruyenReaderAuto \
+            --bundle-identifier com.hiepqtv.truyenreader.auto \
             --swift \
             --copy-resources \
             --project-location "$PWD/build/generated" \
@@ -90,16 +90,16 @@ jobs:
           # Register native deep link after the unsigned build, before ESign.
           /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes array' "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0 dict' "$APP/Info.plist"
-          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLName string com.hiepqtv.truyenreader' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLName string com.hiepqtv.truyenreader.auto' "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes array' "$APP/Info.plist"
-          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string truyenreader' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string truyenreaderauto' "$APP/Info.plist"
           cp -R "$APP" build/ipa/Payload/
           cd build/ipa
-          zip -q -r -y TruyenReaderSafari-unsigned.ipa Payload
+          zip -q -r -y TruyenReaderAuto-unsigned.ipa Payload
           unzip -l TruyenReaderSafari-unsigned.ipa | grep '\.appex/'
       - uses: actions/upload-artifact@v4
         with:
-          name: TruyenReaderSafari-unsigned-IPA
+          name: TruyenReaderAuto-unsigned-IPA
           path: build/ipa/TruyenReaderSafari-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
