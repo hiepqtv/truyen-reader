@@ -249,8 +249,73 @@ function previous(){
 function menu(showMenu){$('readerMenu').classList.toggle('hidden',!showMenu)}
 const FONT_DB='reader-personal-font-v1';
 function fontDatabase(){return new Promise((resolve,reject)=>{const req=indexedDB.open(FONT_DB,1);req.onupgradeneeded=()=>req.result.createObjectStore('fonts');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
-async function savePersonalFont(file){const db=await fontDatabase();await new Promise((resolve,reject)=>{const tx=db.transaction('fonts','readwrite');tx.objectStore('fonts').put(file,'Bookerly');tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});db.close();await loadPersonalFont()}
-async function loadPersonalFont(){try{const db=await fontDatabase();const blob=await new Promise((resolve,reject)=>{const tx=db.transaction('fonts','readonly');const q=tx.objectStore('fonts').get('Bookerly');q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});db.close();if(!blob)return;const font=new FontFace('ReaderBookerly',await blob.arrayBuffer());await font.load();document.fonts.add(font);document.documentElement.classList.add('has-personal-bookerly');if(!$('reader').classList.contains('hidden'))requestAnimationFrame(paginate)}catch(e){console.warn('Font cá nhân chưa tải được',e)}}
+// Persist user-supplied fonts in native Application Support, not just
+// IndexedDB (the file:// WebView origin can be recreated on app relaunch).
+async function hbookSaveFontNative(blob) {
+  const bridge=window.webkit?.messageHandlers?.vibookStorage;
+  if(!bridge)return;
+  const bytes=new Uint8Array(await blob.arrayBuffer());
+  if(bytes.length<1024||bytes.length>4000000)throw Error('Font vượt giới hạn 4 MB');
+  bridge.postMessage({action:'fontBegin',size:bytes.length});
+  const stride=32768;
+  for(let offset=0;offset<bytes.length;offset+=stride){
+    const part=bytes.subarray(offset,Math.min(offset+stride,bytes.length));
+    let binary='';
+    for(let i=0;i<part.length;i++)binary+=String.fromCharCode(part[i]);
+    bridge.postMessage({action:'fontChunk',data:btoa(binary)});
+  }
+  bridge.postMessage({action:'fontEnd'});
+}
+async function hbookApplyFont(blob){
+  const font=new FontFace('ReaderBookerly',await blob.arrayBuffer());
+  await font.load();document.fonts.add(font);
+  document.documentElement.classList.add('has-personal-bookerly');
+  if(!$('reader').classList.contains('hidden'))requestAnimationFrame(paginate);
+}
+async function savePersonalFont(file){
+  // Native copy is first and independent from IndexedDB availability.
+  await hbookSaveFontNative(file);
+  try{
+    const db=await fontDatabase();
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction('fonts','readwrite');
+      tx.objectStore('fonts').put(file,'Bookerly');
+      tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
+    });
+    db.close();
+  }catch(e){console.warn('IndexedDB font cache unavailable; native font retained',e)}
+  await hbookApplyFont(file);
+}
+async function loadPersonalFont(){
+  try{
+    const db=await fontDatabase();
+    const blob=await new Promise((resolve,reject)=>{
+      const tx=db.transaction('fonts','readonly');
+      const q=tx.objectStore('fonts').get('Bookerly');
+      q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);
+    });
+    db.close();
+    if(blob){
+      await hbookApplyFont(blob);
+      // Migrate any already-loaded font from old Hbook/Vibook builds.
+      hbookSaveFontNative(blob).catch(e=>console.warn('Font native migration:',e));
+    }
+  }catch(e){console.warn('Đang thử khôi phục font từ bộ nhớ iPhone',e)}
+  // Native restore remains available when IndexedDB is blank on cold launch.
+  window.webkit?.messageHandlers?.vibookStorage?.postMessage({action:'fontRestore'});
+}
+window.__hbookFontB64='';
+window.hbookFontRestoreChunk=(chunk)=>{window.__hbookFontB64+=chunk};
+window.hbookFontRestoreFinish=async()=>{
+  const encoded=window.__hbookFontB64;
+  window.__hbookFontB64='';
+  if(!encoded)return false;
+  const binary=atob(encoded);
+  const bytes=new Uint8Array(binary.length);
+  for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+  await hbookApplyFont(new Blob([bytes],{type:'font/ttf'}));
+  return true;
+};
 function setAppearance(){if(!['dark','paper','white'].includes(settings.theme))settings.theme=settings.light?'paper':'dark';document.body.classList.toggle('light',settings.theme==='paper');document.body.classList.toggle('white',settings.theme==='white');document.documentElement.style.setProperty('--reader-size',settings.size+'px');document.documentElement.style.setProperty('--reader-line',settings.line);document.documentElement.style.setProperty('--reader-font',settings.font==='Bookerly'?"'ReaderBookerly','Literata','Iowan Old Style',Georgia,serif":settings.font==='Literata'?"'Literata','Iowan Old Style',Georgia,serif":settings.font==='Iowan'?"'Iowan Old Style',Georgia,serif":settings.font==='Georgia'?'Georgia,serif':'-apple-system,sans-serif');$('fontSize').value=settings.size;$('fontValue').textContent=settings.size;$('lineHeight').value=settings.line;$('lineValue').textContent=settings.line;document.querySelectorAll('.theme-choice').forEach(b=>{const active=b.dataset.theme===settings.theme;b.setAttribute('aria-pressed',String(active));b.classList.toggle('selected',active)});$('fontBtn').textContent='Font: '+settings.font}
 function reflow(){const b=active();const frac=(pages>1?page/(pages-1):0);settings.size=Number($('fontSize').value);settings.line=Number($('lineHeight').value);saveSettings();setAppearance();requestAnimationFrame(()=>{paginate();setPage(Math.round(frac*(pages-1)))})}
 $('librarySearch').addEventListener('input',e=>{libraryQuery=e.target.value;renderBooks()});
