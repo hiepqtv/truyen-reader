@@ -19,9 +19,10 @@
   <button type="button" data-theme="white" class="theme-choice" aria-pressed="false">Trắng</button>
 </div><div class="controls"><button id="dictionaryOpen" type="button">Từ điển thay thế · Toàn bộ truyện</button></div><div class="controls"><button id="fontBtn">Font: Bookerly</button></div><div class="controls"><button id="sourceBtn">Trang gốc ↗</button><button id="editBtn">Sửa nội dung</button></div><div class="controls"><button id="personalFontBtn">Nạp Bookerly.ttf từ Tệp</button><input type="file" id="personalFontFile" accept=".ttf,font/ttf" hidden></div><p class="hint">Font Bookerly bạn chọn chỉ lưu trong trình duyệt trên iPhone, không đưa lên GitHub.</p><p class="hint">Chạm mép trái hoặc phải: trang tiếp. Vuốt ←: trang tiếp; vuốt →: trang trước. Ở trang đầu, vuốt → để về chương trước (nếu đã lưu hoặc có liên kết). Chạm giữa: mở công cụ.</p></aside><section id="dictionaryScreen" class="dictionary-screen hidden" aria-label="Từ điển thay thế dùng chung">
   <header class="dictionary-head"><strong>Từ điển thay thế</strong><button id="dictionaryCancel" type="button">Đóng</button></header>
-  <label class="dictionary-switch"><input id="dictionaryEnabled" type="checkbox"> Áp dụng cho tất cả truyện</label>
+  <label class="dictionary-switch"><input id="dictionaryEnabled" type="checkbox"> Bật từ điển thuật ngữ cho tất cả truyện</label>
   <label class="dictionary-switch dictionary-dialogue"><input id="dictionaryProtectDialogue" type="checkbox" checked> Giữ nguyên đại từ trong lời thoại</label>
-  <p>Ví dụ: anh → hắn trong lời kể; lời thoại có dấu ngoặc kép hoặc gạch ngang vẫn giữ “anh”. Các cụm từ như “Thần quỷ mùa xuân” → “Xuân chi quỷ thần” được thay bình thường. Chỉ thay khi đọc; không sửa nội dung gốc.</p>
+  <p><strong>Đại từ tự động:</strong> Trong lời kể, Hbook thay “anh” → “hắn”, “anh ta” → “hắn ta”, “anh ấy” → “hắn”. Lời thoại trong ngoặc kép hoặc bắt đầu bằng gạch ngang giữ nguyên. Không cần nhập các quy tắc này.</p>
+  <p><strong>Từ điển thủ công:</strong> Chỉ thêm tên riêng, danh xưng hoặc thuật ngữ cần sửa, chẳng hạn “Thần quỷ mùa xuân” → “Xuân chi Quỷ thần”. Áp dụng cho mọi truyện, không sửa nội dung gốc.</p>
   <div id="dictionaryRules"></div>
   <div class="dictionary-actions"><button id="dictionaryAdd" type="button">+ Thêm quy tắc</button><button id="dictionarySave" type="button">Lưu áp dụng</button></div>
 </section></section>
