@@ -1,15 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "Truyen Reader Auto (thu nghiem)",
+  "name": "Vibook",
   "version": "0.6.0",
-  "description": "Bản sao độc lập: tự đọc nội dung chương bằng WebView trong ứng dụng, không can thiệp các tab Safari.",
+  "description": "Vibook: trình đọc truyện độc lập với GitHub Pages",
   "permissions": [
     "storage"
   ],
   "host_permissions": [],
   "content_scripts": [],
   "action": {
-    "default_title": "Truyện Reader Auto"
+    "default_title": "Vibook"
   },
   "icons": {},
   "background": {
