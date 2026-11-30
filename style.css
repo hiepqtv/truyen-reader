@@ -335,3 +335,20 @@ body.white .reader-progress-control{background:rgba(0,0,0,.06)}
 /* v30: prevent iOS WebKit focus-zoom in dictionary fields. */
 .dictionary-row input{font-size:16px!important;line-height:1.25;min-height:44px}
 .dictionary-screen{width:100%;max-width:100vw;overscroll-behavior:contain}
+
+/* Hbook experimental: small device clock replaces the top-right ellipsis.
+   The existing centre-tap settings gesture remains unchanged. */
+#readerHeader #readerEdit.header-clock{
+  flex:0 0 auto;
+  min-width:48px;
+  padding:0 2px;
+  font-family:-apple-system,BlinkMacSystemFont,'Helvetica Neue',sans-serif;
+  font-size:12px;
+  font-weight:500;
+  line-height:32px;
+  letter-spacing:.15px;
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+  text-align:right;
+  color:#9c9c9c;
+}
