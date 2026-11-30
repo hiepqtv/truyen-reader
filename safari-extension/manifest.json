@@ -1,15 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "Vibook",
+  "name": "Hbook",
   "version": "0.6.0",
-  "description": "Vibook: trình đọc truyện độc lập với GitHub Pages",
+  "description": "Hbook: trình đọc truyện độc lập với GitHub Pages",
   "permissions": [
     "storage"
   ],
   "host_permissions": [],
   "content_scripts": [],
   "action": {
-    "default_title": "Vibook"
+    "default_title": "Hbook"
   },
   "icons": {},
   "background": {
