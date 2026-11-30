@@ -352,3 +352,29 @@ body.white .reader-progress-control{background:rgba(0,0,0,.06)}
   text-align:right;
   color:#9c9c9c;
 }
+
+/* Hbook: explicit per-book delete action in the library grid. */
+#books .book-actions{
+  position:absolute;
+  top:6px;
+  right:6px;
+  display:flex;
+  width:auto;
+  gap:5px;
+  align-items:center;
+}
+#books .book-delete-btn{
+  display:grid;
+  place-items:center;
+  width:27px;
+  height:27px;
+  min-height:27px!important;
+  padding:0;
+  border:1px solid #ffb6b688;
+  border-radius:50%;
+  background:#201717e6;
+  color:#ffb9b9;
+  font-size:20px;
+  line-height:1;
+}
+#books .book-delete-btn:focus-visible{outline:2px solid #e7ca89;outline-offset:2px}
