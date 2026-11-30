@@ -1,50 +1,18 @@
 {
   "manifest_version": 3,
-  "name": "Truyện Reader – Lấy chương",
-  "version": "0.5.1",
-  "description": "Nhận chương tự động; tùy chọn thay đại từ an toàn; mở ứng dụng bằng một lần chạm.",
+  "name": "Truyen Reader Auto (thu nghiem)",
+  "version": "0.6.0",
+  "description": "Bản sao độc lập: tự đọc nội dung chương bằng WebView trong ứng dụng, không can thiệp các tab Safari.",
   "permissions": [
-    "storage",
-    "nativeMessaging",
-    "tabs"
+    "storage"
   ],
-  "host_permissions": [
-    "https://webtruyendich.com/*",
-    "https://www.webtruyendich.com/*",
-    "https://hiepqtv.github.io/truyen-reader/*"
-  ],
-  "content_scripts": [
-    {
-      "matches": [
-        "https://webtruyendich.com/*",
-        "https://www.webtruyendich.com/*"
-      ],
-      "js": [
-        "pronouns.js",
-        "source.js"
-      ],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "https://hiepqtv.github.io/truyen-reader/*"
-      ],
-      "js": [
-        "reader-bridge.js"
-      ],
-      "run_at": "document_idle"
-    }
-  ],
+  "host_permissions": [],
+  "content_scripts": [],
   "action": {
-    "default_title": "Truyện Reader",
-    "default_popup": "settings.html"
+    "default_title": "Truyện Reader Auto"
   },
   "icons": {},
   "background": {
     "service_worker": "background.js"
-  },
-  "options_ui": {
-    "page": "settings.html",
-    "open_in_tab": true
   }
 }
