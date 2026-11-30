@@ -1,5 +1,5 @@
-const VERSION='truyen-reader-static-v28';
-const ASSETS=['./style.css?v=28','./app.js?v=28','./manifest.webmanifest','./icon.png','./icon-512.png'];
+const VERSION='truyen-reader-static-v29';
+const ASSETS=['./style.css?v=29','./app.js?v=29','./manifest.webmanifest','./icon.png','./icon-512.png'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(VERSION).then(c=>c.addAll(ASSETS)).then(()=>self.skipWaiting()));
 });
