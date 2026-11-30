@@ -25,9 +25,10 @@
     const upper=original.toLocaleUpperCase('vi'),lower=original.toLocaleLowerCase('vi');
     if(original===upper&&original!==lower)return to.toLocaleUpperCase('vi');
     const chars=[...original];
-    if(chars.length&&chars[0]===chars[0].toLocaleUpperCase('vi')&&
-       chars.slice(1).join('')===chars.slice(1).join('').toLocaleLowerCase('vi')){
-      const v=[...to];return v[0]?.toLocaleUpperCase('vi')+v.slice(1).join('').toLocaleLowerCase('vi');
+    // Initial capital also covers Title Case phrases such as "Anh Ấy".
+    if(chars.length&&chars[0]===chars[0].toLocaleUpperCase('vi')){
+      const v=[...to];
+      return (v[0]?.toLocaleUpperCase('vi')||'')+v.slice(1).join('');
     }
     return to;
   }
