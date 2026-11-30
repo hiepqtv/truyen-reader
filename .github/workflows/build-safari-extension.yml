@@ -96,10 +96,10 @@ jobs:
           cp -R "$APP" build/ipa/Payload/
           cd build/ipa
           zip -q -r -y TruyenReaderAuto-unsigned.ipa Payload
-          unzip -l TruyenReaderSafari-unsigned.ipa | grep '\.appex/'
+          unzip -l TruyenReaderAuto-unsigned.ipa | grep '\.appex/'
       - uses: actions/upload-artifact@v4
         with:
           name: TruyenReaderAuto-unsigned-IPA
-          path: build/ipa/TruyenReaderSafari-unsigned.ipa
+          path: build/ipa/TruyenReaderAuto-unsigned.ipa
           if-no-files-found: error
           retention-days: 7
