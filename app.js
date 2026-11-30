@@ -234,7 +234,7 @@ function previous(){
   const cached=cachedAdjacent(b,-1);
   if(cached){moveToCachedChapter(b,cached,true);return}
   if(validChapterLink(b.prevUrl)){openOriginal(b.prevUrl);return}
-  alert('Chưa lưu chương trước hoặc chưa tìm thấy liên kết. Hãy mở chương trước trên Safari và bấm Đọc bằng Vibook một lần.');
+  alert('Chưa lưu chương trước hoặc chưa tìm thấy liên kết. Hãy mở chương trước trên Safari và bấm Đọc bằng Hbook một lần.');
 }
 function menu(showMenu){$('readerMenu').classList.toggle('hidden',!showMenu)}
 const FONT_DB='reader-personal-font-v1';
