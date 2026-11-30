@@ -120,6 +120,9 @@ function cleanText(s){return s.replace(/\r\n?/g,'\n').trim()}
 const DICTIONARY_STORE='truyen-reader-global-dictionary-v1';
 const DICTIONARY_DEFAULT={enabled:false,rules:[]};
 let dictionary=load(DICTIONARY_STORE,DICTIONARY_DEFAULT);
+// Existing dictionaries retain all rules. Dialogue protection defaults ON,
+// including when the saved schema predates this feature.
+if(typeof dictionary.protectDialogue!=='boolean')dictionary.protectDialogue=true;
 function escapeRule(text){return text.replace(/[^\p{L}\p{M}\p{N}\s]/gu, c=>'\\'+c)}
 function compiledRules(){
   const seen=new Set(),rules=[];
@@ -149,16 +152,59 @@ function adaptCase(original,replacement,sourcePrefix){
   // Terms and proper names keep the exact casing configured by the reader.
   return replacement;
 }
+// Mark quoted speech and dash-led dialogue in the ORIGINAL chapter, before
+// replacing any words. This protects forms of "anh" used as direct address.
+// Positions use UTF-16 offsets to match String.replace callbacks.
+function dialogueMask(text){
+  const mask=new Uint8Array(text.length);
+  let opener=null;
+  const closers={'"':'"','“':'”','«':'»','„':'“','‘':'’','「':'」','『':'』'};
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(opener!==null){
+      mask[i]=1;
+      if(c===opener)opener=null;
+      continue;
+    }
+    if(Object.prototype.hasOwnProperty.call(closers,c)){
+      opener=closers[c];
+      mask[i]=1;
+    }
+  }
+  // Vietnamese dialogue is also sometimes written as: — Anh đi đâu?
+  // Mark only lines beginning with a dialogue dash (not dashes mid-sentence).
+  const lines=/[^\n]*(?:\n|$)/g;
+  for(const match of text.matchAll(lines)){
+    const line=match[0];
+    if(/^\s*[—–]\s*\S/u.test(line)){
+      const start=match.index;
+      for(let i=start;i<start+line.length;i++)mask[i]=1;
+    }
+  }
+  return mask;
+}
+function isDialoguePronounRule(rule){
+  // Limit the context-aware exception to directly addressed "anh" forms.
+  // Longer phrases/technical names still use ordinary dictionary replacement.
+  return /^(?:anh|anh ấy|anh ta)$/iu.test(rule.key)
+    && COMMON_PRONOUNS.has(rule.to.toLocaleLowerCase('vi'));
+}
 function replaceForDisplay(text){
   if(!dictionary.enabled)return text;
   const rules=compiledRules();if(!rules.length)return text;
   const exp=new RegExp(rules.map(r=>escapeRule(r.from)).join('|'),'giu');
+  const dialogue=dictionary.protectDialogue!==false?dialogueMask(text):null;
   return text.replace(exp,(match,pos,input)=>{
     const before=pos>0?Array.from(input.slice(0,pos)).at(-1)||'':'',after=Array.from(input.slice(pos+match.length))[0]||'';
     if((before&&/[\p{L}\p{M}\p{N}_]/u.test(before))||(after&&/[\p{L}\p{M}\p{N}_]/u.test(after)))return match;
     const key=match.toLocaleLowerCase('vi');
     const rule=rules.find(r=>r.key===key);
-    return rule?adaptCase(match,rule.to,input.slice(0,pos)):match;
+    if(!rule)return match;
+    if(dialogue&&isDialoguePronounRule(rule)){
+      // If any part of the matched pronoun falls in dialogue, preserve it.
+      for(let i=pos;i<pos+match.length;i++)if(dialogue[i])return match;
+    }
+    return adaptCase(match,rule.to,input.slice(0,pos));
   });
 }
 function dictionaryRow(from='',to=''){
@@ -174,6 +220,7 @@ function openDictionary(){
   $('readerMenu').classList.add('hidden');
   const host=$('dictionaryRules');host.replaceChildren();
   $('dictionaryEnabled').checked=!!dictionary.enabled;
+  $('dictionaryProtectDialogue').checked=dictionary.protectDialogue!==false;
   for(const rule of (dictionary.rules||[]))dictionaryRow(rule.from,rule.to);
   $('dictionaryScreen').classList.remove('hidden');
 }
@@ -192,7 +239,7 @@ function saveDictionary(){
   const keys=rules.map(r=>r.from.normalize('NFC').toLocaleLowerCase('vi'));
   if(new Set(keys).size!==keys.length){alert('Có quy tắc trùng nhau.');return}
   const fraction=pages>1?page/(pages-1):0;
-  dictionary={enabled:$('dictionaryEnabled').checked,rules};
+  dictionary={enabled:$('dictionaryEnabled').checked,protectDialogue:$('dictionaryProtectDialogue').checked,rules};
   try{const value=JSON.stringify(dictionary);vibookBackup(DICTIONARY_STORE,value);writeLocal(DICTIONARY_STORE,value)}catch(e){alert('Không lưu được từ điển: '+e.message);return}
   closeDictionary();
   // The saved page fraction is restored only after the iOS keyboard/viewport settles.
