@@ -554,3 +554,9 @@ body.white .reader-progress-control{background:rgba(0,0,0,.06)}
 .hbook-add-unified #epubImportConfirm{
   margin-top:7px;
 }
+
+/* Native file inputs and inactive EPUB status must never appear as extra boxes. */
+[hidden],.form [hidden],.hbook-add-unified [hidden]{display:none!important}
+.hbook-add-unified .epub-selected-files.hidden,
+.hbook-add-unified .epub-import-progress.hidden,
+.hbook-add-unified .epub-import-confirm.hidden{display:none!important}
