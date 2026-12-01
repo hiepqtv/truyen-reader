@@ -1,7 +1,7 @@
 /* Offline EPUB support for Hbook. JSZip is bundled with the IPA. */
 (()=>{'use strict';
 const MAX_SIZE=24*1024*1024;
-const pending=new Map(),zips=new Map();
+const pending=new Map(),saved=new Map(),zips=new Map();
 const bridge=()=>window.webkit?.messageHandlers?.hbookEpub;
 const nodes=(root,name)=>Array.from(root.getElementsByTagName('*')).filter(n=>n.localName===name);
 const parseXML=s=>new DOMParser().parseFromString(s,'application/xml');
@@ -72,7 +72,11 @@ async function saveFile(id,bytes){
     b.postMessage({action:'chunk',id,data:btoa(binary)});
     if(i%(step*20)===0)await new Promise(resolve=>setTimeout(resolve,0));
   }
-  b.postMessage({action:'end',id});
+  return await new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>{saved.delete(id);reject(Error('Không thể lưu EPUB trên iPhone.'))},45000);
+    saved.set(id,{resolve:()=>{clearTimeout(timeout);resolve()},reject:()=>{clearTimeout(timeout);reject(Error('Không ghi được tệp EPUB.'))}});
+    b.postMessage({action:'end',id});
+  });
 }
 async function restoreFile(id){
   const b=bridge();if(!b)throw Error('Ứng dụng chưa hỗ trợ đọc EPUB.');
@@ -131,6 +135,7 @@ function receiveFinish(id,missing){
     p.resolve(Uint8Array.from(str,c=>c.charCodeAt(0)));
   }catch(e){p.reject(e);}
 }
+function receiveSave(id,ok){const p=saved.get(id);if(!p)return;saved.delete(id);ok?p.resolve():p.reject();}
 function remove(book){zips.delete(book.id);bridge()?.postMessage({action:'delete',id:book.id});}
-window.HbookEpub={importFile,open,change,jump,remove,receiveChunk,receiveFinish};
+window.HbookEpub={importFile,open,change,jump,remove,receiveChunk,receiveFinish,receiveSave};
 })();
