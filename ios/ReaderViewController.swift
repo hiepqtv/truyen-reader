@@ -123,7 +123,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             do {
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 let values = try url.resourceValues(forKeys: [.fileSizeKey])
-                guard let size = values.fileSize, size > 100, size <= 24 * 1024 * 1024,
+                let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+                let size = values.fileSize ?? (attributes?[.size] as? NSNumber)?.intValue ?? 0
+                guard size > 100, size <= 24 * 1024 * 1024,
                       let folder = epubFolder else {
                     failures.append(url.lastPathComponent + ": Tệp không hợp lệ hoặc quá 24 MB")
                     continue
