@@ -39,8 +39,16 @@ async function parse(bytes){
   const items=new Map();
   for(const el of nodes(pkg,'item')){
     const id=el.getAttribute('id'),href=el.getAttribute('href');
-    if(id&&href)items.set(id,{path:resolvePath(opf,href),type:el.getAttribute('media-type')||''});
+    if(id&&href)items.set(id,{path:resolvePath(opf,href),type:el.getAttribute('media-type')||'',properties:el.getAttribute('properties')||''});
   }
+  // EPUB2 meta cover ID, EPUB3 cover-image, then commonly named image.
+  const coverID=nodes(pkg,'meta').find(el=>el.getAttribute('name')==='cover')?.getAttribute('content');
+  const coverCandidates=[
+    coverID&&items.get(coverID),
+    ...[...items.values()].filter(it=>it.properties.split(/\s+/).includes('cover-image')),
+    ...[...items.values()].filter(it=>/^image\/(?:jpeg|png|webp)$/i.test(it.type)&&/(?:cover|front)/i.test(it.path.split('/').pop()))
+  ].filter(Boolean);
+  const coverPath=coverCandidates.find(it=>zip.file(it.path))?.path||null;
   const chapters=[];
   for(const el of nodes(pkg,'itemref')){
     if(el.getAttribute('linear')==='no')continue;
@@ -76,7 +84,32 @@ async function parse(bytes){
     }
     for(const item of chapters)if(labels.has(item.path))item.title=labels.get(item.path);
   }catch(error){console.warn('EPUB navigation:',error)}
-  return {zip,title,chapters};
+  return {zip,title,chapters,coverPath};
+}
+// Store a compressed offline thumbnail rather than entire EPUB artwork.
+async function thumbnailCover(zip,path){
+  if(!path||!zip.file(path))return null;
+  const bytes=await zip.file(path).async('uint8array');
+  if(bytes.byteLength<150||bytes.byteLength>6*1024*1024)return null;
+  const ext=path.split('.').pop()?.toLowerCase();
+  const type=ext==='png'?'image/png':ext==='webp'?'image/webp':'image/jpeg';
+  const url=URL.createObjectURL(new Blob([bytes],{type}));
+  try{
+    const img=new Image();
+    img.src=url;
+    await img.decode();
+    if(!img.naturalWidth||!img.naturalHeight)return null;
+    const scale=Math.min(340/img.naturalWidth,510/img.naturalHeight,1);
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));
+    canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(img,0,0,canvas.width,canvas.height);
+    const thumb=canvas.toDataURL('image/jpeg',0.7);
+    return thumb.length<160000?thumb:null;
+  }catch(e){console.warn('Hbook EPUB cover:',e);return null}
+  finally{URL.revokeObjectURL(url)}
 }
 async function chapter(zip,book,index){
   const target=book.epubChapters[index];
@@ -149,6 +182,7 @@ async function importFile(file,openAfter=true){
   const parsed=await parse(bytes);
   const id=crypto.randomUUID?.()||'epub-'+Date.now();
   const book={id,type:'epub',title:parsed.title,chapter:'',body:'',position:0,epubIndex:0,epubChapters:parsed.chapters};
+  book.coverData=await thumbnailCover(parsed.zip,parsed.coverPath);
   const first=await readableChapter(parsed.zip,book,0,1);
   book.epubIndex=first.index;
   book.chapter=first.chapter;book.body=first.body;
@@ -165,6 +199,7 @@ async function importNative(id,name){
   const parsed=await parse(bytes);
   const book={id,type:'epub',title:parsed.title||name.replace(/\.epub$/i,''),
     chapter:'',body:'',position:0,epubIndex:0,epubChapters:parsed.chapters};
+  book.coverData=await thumbnailCover(parsed.zip,parsed.coverPath);
   const first=await readableChapter(parsed.zip,book,0,1);
   book.epubIndex=first.index;book.chapter=first.chapter;book.body=first.body;
   zips.set(id,parsed.zip);
