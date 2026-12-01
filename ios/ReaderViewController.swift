@@ -80,6 +80,91 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
     }
 
+    // Stored EPUB archives live in Application Support, outside WKWebView origin.
+    private var incomingEpub = Data()
+    private var incomingEpubID = ""
+    private var incomingEpubExpected = 0
+    private var epubTransferValid = false
+    private var epubFolder: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?.appendingPathComponent("HbookEPUB", isDirectory: true)
+    }
+    private func epubPath(_ id: String) -> URL? {
+        guard id.count <= 96, !id.isEmpty,
+              id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil
+        else { return nil }
+        return epubFolder?.appendingPathComponent(id + ".epub")
+    }
+    private func epubJavaScript(_ script: String) {
+        reader.evaluateJavaScript(script, completionHandler: nil)
+    }
+    private func epubMessage(_ payload: [String: Any]) {
+        guard let action = payload["action"] as? String,
+              let id = payload["id"] as? String, let path = epubPath(id) else { return }
+        switch action {
+        case "begin":
+            let size = payload["size"] as? Int ?? 0
+            epubTransferValid = (size >= 100 && size <= 24 * 1024 * 1024)
+            incomingEpubID = id
+            incomingEpubExpected = size
+            incomingEpub = Data()
+        case "chunk":
+            guard epubTransferValid, incomingEpubID == id,
+                  let encoded = payload["data"] as? String,
+                  encoded.count < 34000,
+                  let bytes = Data(base64Encoded: encoded),
+                  !bytes.isEmpty, bytes.count <= 24000,
+                  incomingEpub.count + bytes.count <= incomingEpubExpected else {
+                epubTransferValid = false
+                return
+            }
+            incomingEpub.append(bytes)
+        case "end":
+            guard epubTransferValid, incomingEpubID == id,
+                  incomingEpub.count == incomingEpubExpected,
+                  let folder = epubFolder else {
+                epubJavaScript("window.HbookEpub?.receiveSave(" + String(reflecting: id) + ",false);")
+                return
+            }
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try incomingEpub.write(to: path, options: .atomic)
+                epubJavaScript("window.HbookEpub?.receiveSave(" + String(reflecting: id) + ",true);")
+            } catch {
+                epubJavaScript("window.HbookEpub?.receiveSave(" + String(reflecting: id) + ",false);")
+            }
+            incomingEpub = Data()
+            epubTransferValid = false
+        case "restore":
+            guard let data = try? Data(contentsOf: path),
+                  data.count <= 24 * 1024 * 1024 else {
+                epubJavaScript("window.HbookEpub?.receiveFinish(" + String(reflecting: id) + ",true);")
+                return
+            }
+            // Send bounded chunks sequentially so ordering cannot be inverted.
+            let encoded = data.base64EncodedString()
+            var offset = 0
+            func sendNext() {
+                guard offset < encoded.count else {
+                    epubJavaScript("window.HbookEpub?.receiveFinish(" + String(reflecting: id) + ",false);")
+                    return
+                }
+                let end = min(offset + 32768, encoded.count)
+                let startIndex = encoded.index(encoded.startIndex, offsetBy: offset)
+                let endIndex = encoded.index(encoded.startIndex, offsetBy: end)
+                let part = String(encoded[startIndex..<endIndex])
+                offset = end
+                let js = "window.HbookEpub?.receiveChunk(" + String(reflecting: id) + "," + String(reflecting: part) + ");"
+                reader.evaluateJavaScript(js) { _, _ in sendNext() }
+            }
+            sendNext()
+        case "delete":
+            try? FileManager.default.removeItem(at: path)
+        default:
+            break
+        }
+    }
+
     private var chapterBrowser: WKWebView!
     private var sourcePanel: UIView!
     private var sourceLabel: UILabel!
@@ -102,6 +187,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let readerScripts = WKUserContentController()
         readerScripts.add(self, name: "autoReaderUI")
         readerScripts.add(self, name: "vibookStorage")
+        readerScripts.add(self, name: "hbookEpub")
         readerScripts.addUserScript(WKUserScript(source: snapshotScript(),
                                                injectionTime: .atDocumentStart,
                                                forMainFrameOnly: true))
@@ -361,6 +447,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         chapterBrowser.load(URLRequest(url: url))
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "hbookEpub" {
+            guard message.webView === reader, let payload = message.body as? [String: Any] else { return }
+            epubMessage(payload)
+            return
+        }
         if message.name == "vibookStorage" {
             guard message.webView === reader, let payload = message.body as? [String: Any] else { return }
             persistReaderValue(payload)
