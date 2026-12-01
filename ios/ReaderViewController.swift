@@ -634,7 +634,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         if message.name == "autoCover" {
             guard message.webView === chapterBrowser,
-                  isSupportedSource(URL(string: "https://" + message.frameInfo.securityOrigin.host)!),
+                  ["webtruyendich.com", "www.webtruyendich.com",
+                   "truyendichai.top", "www.truyendichai.top"].contains(message.frameInfo.securityOrigin.host),
                   let payload = message.body as? [String: Any],
                   let slug = payload["novelSlug"] as? String,
                   let urlString = payload["coverUrl"] as? String else { return }
@@ -681,87 +682,120 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private static let captureScript = #"""
     (() => {
       if (window.__trAutoCapture) return;
-      window.__trAutoCapture = true;
-      if (!/^\/truyen\//.test(location.pathname)) return;
-      let last = '', stable = 0, sent = '';
-      // Prefer a visible book-cover image over generic social-card artwork.
+      const host=location.hostname.toLowerCase();
+      const original=['webtruyendich.com','www.webtruyendich.com'].includes(host);
+      const ai=['truyendichai.top','www.truyendichai.top'].includes(host);
+      if (!original&&!ai) return;
+      window.__trAutoCapture=true;
+      const parts=location.pathname.split('/').filter(Boolean);
+      const novelSlug=original ? parts[1] : parts[0];
+      if (!novelSlug || (original&&parts[0]!=='truyen')) return;
+      let last='',stable=0,sent='';
+      function permitted(url) {
+        try {
+          const u=new URL(url,location.href);
+          if(u.protocol!=='https:'||u.hostname!==host) return false;
+          if(original) return u.pathname.startsWith('/truyen/'+novelSlug+'/');
+          return u.pathname.startsWith('/'+novelSlug+'/');
+        }catch{return false}
+      }
+      function chapterURL(url) {
+        if(!permitted(url)) return false;
+        const p=new URL(url,location.href).pathname;
+        return original ? /\/chuong-\d+/i.test(p) : /^\/[^/]+\/\d+\/chuong-\d+/i.test(p);
+      }
       function sendCover(){
-        if (!/^\/truyen\//.test(location.pathname)) return;
-        const looksLikeBook=location.pathname.split('/').filter(Boolean).length===2;
+        const landing=original?parts.length===2:parts.length===1;
         const candidates=Array.from(document.querySelectorAll(
-          'img[alt*="Book cover"],img[alt*="bìa"],img[class*="cover"],img[src*="cover"],.book-cover img,[class*="bookCover"] img'
+          '.book-cover img,[class*="bookCover"] img,img[alt*="bìa"],img[class*="cover"],img[src*="cover"]'
         ));
         let chosen=null;
         for(const img of candidates){
           if(!img.complete||img.naturalWidth<100||img.naturalHeight<120)continue;
           const ratio=img.naturalWidth/img.naturalHeight;
           if(ratio<0.42||ratio>1.1)continue;
-          chosen=img.currentSrc||img.src;
-          break;
+          chosen=img.currentSrc||img.src;break;
         }
-        if(!chosen&&looksLikeBook){
+        if(!chosen&&landing){
           chosen=document.querySelector('meta[property="og:image"]')?.content||
                  document.querySelector('meta[name="twitter:image"]')?.content;
         }
         if(!chosen)return;
         try{
-          const url=new URL(chosen,location.href);
-          if(url.protocol!=='https:')return;
-          const key=location.pathname.split('/')[2]+'|'+url.href;
+          const u=new URL(chosen,location.href);
+          if(u.protocol!=='https:')return;
+          const key=novelSlug+'|'+u.href;
           if(window.__hbookLastCover===key)return;
           window.__hbookLastCover=key;
-          window.webkit.messageHandlers.autoCover.postMessage({
-            novelSlug:location.pathname.split('/')[2],
-            coverUrl:url.href
-          });
+          window.webkit.messageHandlers.autoCover.postMessage({novelSlug,coverUrl:u.href});
         }catch{}
       }
-      setInterval(sendCover,2300);
-      setTimeout(sendCover,800);
-
-      const allowed = /^https:\/\/(?:www\.)?webtruyendich\.com\/truyen\//i;
-      function neighbor(re) {
-        for (const a of document.querySelectorAll('a[href]')) {
-          if (!re.test(a.textContent || '') && !re.test(a.rel || '')) continue;
-          try {
-            const u = new URL(a.href, location.href);
-            if (allowed.test(u.href) && u.href !== location.href) return u.href;
-          } catch {}
+      function neighbor(direction){
+        const pattern=direction>0 ? /chương\s*(tiếp|sau)|next\s*chapter|next/i :
+                                     /chương\s*(trước|cũ)|previous\s*chapter|prev/i;
+        for(const a of document.querySelectorAll('a[href]')){
+          if(!pattern.test(a.textContent||'')&&!pattern.test(a.rel||'')&&!pattern.test(a.getAttribute('aria-label')||''))continue;
+          if(chapterURL(a.href)&&a.href!==location.href)return a.href;
         }
         return null;
       }
-      window.__hbookRecheck=()=>{last='';stable=0;sent='';check()};
-      function check() {
-        const heading = (document.querySelector('h1')?.innerText || document.title || '').trim();
-        if (!/chương\s*\d+/i.test(heading + location.pathname)) return;
-        let body = '';
-        for (const selector of ['.chapter-content','#chapter-content','[class*="chapterContent"]','.reading-content','.novel-content','.prose','article','main']) {
-          for (const node of document.querySelectorAll(selector)) {
-            const clone = node.cloneNode(true);
-            clone.querySelectorAll('nav,header,footer,aside,script,style,button,form,.comments,[class*="advert"],[id*="advert"]').forEach(n=>n.remove());
-            const paragraphs = Array.from(clone.querySelectorAll('p')).map(p=>p.textContent.trim()).filter(t=>t.length>25);
-            const candidate = paragraphs.length>=3 ? paragraphs.join('\n\n') : (clone.textContent||'').trim();
-            if (candidate.length > body.length && candidate.length<=200000) body = candidate;
+      function chapterTitle(){
+        const sources=[document.querySelector('h1')?.innerText||'',document.querySelector('h2')?.innerText||'',document.title];
+        for(const source of sources){
+          const match=source.match(/Chương\s*\d+[^\n|]*/i);
+          if(match)return match[0].replace(/\s*[-–]\s*TruyenDichAI.*/i,'').trim().slice(0,180);
+        }
+        return '';
+      }
+      function readBody(){
+        let best='';
+        const selectors=ai ?
+          ['.chapter-content','#chapter-content','[class*="chapterContent"]','[class*="reading-content"]','[class*="chapter-body"]','article','.prose','main'] :
+          ['.chapter-content','#chapter-content','[class*="chapterContent"]','.reading-content','.novel-content','.prose','article','main'];
+        for(const selector of selectors){
+          for(const node of document.querySelectorAll(selector)){
+            const clone=node.cloneNode(true);
+            clone.querySelectorAll('nav,header,footer,aside,script,style,button,form,iframe,.comments,[class*="advert"],[id*="advert"]').forEach(n=>n.remove());
+            const paras=Array.from(clone.querySelectorAll('p'))
+              .map(p=>(p.innerText||p.textContent||'').replace(/\s+/g,' ').trim())
+              .filter(t=>t.length>=2);
+            // Real chapter paragraphs are preferred to surrounding site UI.
+            const candidate=paras.length>=3 ? paras.join('\n\n') :
+              (clone.innerText||clone.textContent||'').trim();
+            if(candidate.length>best.length&&candidate.length<=200000)best=candidate;
           }
         }
-        if (body.length<450) return;
-        const fingerprint = location.href+'|'+body.length+'|'+body.slice(-80);
-        if (fingerprint===sent) return;
-        stable = fingerprint===last ? stable+1 : 0;
-        last = fingerprint;
-        if (stable<1) return;
-        sent = fingerprint;
+        return best;
+      }
+      function check(){
+        if(!chapterURL(location.href))return;
+        const heading=chapterTitle();
+        if(!heading)return;
+        const body=readBody();
+        if(body.length<450)return;
+        const fingerprint=location.href+'|'+body.length+'|'+body.slice(-80);
+        if(fingerprint===sent)return;
+        stable=fingerprint===last?stable+1:0;
+        last=fingerprint;
+        if(stable<1)return;
+        sent=fingerprint;
+        let title=document.title.trim();
+        if(ai)title=title.split(/\s*:\s*Chương\s*\d+/i)[0].trim();
         window.webkit.messageHandlers.autoChapter.postMessage({
-          url:location.href, title:document.title.slice(0,180),
-          chapter:(heading.match(/Chương\s*\d+[^\n|–-]*/i)?.[0]||heading).slice(0,180),
-          body, nextUrl:neighbor(/chương\s*(tiếp|sau)|next\s*chapter|next/i),
-          prevUrl:neighbor(/chương\s*(trước|trở về)|previous\s*chapter|prev/i)
+          url:location.href,title:title.slice(0,180),
+          bookTitle: ai?title.slice(0,180):'',
+          chapter:heading,body,
+          nextUrl:neighbor(1),prevUrl:neighbor(-1)
         });
       }
-      const observer = new MutationObserver(()=>{clearTimeout(window.__trAutoDelay);window.__trAutoDelay=setTimeout(check,550)});
-      observer.observe(document.documentElement,{childList:true,characterData:true,subtree:true});
+      window.__hbookRecheck=()=>{last='';stable=0;sent='';check()};
+      new MutationObserver(()=>{
+        clearTimeout(window.__trAutoDelay);
+        window.__trAutoDelay=setTimeout(()=>{sendCover();check()},550);
+      }).observe(document.documentElement,{childList:true,characterData:true,subtree:true});
       setInterval(check,1700);
-      check();
+      setInterval(sendCover,3200);
+      sendCover();check();
     })();
     """#
 
