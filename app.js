@@ -45,6 +45,36 @@ function bookDisplayTitle(b){
   // prefix so the library groups by work title rather than current chapter.
   return String(b.title||'Truyện chưa đặt tên').replace(/^Chương\\s*\\d+[^-–|]*[-–|]\\s*/i,'').trim();
 }
+// Cover thumbnails are persisted with book metadata for offline library use.
+function safeCoverData(value){
+  return typeof value==='string'&&value.length<160000&&
+    /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(value)?value:null;
+}
+window.hbookCoverUpdated=id=>{
+  const book=books.find(x=>x.id===id);
+  if(!book)return;
+  save();
+  if(!$('library').classList.contains('hidden'))renderBooks();
+};
+window.hbookApplyWebCoverBase64=encoded=>{
+  try{
+    const json=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encoded),x=>x.charCodeAt(0))));
+    const slug=String(json.slug||'');
+    const cover=safeCoverData(json.data);
+    if(!cover)return;
+    let changed=false;
+    for(const book of books){
+      if(book.type==='epub'||novelSlugFromURL(book.url)!==slug)continue;
+      if(book.coverData===cover)continue;
+      book.coverData=cover;
+      changed=true;
+    }
+    if(changed){
+      save();
+      if(!$('library').classList.contains('hidden'))renderBooks();
+    }
+  }catch(error){console.warn('Hbook cover import:',error)}
+};
 function hbookEpubNotice(err){alert('EPUB: '+(err?.message||String(err)));}
 window.hbookAddEpub=(book,openAfter=true)=>{
   books.unshift(book);
@@ -114,7 +144,7 @@ function renderBooks(){
     const coverName=document.createElement('span');coverName.className='cover-name';coverName.textContent=bookDisplayTitle(b);
     const coverTag=document.createElement('span');coverTag.className='cover-tag';coverTag.textContent='TRUYỆN READER';
     cover.append(coverArt,coverName,coverTag);
-    const coverURL=validCoverUrl(b.coverUrl);
+    const coverURL=safeCoverData(b.coverData)||validCoverUrl(b.coverUrl);
     if(coverURL){
       const image=document.createElement('img');
       image.className='cover-photo';
@@ -124,6 +154,9 @@ function renderBooks(){
       image.src=coverURL;
       image.onerror=()=>image.remove(); // keep the designed cover if source is blocked
       cover.append(image);
+    }else if(b.type==='epub'&&window.HbookEpub?.ensureCover){
+      // Upgrade already imported EPUBs lazily; do not delay library rendering.
+      window.HbookEpub.ensureCover(b);
     }
     const info=document.createElement('div');info.className='book-meta';
     const title=document.createElement('h2');title.textContent=bookDisplayTitle(b);title.title=bookDisplayTitle(b);
