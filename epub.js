@@ -163,7 +163,7 @@ async function importNative(id,name){
   if(!/^[A-Za-z0-9_-]{1,96}$/.test(id))throw Error('Mã sách không hợp lệ.');
   const bytes=await restoreFile(id);
   const parsed=await parse(bytes);
-  const book={id,type:'epub',title:parsed.title||name.replace(/\\.epub$/i,''),
+  const book={id,type:'epub',title:parsed.title||name.replace(/\.epub$/i,''),
     chapter:'',body:'',position:0,epubIndex:0,epubChapters:parsed.chapters};
   const first=await readableChapter(parsed.zip,book,0,1);
   book.epubIndex=first.index;book.chapter=first.chapter;book.body=first.body;
