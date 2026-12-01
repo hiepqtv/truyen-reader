@@ -48,6 +48,34 @@ async function parse(bytes){
     if(item&&/xhtml|html/i.test(item.type)&&zip.file(item.path))chapters.push({path:item.path,title:''});
   }
   if(!chapters.length)throw Error('EPUB không có chương HTML/XHTML có thể đọc.');
+  // Use actual EPUB navigation labels when available; fall back to "Phần N".
+  // EPUB 3 navigation documents and EPUB 2 NCX use different indexes.
+  try{
+    const labels=new Map();
+    const navItem=[...items.values()].find(item=>/xhtml|html/i.test(item.type)&&
+      zip.file(item.path)&&/nav/i.test(item.path.split('/').pop()));
+    if(navItem){
+      const html=new DOMParser().parseFromString(await zip.file(navItem.path).async('text'),'text/html');
+      for(const a of html.querySelectorAll('nav a[href]')){
+        const key=resolvePath(navItem.path,a.getAttribute('href'));
+        const label=(a.textContent||'').replace(/\\s+/g,' ').trim().slice(0,130);
+        if(label&&!labels.has(key))labels.set(key,label);
+      }
+    }
+    const ncxItem=[...items.values()].find(item=>/ncx/i.test(item.type));
+    if(ncxItem&&zip.file(ncxItem.path)){
+      const tree=parseXML(await zip.file(ncxItem.path).async('text'));
+      for(const point of nodes(tree,'navPoint')){
+        const link=nodes(point,'content')[0]?.getAttribute('src');
+        const label=nodes(point,'text')[0]?.textContent?.trim().slice(0,130);
+        if(link&&label){
+          const key=resolvePath(ncxItem.path,link);
+          if(!labels.has(key))labels.set(key,label);
+        }
+      }
+    }
+    for(const item of chapters)if(labels.has(item.path))item.title=labels.get(item.path);
+  }catch(error){console.warn('EPUB navigation:',error)}
   return {zip,title,chapters};
 }
 async function chapter(zip,book,index){
