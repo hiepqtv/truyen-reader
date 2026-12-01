@@ -21,7 +21,7 @@ function save(){const value=JSON.stringify(books);vibookBackup(STORE,value);writ
 function saveSettings(){const value=JSON.stringify(settings);vibookBackup(SETTINGS,value);writeLocal(SETTINGS,value)}
 // Share the canonical in-memory books with the native chapter-list button.
 window.hbookGetBooks=()=>books;
-function active(){return books.find(b=>b.id===activeId)}function show(name){for(const x of ['library','form','reader'])$(x).classList.toggle('hidden',x!==name);if(name!=='reader')$('epubToc').classList.add('hidden')}
+function active(){return books.find(b=>b.id===activeId)}function show(name){for(const x of ['library','form','reader'])$(x).classList.toggle('hidden',x!==name);if(name!=='reader')$('epubToc').classList.add('hidden');if(name!=='library')closeAddBookMenu()}
 let libraryQuery='',librarySort='recent';
 const coverThemes=[
   ['#173747','#527b86','#d8e7e4'],['#252b47','#6776ac','#e5e9ff'],
@@ -147,7 +147,17 @@ function renderBooks(){
     host.append(row);
   }
 }
-function edit(id){formId=id;const b=books.find(x=>x.id===id);$('titleInput').value=b?.title||'';$('urlInput').value=b?.url||'';$('chapterInput').value=b?.chapter||'';$('bodyInput').value=b?.body||'';$('coverInput').value=b?.coverUrl||'';$('removeBtn').classList.toggle('hidden',!id);show('form')}
+function edit(id){
+  formId=id;
+  const b=books.find(x=>x.id===id);
+  $('urlInput').value=b?.url||'';
+  $('titleInput').value=b?.title||'';
+  $('chapterInput').value=b?.chapter||'';
+  $('bodyInput').value=b?.body||'';
+  $('coverInput').value=b?.coverUrl||'';
+  $('removeBtn').classList.add('hidden');
+  show('form');
+}
 function novelSlugFromURL(link){
   try{
     const u=new URL(link);
@@ -163,40 +173,28 @@ function novelNameFromURL(link){
 }
 function persistForm(){
   const url=$('urlInput').value.trim();
-  const titleInput=$('titleInput').value.trim();
-  const body=$('bodyInput').value;
-  const chapter=$('chapterInput').value.trim();
-  const coverValue=$('coverInput').value.trim();
-  const slug=url?novelSlugFromURL(url):null;
-  if(url&&!slug){alert('Hãy nhập liên kết HTTPS hợp lệ từ webtruyendich.com/truyen/...');return}
-  if(!url&&!body.trim()){alert('Nhập liên kết truyện/chương để Hbook tự lấy nội dung, hoặc dán văn bản chương.');return}
-  if(coverValue&&!validCoverUrl(coverValue)){alert('Ảnh bìa phải là URL HTTPS hợp lệ.');return}
-  const title=titleInput||(url?novelNameFromURL(url):'Truyện mới');
-  let b=books.find(x=>x.id===formId);
-  // Avoid duplicate library cards when a chapter from the same book is imported.
-  if(!b&&slug)b=books.find(x=>novelSlugFromURL(x.url)===slug);
+  const slug=novelSlugFromURL(url);
+  if(!slug){
+    alert('Dán liên kết truyện hoặc chương HTTPS từ webtruyendich.com.');
+    return;
+  }
+  let b=books.find(x=>x.id===formId && x.type!=='epub');
+  if(!b)b=books.find(x=>x.type!=='epub'&&novelSlugFromURL(x.url)===slug);
   if(b){
-    const changed=b.body!==body&&body.trim()!=='';
-    b.title=title;
-    if(coverValue)b.coverUrl=validCoverUrl(coverValue);
-    // If the editor switches to a different novel, do not keep unrelated text.
-    if(url&&b.url&&novelSlugFromURL(b.url)!==slug){
-      b.body='';b.chapter='';b.position=0;b.chapterCache={};
+    const oldSlug=novelSlugFromURL(b.url);
+    if(oldSlug&&oldSlug!==slug){
+      b.title=novelNameFromURL(url);
+      b.chapter='';b.body='';b.position=0;b.chapterCache={};
     }
-    if(url)b.url=url;
-    if(chapter)b.chapter=chapter;
-    if(body.trim())b.body=body;
-    if(changed)b.position=0;
+    b.url=url;
   }else{
-    b={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),title,url,
-       coverUrl:validCoverUrl(coverValue),chapter,body,position:0,chapterCache:{}};
+    b={id:crypto.randomUUID?.()||String(Date.now()),
+       title:novelNameFromURL(url),url,chapter:'',body:'',
+       position:0,chapterCache:{}};
     books.unshift(b);
   }
   save();renderBooks();show('library');
-  // Native Hbook opens the original page within its own Cloudflare-capable
-  // WKWebView. A chapter auto-imports when translated; a novel page offers
-  // its chapter list, letting the reader choose a chapter normally.
-  if(url&&!body.trim())openOriginal(url);
+  openOriginal(url);
 }
 function openOriginal(url){if(!url){alert('Truyện này chưa có URL.');return}window.open(url,'_blank','noopener,noreferrer')}
 
@@ -471,18 +469,37 @@ $('librarySortBtn').onclick=()=>{
   $('librarySortBtn').title='Sắp xếp: '+(librarySort==='title'?'Tên truyện':librarySort==='chapter'?'Số chương':'Mới thêm');
   renderBooks();
 };
-$('epubAddBtn').onclick=()=>$('epubFileInput').click();
+
 $('epubFileInput').onchange=async event=>{
   const file=event.target.files?.[0];if(!file)return;
-  const btn=$('epubAddBtn');
-  btn.disabled=true;btn.textContent='Đang nhập…';
+  const btn=$('addBtn');
+  btn.disabled=true;btn.textContent='…';
   try{await HbookEpub.importFile(file)}
   catch(e){hbookEpubNotice(e)}
-  finally{btn.disabled=false;btn.textContent='EPUB ＋';event.target.value=''}
+  finally{btn.disabled=false;btn.textContent='＋';event.target.value=''}
 };
 $('epubTocBtn').onclick=epubTableOfContents;
 $('epubTocClose').onclick=()=>$('epubToc').classList.add('hidden');
-$('addBtn').onclick=()=>edit(null);$('saveBtn').onclick=persistForm;document.querySelectorAll('[data-back="library"]').forEach(x=>x.onclick=()=>{renderBooks();show('library')});$('removeBtn').onclick=()=>deleteLibraryBook(formId);$('openOrigBtn').onclick=()=>openOriginal($('urlInput').value.trim());$('importBtn').onclick=()=>$('fileInput').click();$('fileInput').onchange=async e=>{const f=e.target.files?.[0];if(!f)return;if(f.size>5*1024*1024){alert('Tệp TXT phải nhỏ hơn 5 MB.');return}const buf=await f.arrayBuffer();const decoder=new TextDecoder('utf-8');$('bodyInput').value=decoder.decode(buf);e.target.value=''};
+function closeAddBookMenu(){
+  $('addBookMenu').classList.add('hidden');
+  $('addBtn').setAttribute('aria-expanded','false');
+}
+$('addBtn').onclick=event=>{
+  event.stopPropagation();
+  const menu=$('addBookMenu');
+  const opening=menu.classList.contains('hidden');
+  menu.classList.toggle('hidden',!opening);
+  $('addBtn').setAttribute('aria-expanded',String(opening));
+};
+$('linkAddBtn').onclick=()=>{closeAddBookMenu();edit(null)};
+$('epubAddBtn').onclick=()=>{
+  closeAddBookMenu();
+  $('epubFileInput').click();
+};
+document.addEventListener('click',event=>{
+  if(!$('addBookMenu').contains(event.target)&&event.target!==$('addBtn'))closeAddBookMenu();
+});
+$('saveBtn').onclick=persistForm;document.querySelectorAll('[data-back="library"]').forEach(x=>x.onclick=()=>{renderBooks();show('library')});$('removeBtn').onclick=()=>deleteLibraryBook(formId);$('openOrigBtn').onclick=()=>openOriginal($('urlInput').value.trim());$('importBtn').onclick=()=>$('fileInput').click();$('fileInput').onchange=async e=>{const f=e.target.files?.[0];if(!f)return;if(f.size>5*1024*1024){alert('Tệp TXT phải nhỏ hơn 5 MB.');return}const buf=await f.arrayBuffer();const decoder=new TextDecoder('utf-8');$('bodyInput').value=decoder.decode(buf);e.target.value=''};
 $('dictionaryOpen').onclick=openDictionary;
 $('dictionaryAdd').onclick=()=>dictionaryRow();
 $('dictionarySave').onclick=saveDictionary;
