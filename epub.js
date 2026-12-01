@@ -162,7 +162,7 @@ async function open(book){
   if(data.index!==index)book.position=0;
   book.epubIndex=data.index;
   book.chapter=data.chapter;book.body=data.body;
-  window.hbookDisplayEpub(book,false,true);
+  window.hbookRenderEpub(book,false,true);
 }
 async function change(book,delta){
   const index=(book.epubIndex||0)+delta;
@@ -175,14 +175,14 @@ async function change(book,delta){
     throw error;
   }
   book.epubIndex=data.index;book.chapter=data.chapter;book.body=data.body;book.position=0;
-  window.hbookDisplayEpub(book,delta<0,false);
+  window.hbookRenderEpub(book,delta<0,false);
   return true;
 }
 async function jump(book,index){
   if(index<0||index>=book.epubChapters.length)return;
   const zip=await getZip(book),data=await readableChapter(zip,book,index,1);
   book.epubIndex=data.index;book.chapter=data.chapter;book.body=data.body;book.position=0;
-  window.hbookDisplayEpub(book,false,false);
+  window.hbookRenderEpub(book,false,false);
 }
 function receiveChunk(id,data){pending.get(id)?.parts.push(data);}
 function receiveFinish(id,missing){
