@@ -229,6 +229,43 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
     }
 
+    private var fetchedCoverURLs = Set<String>()
+    private func fetchNovelCover(slug: String, urlString: String) {
+        guard slug.count >= 2, slug.count < 180,
+              slug.range(of: "^[A-Za-z0-9-]+$", options: .regularExpression) != nil,
+              urlString.count < 2048, let url = URL(string: urlString),
+              url.scheme == "https", url.user == nil, url.password == nil,
+              let host = url.host, !host.isEmpty,
+              host != "localhost", !host.hasSuffix(".local"),
+              fetchedCoverURLs.insert(slug + "|" + urlString).inserted else { return }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        URLSession.shared.dataTask(with: request) { [weak self] bytes, response, error in
+            guard error == nil, let data = bytes, data.count < 3_000_000,
+                  let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  http.mimeType?.hasPrefix("image/") == true,
+                  let image = UIImage(data: data), image.size.width >= 100, image.size.height >= 100 else { return }
+            let scale = min(340 / image.size.width, 510 / image.size.height, 1)
+            let size = CGSize(width: max(1, image.size.width * scale),
+                              height: max(1, image.size.height * scale))
+            let renderer = UIGraphicsImageRenderer(size: size)
+            let thumbnail = renderer.image { context in
+                UIColor.white.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                image.draw(in: CGRect(origin: .zero, size: size))
+            }
+            guard let jpg = thumbnail.jpegData(compressionQuality: 0.7),
+                  jpg.count < 120_000 else { return }
+            let dataURL = "data:image/jpeg;base64," + jpg.base64EncodedString()
+            let payload: [String: String] = ["slug": slug, "data": dataURL]
+            guard let json = try? JSONSerialization.data(withJSONObject: payload) else { return }
+            let b64 = json.base64EncodedString()
+            DispatchQueue.main.async {
+                self?.reader.evaluateJavaScript("window.hbookApplyWebCoverBase64?.(" + String(reflecting: b64) + ");", completionHandler: nil)
+            }
+        }.resume()
+    }
+
     private var chapterBrowser: WKWebView!
     private var sourcePanel: UIView!
     private var sourceLabel: UILabel!
@@ -331,6 +368,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private func setupAutoChapterBrowser() {
         let controller = WKUserContentController()
         controller.add(self, name: "autoChapter")
+        controller.add(self, name: "autoCover")
         controller.addUserScript(WKUserScript(source: Self.captureScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
@@ -516,6 +554,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             epubMessage(payload)
             return
         }
+        if message.name == "autoCover" {
+            guard message.webView === chapterBrowser,
+                  ["webtruyendich.com", "www.webtruyendich.com"].contains(message.frameInfo.securityOrigin.host),
+                  let payload = message.body as? [String: Any],
+                  let slug = payload["novelSlug"] as? String,
+                  let urlString = payload["coverUrl"] as? String else { return }
+            fetchNovelCover(slug: slug, urlString: urlString)
+            return
+        }
         if message.name == "vibookStorage" {
             guard message.webView === reader, let payload = message.body as? [String: Any] else { return }
             persistReaderValue(payload)
@@ -555,6 +602,41 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       window.__trAutoCapture = true;
       if (!/^\/truyen\//.test(location.pathname)) return;
       let last = '', stable = 0, sent = '';
+      // Prefer a visible book-cover image over generic social-card artwork.
+      function sendCover(){
+        if (!/^\/truyen\//.test(location.pathname)) return;
+        const looksLikeBook=location.pathname.split('/').filter(Boolean).length===2;
+        const candidates=Array.from(document.querySelectorAll(
+          'img[alt*="Book cover"],img[alt*="bìa"],img[class*="cover"],img[src*="cover"],.book-cover img,[class*="bookCover"] img'
+        ));
+        let chosen=null;
+        for(const img of candidates){
+          if(!img.complete||img.naturalWidth<100||img.naturalHeight<120)continue;
+          const ratio=img.naturalWidth/img.naturalHeight;
+          if(ratio<0.42||ratio>1.1)continue;
+          chosen=img.currentSrc||img.src;
+          break;
+        }
+        if(!chosen&&looksLikeBook){
+          chosen=document.querySelector('meta[property="og:image"]')?.content||
+                 document.querySelector('meta[name="twitter:image"]')?.content;
+        }
+        if(!chosen)return;
+        try{
+          const url=new URL(chosen,location.href);
+          if(url.protocol!=='https:')return;
+          const key=location.pathname.split('/')[2]+'|'+url.href;
+          if(window.__hbookLastCover===key)return;
+          window.__hbookLastCover=key;
+          window.webkit.messageHandlers.autoCover.postMessage({
+            novelSlug:location.pathname.split('/')[2],
+            coverUrl:url.href
+          });
+        }catch{}
+      }
+      setInterval(sendCover,2300);
+      setTimeout(sendCover,800);
+
       const allowed = /^https:\/\/(?:www\.)?webtruyendich\.com\/truyen\//i;
       function neighbor(re) {
         for (const a of document.querySelectorAll('a[href]')) {
