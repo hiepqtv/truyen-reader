@@ -255,16 +255,24 @@ async function jump(book,index){
   window.hbookRenderEpub(book,false,false);
 }
 // Older EPUB library entries are upgraded lazily; no re-import required.
-const coverJobs=new Map();
+const coverJobs=new Map(),missingCovers=new Set();
 function ensureCover(book){
-  if(book.type!=='epub'||book.coverData||coverJobs.has(book.id))return coverJobs.get(book.id)||Promise.resolve(null);
+  if(book.type!=='epub'||book.coverData||missingCovers.has(book.id))
+    return Promise.resolve(book.coverData||null);
+  if(coverJobs.has(book.id))return coverJobs.get(book.id);
   const task=(async()=>{
-    const zip=await getZip(book);
-    const pkg=await parse(await restoreFile(book.id));
-    const data=await thumbnailCover(zip,pkg.coverPath);
+    const bytes=await restoreFile(book.id);
+    const parsed=await parse(bytes);
+    zips.set(book.id,parsed.zip);
+    const data=await thumbnailCover(parsed.zip,parsed.coverPath);
     if(data){book.coverData=data;window.hbookCoverUpdated?.(book.id)}
+    else missingCovers.add(book.id);
     return data;
-  })().catch(error=>{console.warn('EPUB cover upgrade:',error);return null}).finally(()=>coverJobs.delete(book.id));
+  })().catch(error=>{
+    console.warn('EPUB cover upgrade:',error);
+    missingCovers.add(book.id);
+    return null;
+  }).finally(()=>coverJobs.delete(book.id));
   coverJobs.set(book.id,task);
   return task;
 }
@@ -278,6 +286,6 @@ function receiveFinish(id,missing){
   }catch(e){p.reject(e);}
 }
 function receiveSave(id,ok){const p=saved.get(id);if(!p)return;saved.delete(id);ok?p.resolve():p.reject();}
-function remove(book){zips.delete(book.id);bridge()?.postMessage({action:'delete',id:book.id});}
+function remove(book){missingCovers.delete(book.id);coverJobs.delete(book.id);zips.delete(book.id);bridge()?.postMessage({action:'delete',id:book.id});}
 window.HbookEpub={importFile,importNative,ensureCover,selectNative,nativeSelectedBase64,nativeFailureBase64,nativeSelectionCancelled,open,change,jump,remove,receiveChunk,receiveFinish,receiveSave};
 })();
