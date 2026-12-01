@@ -509,3 +509,48 @@ body.white .reader-progress-control{background:rgba(0,0,0,.06)}
 .hbook-add-unified .epub-selected-files{
   min-height:58px;max-height:180px;overflow-y:auto;
 }
+
+/* Unified Hbook add screen: EPUB top, web link below. */
+.hbook-add-unified{
+  padding:20px 18px max(35px,env(safe-area-inset-bottom));
+  overflow-y:auto;
+  box-sizing:border-box;
+}
+.hbook-add-unified .add-section{
+  padding:18px 15px 20px;
+  border-radius:17px;
+  background:#222225;
+  border:1px solid #38383b;
+  margin-bottom:0;
+}
+.hbook-add-unified h2{
+  font-size:19px;font-weight:650;line-height:1.4;
+  margin:0 0 17px;color:#f2f2f2;
+}
+.hbook-add-unified .add-section-separator{
+  display:flex;align-items:center;justify-content:center;
+  color:#a19a8c;font-size:12px;letter-spacing:1.8px;
+  margin:17px 0;
+}
+.hbook-add-unified #urlInput{
+  display:block;box-sizing:border-box;width:100%;
+  font-size:16px;line-height:1.4;
+  border:1px solid #626262;border-radius:12px;
+  min-height:52px;padding:13px 14px;
+  color:#fff;background:#171719;
+  margin-bottom:16px;
+}
+.hbook-add-unified #saveBtn{
+  background:#ddc48d;color:#241e13;
+  width:100%;font-size:16px;min-height:50px;
+}
+.hbook-add-unified #epubChooseFiles{
+  width:100%;min-height:53px;
+}
+.hbook-add-unified #epubSelectedFiles{
+  margin-top:13px;
+  min-height:59px;
+}
+.hbook-add-unified #epubImportConfirm{
+  margin-top:7px;
+}
