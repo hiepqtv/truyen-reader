@@ -1,5 +1,6 @@
 import UIKit
 import WebKit
+import UniformTypeIdentifiers
 
 // Container app: full-screen Kindle-style reader. No Safari address bar.
 // The existing PWA renderer is reused in a dedicated WKWebView; its storage is
@@ -21,7 +22,7 @@ enum ReaderIncomingLink {
     }
 }
 
-final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIDocumentPickerDelegate {
     private let groupID = "group.com.hiepqtv.vibook"
     // Reader HTML, JavaScript, CSS and images are packaged in Vibook.app.
     // No GitHub Pages request is necessary to launch or read saved chapters.
@@ -98,7 +99,49 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private func epubJavaScript(_ script: String) {
         reader.evaluateJavaScript(script, completionHandler: nil)
     }
+    // Native document picker avoids WKWebView's file-upload service, which
+    // may fail with iCloud Drive and third-party Files providers.
+    private func pickEpubFiles() {
+        let type = UTType(filenameExtension: "epub") ?? .data
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [type], asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = true
+        present(picker, animated: true)
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        epubJavaScript("window.HbookEpub?.nativeSelectionCancelled?.();")
+    }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        var entries: [[String: Any]] = []
+        for url in urls {
+            guard url.pathExtension.lowercased() == "epub" else { continue }
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let values = try url.resourceValues(forKeys: [.fileSizeKey])
+                guard let size = values.fileSize, size > 100, size <= 24 * 1024 * 1024,
+                      let folder = epubFolder else { continue }
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let id = "epub-" + UUID().uuidString.lowercased()
+                guard let target = epubPath(id) else { continue }
+                try FileManager.default.copyItem(at: url, to: target)
+                entries.append(["id": id, "name": url.lastPathComponent, "size": size])
+            } catch {
+                NSLog("Hbook EPUB document picker: %@", String(describing: error))
+            }
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: entries),
+              let json = String(data: data, encoding: .utf8) else { return }
+        // JSON sent as base64 avoids script injection through user filenames.
+        let encoded = Data(json.utf8).base64EncodedString()
+        epubJavaScript("window.HbookEpub?.nativeSelectedBase64?.(" + String(reflecting: encoded) + ");")
+    }
+
     private func epubMessage(_ payload: [String: Any]) {
+        if payload["action"] as? String == "pick" {
+            pickEpubFiles()
+            return
+        }
         guard let action = payload["action"] as? String,
               let id = payload["id"] as? String, let path = epubPath(id) else { return }
         switch action {
