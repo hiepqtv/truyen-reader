@@ -141,16 +141,16 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 NSLog("Hbook EPUB document picker: %@", String(describing: error))
             }
         }
-        if !failures.isEmpty {
-            let note = failures.prefix(3).joined(separator: "\\n")
-            let data = Data(note.utf8).base64EncodedString()
-            epubJavaScript("window.HbookEpub?.nativeFailureBase64?.(" + String(reflecting: data) + ");")
-        }
         guard let data = try? JSONSerialization.data(withJSONObject: entries),
               let json = String(data: data, encoding: .utf8) else { return }
         // JSON sent as base64 avoids script injection through user filenames.
         let encoded = Data(json.utf8).base64EncodedString()
         epubJavaScript("window.HbookEpub?.nativeSelectedBase64?.(" + String(reflecting: encoded) + ");")
+        if !failures.isEmpty {
+            let note = failures.prefix(3).joined(separator: "\\n")
+            let data = Data(note.utf8).base64EncodedString()
+            epubJavaScript("window.HbookEpub?.nativeFailureBase64?.(" + String(reflecting: data) + ");")
+        }
     }
 
     private func epubMessage(_ payload: [String: Any]) {
