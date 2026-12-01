@@ -113,22 +113,36 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         var entries: [[String: Any]] = []
+        var failures: [String] = []
         for url in urls {
-            guard url.pathExtension.lowercased() == "epub" else { continue }
+            guard url.pathExtension.lowercased() == "epub" else {
+                failures.append(url.lastPathComponent + ": Không phải EPUB")
+                continue
+            }
             let access = url.startAccessingSecurityScopedResource()
-            defer { if access { url.stopAccessingSecurityScopedResource() } }
             do {
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
                 let values = try url.resourceValues(forKeys: [.fileSizeKey])
                 guard let size = values.fileSize, size > 100, size <= 24 * 1024 * 1024,
-                      let folder = epubFolder else { continue }
+                      let folder = epubFolder else {
+                    failures.append(url.lastPathComponent + ": Tệp không hợp lệ hoặc quá 24 MB")
+                    continue
+                }
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let id = "epub-" + UUID().uuidString.lowercased()
                 guard let target = epubPath(id) else { continue }
                 try FileManager.default.copyItem(at: url, to: target)
                 entries.append(["id": id, "name": url.lastPathComponent, "size": size])
             } catch {
+                let note = url.lastPathComponent + ": " + error.localizedDescription
+                failures.append(note)
                 NSLog("Hbook EPUB document picker: %@", String(describing: error))
             }
+        }
+        if !failures.isEmpty {
+            let note = failures.prefix(3).joined(separator: "\\n")
+            let data = Data(note.utf8).base64EncodedString()
+            epubJavaScript("window.HbookEpub?.nativeFailureBase64?.(" + String(reflecting: data) + ");")
         }
         guard let data = try? JSONSerialization.data(withJSONObject: entries),
               let json = String(data: data, encoding: .utf8) else { return }
