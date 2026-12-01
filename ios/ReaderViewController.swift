@@ -141,21 +141,26 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 epubJavaScript("window.HbookEpub?.receiveFinish(" + String(reflecting: id) + ",true);")
                 return
             }
-            // Send bounded chunks sequentially so ordering cannot be inverted.
-            let encoded = data.base64EncodedString()
+            // Base64 chunks use a multiple-of-3 byte size, so JS can
+            // concatenate encoded chunks and decode once at completion.
+            let chunkBytes = 24_576
             var offset = 0
             func sendNext() {
-                guard offset < encoded.count else {
+                guard offset < data.count else {
                     epubJavaScript("window.HbookEpub?.receiveFinish(" + String(reflecting: id) + ",false);")
                     return
                 }
-                let end = min(offset + 32768, encoded.count)
-                let startIndex = encoded.index(encoded.startIndex, offsetBy: offset)
-                let endIndex = encoded.index(encoded.startIndex, offsetBy: end)
-                let part = String(encoded[startIndex..<endIndex])
+                let end = min(offset + chunkBytes, data.count)
+                let part = data.subdata(in: offset..<end).base64EncodedString()
                 offset = end
                 let js = "window.HbookEpub?.receiveChunk(" + String(reflecting: id) + "," + String(reflecting: part) + ");"
-                reader.evaluateJavaScript(js) { _, _ in sendNext() }
+                reader.evaluateJavaScript(js) { _, error in
+                    if error == nil {
+                        sendNext()
+                    } else {
+                        self.epubJavaScript("window.HbookEpub?.receiveFinish(" + String(reflecting: id) + ",true);")
+                    }
+                }
             }
             sendNext()
         case "delete":
@@ -539,6 +544,22 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     // The PWA uses window.open(...) for "Đọc trên website".
     // A standalone WKWebView ignores target=_blank unless its UI delegate handles it.
     // Confirmations need an explicit WKUIDelegate implementation.
+    // Surface importer errors and invalid-file warnings from the offline reader.
+    func webView(_ webView: WKWebView,
+                 runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping () -> Void) {
+        guard webView === reader else {
+            completionHandler()
+            return
+        }
+        let alert = UIAlertController(title: "Hbook", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Đóng", style: .default) { _ in
+            completionHandler()
+        })
+        present(alert, animated: true)
+    }
+
     func webView(_ webView: WKWebView,
                  runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo,
