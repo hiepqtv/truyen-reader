@@ -3,7 +3,7 @@ name: Build Hbook standalone IPA
 on:
   workflow_dispatch:
   push:
-    branches: [experiment/hbook-book-covers]
+    branches: [experiment/hbook-source-loading]
     paths:
       - 'safari-extension/**'
       - 'ios/**'
