@@ -191,31 +191,47 @@ function edit(id){
   $('removeBtn').classList.add('hidden');
   show('form');
 }
-function novelSlugFromURL(link){
+// Each supported site has its own URL profile. Never collapse books from
+// different hosts even if their novel slugs are identical.
+function sourceProfile(link){
   try{
     const u=new URL(link);
-    const segments=u.pathname.split('/').filter(Boolean);
-    if(u.protocol!=='https:'||!['webtruyendich.com','www.webtruyendich.com'].includes(u.hostname)||
-       segments[0]!=='truyen'||!segments[1])return null;
-    return segments[1];
-  }catch{return null}
+    if(u.protocol!=='https:'||u.username||u.password)return null;
+    const seg=u.pathname.split('/').filter(Boolean);
+    if(['webtruyendich.com','www.webtruyendich.com'].includes(u.hostname)
+        &&seg[0]==='truyen'&&seg[1]){
+      return {source:'webtruyendich',id:seg[1],host:u.hostname,
+        root:'https://'+u.hostname+'/truyen/'+seg[1],chapter:/\/chuong-\d+/i.test(u.pathname)};
+    }
+    if(['truyendichai.top','www.truyendichai.top'].includes(u.hostname)
+        &&seg[0]&&seg[0].length>1&&!['tim-kiem','the-loai','dang-nhap'].includes(seg[0])){
+      return {source:'truyendichai',id:seg[0],host:u.hostname,
+        root:'https://'+u.hostname+'/'+seg[0],
+        chapter:seg.length>=3&&/^chuong-\d+/i.test(seg[2])};
+    }
+  }catch{}
+  return null;
+}
+function novelSlugFromURL(link){
+  const p=sourceProfile(link);
+  return p ? p.source+':'+p.id : null;
 }
 function novelNameFromURL(link){
-  const slug=novelSlugFromURL(link);
-  return slug ? slug.split('-').filter(Boolean).map(x=>x.charAt(0).toLocaleUpperCase('vi')+x.slice(1)).join(' ') : 'Truyện mới';
+  const p=sourceProfile(link);
+  return p ? p.id.split('-').filter(Boolean).map(x=>x.charAt(0).toLocaleUpperCase('vi')+x.slice(1)).join(' ') : 'Truyện mới';
 }
 function persistForm(){
   const url=$('urlInput').value.trim();
   const slug=novelSlugFromURL(url);
   if(!slug){
-    alert('Dán liên kết truyện hoặc chương HTTPS từ webtruyendich.com.');
+    alert('Dán link truyện hoặc chương từ Web Truyện Dịch hoặc TruyenDichAI.');
     return;
   }
   let b=books.find(x=>x.id===formId && x.type!=='epub');
   if(!b)b=books.find(x=>x.type!=='epub'&&novelSlugFromURL(x.url)===slug);
   // Preserve the current downloaded chapter and reading position until the
   // source has actually supplied a different chapter. A novel URL is a catalog.
-  const sameCachedChapter=!!(b?.body?.trim() && b.url===url && /\/chuong-\d+/i.test(new URL(url).pathname));
+  const sameCachedChapter=!!(b?.body?.trim() && b.url===url && sourceProfile(url)?.chapter);
   if(!b){
     b={id:crypto.randomUUID?.()||String(Date.now()),
        title:novelNameFromURL(url),url,chapter:'',body:'',
@@ -239,8 +255,8 @@ function importFromClipboardText(value){
   location.hash='#import='+encoded;
   receiveChapterFromHash();
 }
-function validChapterLink(link){try{const u=new URL(link);return u.protocol==='https:'&&['webtruyendich.com','www.webtruyendich.com'].includes(u.hostname)?u.href:null}catch{return null}}
-function importChapterPacket(p){const u=new URL(p.url);if(u.protocol!=='https:'||!['webtruyendich.com','www.webtruyendich.com'].includes(u.hostname))throw Error('Nguồn truyện không hợp lệ');if(typeof p.body!=='string'||p.body.trim().length<100||p.body.length>200000)throw Error('Nội dung chương không hợp lệ');const key=u.pathname.replace(/\/$/,'').split('/').slice(0,-1).join('/');let b=books.find(x=>novelSlugFromURL(x.url)===novelSlugFromURL(p.url));if(!b){b={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),title:p.title||'Truyện mới',url:p.url,chapter:p.chapter||'Chương mới',body:p.body,position:0,chapterCache:{},nextUrl:validChapterLink(p.nextUrl),prevUrl:validChapterLink(p.prevUrl),coverUrl:validCoverUrl(p.coverUrl)};books.unshift(b)}else{b.chapterCache=b.chapterCache||{};if(b.body&&b.url&&b.url!==p.url)b.chapterCache[b.url]={chapter:b.chapter,body:b.body,nextUrl:b.nextUrl||null,prevUrl:b.prevUrl||null};b.url=p.url;b.chapter=p.chapter||'Chương mới';b.body=p.body;b.position=0;b.nextUrl=validChapterLink(p.nextUrl);b.prevUrl=validChapterLink(p.prevUrl);b.coverUrl=validCoverUrl(p.coverUrl)||b.coverUrl||null}save();renderBooks();openBook(b.id)}
+function validChapterLink(link){try{const u=new URL(link);return sourceProfile(u.href)?.chapter?u.href:null}catch{return null}}
+function importChapterPacket(p){const u=new URL(p.url);if(!sourceProfile(p.url)?.chapter)throw Error('Nguồn truyện không được hỗ trợ');if(typeof p.body!=='string'||p.body.trim().length<100||p.body.length>200000)throw Error('Nội dung chương không hợp lệ');const key=u.pathname.replace(/\/$/,'').split('/').slice(0,-1).join('/');let b=books.find(x=>novelSlugFromURL(x.url)===novelSlugFromURL(p.url));if(!b){b={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),title:p.bookTitle||p.title||novelNameFromURL(p.url),url:p.url,chapter:p.chapter||'Chương mới',body:p.body,position:0,chapterCache:{},nextUrl:validChapterLink(p.nextUrl),prevUrl:validChapterLink(p.prevUrl),coverUrl:validCoverUrl(p.coverUrl)};books.unshift(b)}else{b.chapterCache=b.chapterCache||{};if(b.body&&b.url&&b.url!==p.url)b.chapterCache[b.url]={chapter:b.chapter,body:b.body,nextUrl:b.nextUrl||null,prevUrl:b.prevUrl||null};b.url=p.url;b.chapter=p.chapter||'Chương mới';b.body=p.body;b.position=0;b.nextUrl=validChapterLink(p.nextUrl);b.prevUrl=validChapterLink(p.prevUrl);b.coverUrl=validCoverUrl(p.coverUrl)||b.coverUrl||null}save();renderBooks();openBook(b.id)}
 // Native Vibook receives chapter text directly through the local WKWebView.
 // Keep existing validation, caching, positions and dictionary behavior.
 window.vibookImportChapter = function(packet){ importChapterPacket(packet); return true; };
