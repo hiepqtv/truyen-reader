@@ -1,0 +1,40 @@
+name: Check WebTruyenDich connectivity
+on:
+  push:
+    branches: [experiment/hbook-truyendichai-cover-fix]
+    paths: ['.github/workflows/check-webtruyendich.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  connectivity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Diagnose DNS and HTTPS
+        shell: bash
+        run: |
+          mkdir -p diagnostics
+          {
+            echo "# GitHub-hosted connectivity check"
+            echo
+            echo "Run (UTC): $(date -u +'%Y-%m-%d %H:%M:%S')"
+            echo
+            for host in webtruyendich.com www.webtruyendich.com truyendichai.top; do
+              echo "## $host"
+              echo 'DNS:'
+              if getent ahostsv4 "$host" | head -n 3; then :; fi
+              echo 'HTTPS:'
+              curl -L -I -sS --max-time 15 -o /dev/null -w 'http_code=%{http_code} remote_ip=%{remote_ip} final_url=%{url_effective}\n' "https://$host/" || echo "curl exit code: $?"
+              echo
+            done
+          } > diagnostics/site-connectivity.md 2>&1
+          cat diagnostics/site-connectivity.md
+      - name: Save diagnostics to test branch
+        shell: bash
+        run: |
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add diagnostics/site-connectivity.md
+          git commit -m "Record website connectivity from GitHub Actions" || exit 0
+          git push
