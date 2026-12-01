@@ -3,11 +3,12 @@ name: Build Hbook standalone IPA
 on:
   workflow_dispatch:
   push:
-    branches: [experiment/hbook-source-loading]
+    branches: [experiment/hbook-multi-source]
     paths:
       - 'safari-extension/**'
       - 'ios/**'
       - 'app.js'
+      - 'tests/**'
       - 'epub.js'
       - 'index.html'
       - 'style.css'
@@ -28,6 +29,7 @@ jobs:
       - name: Validate extension sources
         run: |
           node --check app.js
+          node --test tests/hbook-multisource.test.cjs
           node --check epub.js
           node -e "const fs=require('fs'); for(const p of ['index.html','style.css','manifest.webmanifest','icon.png','icon-512.png']) if(!fs.statSync(p).size) throw Error('Empty Vibook asset: '+p)"
           node --check safari-extension/pronouns.js
