@@ -758,7 +758,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             clone.querySelectorAll('nav,header,footer,aside,script,style,button,form,iframe,.comments,[class*="advert"],[id*="advert"]').forEach(n=>n.remove());
             const paras=Array.from(clone.querySelectorAll('p'))
               .map(p=>(p.innerText||p.textContent||'').replace(/\s+/g,' ').trim())
-              .filter(t=>t.length>=2);
+              .filter(t=>t.length>=(ai?2:25));
             // Real chapter paragraphs are preferred to surrounding site UI.
             const candidate=paras.length>=3 ? paras.join('\n\n') :
               (clone.innerText||clone.textContent||'').trim();
