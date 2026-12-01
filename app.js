@@ -227,7 +227,12 @@ function persistForm(){
     books.unshift(b);
   }
   save();renderBooks();show('library');
-  openOriginal(url);
+  // Reusing the exact already-downloaded chapter should be immediate.
+  if(b.body?.trim() && b.url===url && /\/chuong-\d+/i.test(new URL(url).pathname)){
+    openBook(b.id);
+  }else{
+    openOriginal(url);
+  }
 }
 function openOriginal(url){if(!url){alert('Truyện này chưa có URL.');return}window.open(url,'_blank','noopener,noreferrer')}
 
