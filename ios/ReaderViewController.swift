@@ -804,6 +804,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             chapterNumberField.isHidden = true
             chapterSearchButton.isHidden = true
             sourceLabel.text = "Đang tải bản dịch..."
+            startSourceFeedback()
         }
         decisionHandler(.allow)
     }
@@ -824,6 +825,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if webView === chapterBrowser {
             if browsingCatalog, let n = requestedChapterNumber { findExactChapterLink(n) }
+            else if pendingSourceURL != nil {
+                sourceLabel.text = "Trang đã mở · Đợi nội dung dịch..."
+            }
             return
         }
         guard webView === reader, webView.url?.isFileURL == true else { return }
