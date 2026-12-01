@@ -254,6 +254,20 @@ async function jump(book,index){
   book.epubIndex=data.index;book.chapter=data.chapter;book.body=data.body;book.position=0;
   window.hbookRenderEpub(book,false,false);
 }
+// Older EPUB library entries are upgraded lazily; no re-import required.
+const coverJobs=new Map();
+function ensureCover(book){
+  if(book.type!=='epub'||book.coverData||coverJobs.has(book.id))return coverJobs.get(book.id)||Promise.resolve(null);
+  const task=(async()=>{
+    const zip=await getZip(book);
+    const pkg=await parse(await restoreFile(book.id));
+    const data=await thumbnailCover(zip,pkg.coverPath);
+    if(data){book.coverData=data;window.hbookCoverUpdated?.(book.id)}
+    return data;
+  })().catch(error=>{console.warn('EPUB cover upgrade:',error);return null}).finally(()=>coverJobs.delete(book.id));
+  coverJobs.set(book.id,task);
+  return task;
+}
 function receiveChunk(id,data){pending.get(id)?.parts.push(data);}
 function receiveFinish(id,missing){
   const p=pending.get(id);if(!p)return;pending.delete(id);
@@ -265,5 +279,5 @@ function receiveFinish(id,missing){
 }
 function receiveSave(id,ok){const p=saved.get(id);if(!p)return;saved.delete(id);ok?p.resolve():p.reject();}
 function remove(book){zips.delete(book.id);bridge()?.postMessage({action:'delete',id:book.id});}
-window.HbookEpub={importFile,importNative,selectNative,nativeSelectedBase64,nativeFailureBase64,nativeSelectionCancelled,open,change,jump,remove,receiveChunk,receiveFinish,receiveSave};
+window.HbookEpub={importFile,importNative,ensureCover,selectNative,nativeSelectedBase64,nativeFailureBase64,nativeSelectionCancelled,open,change,jump,remove,receiveChunk,receiveFinish,receiveSave};
 })();
