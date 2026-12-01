@@ -493,7 +493,7 @@ function renderEpubSelection(){
   $('epubImportConfirm').disabled=epubImporting||!epubSelection.length;
 }
 window.hbookNativeEpubSelection=list=>{
-  epubSelection=list.filter(file=>file&&/\\.epub$/i.test(file.name)&&file.id);
+  epubSelection=list.filter(file=>file&&/\.epub$/i.test(file.name)&&file.id);
   $('epubImportProgress').textContent=epubSelection.length?'Đã chọn sách. Bấm Nhập vào thư viện.':'Không có tệp EPUB hợp lệ.';
   renderEpubSelection();
 };
@@ -536,7 +536,7 @@ $('epubImportConfirm').onclick=async()=>{
     $('epubImportProgress').textContent='Đã nhập '+success+' sách vào thư viện.';
     renderBooks();
   }else $('epubImportProgress').textContent='Chưa nhập được sách. Vui lòng thử lại.';
-  if(errors.length)alert('Lỗi '+errors.length+' tệp EPUB:\\n'+errors.slice(0,3).join('\\n'));
+  if(errors.length)alert('Lỗi '+errors.length+' tệp EPUB:\n'+errors.slice(0,3).join('\n'));
 };
 $('epubTocBtn').onclick=epubTableOfContents;
 $('epubTocClose').onclick=()=>$('epubToc').classList.add('hidden');
