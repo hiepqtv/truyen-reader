@@ -18,9 +18,9 @@
   <section class="add-section" aria-labelledby="epubAddTitle">
     <h2 id="epubAddTitle">Nhập sách EPUB</h2>
     <button id="epubChooseFiles" class="epub-choose-button" type="button">Chọn tệp EPUB</button>
-    <div id="epubSelectedFiles" class="epub-selected-files" aria-live="polite">Chưa chọn tệp nào.</div>
-    <div id="epubImportProgress" class="epub-import-progress" role="status" aria-live="polite"></div>
-    <button id="epubImportConfirm" class="epub-import-confirm" type="button" disabled>Nhập vào thư viện</button>
+    <div id="epubSelectedFiles" class="epub-selected-files hidden" aria-live="polite"></div>
+    <div id="epubImportProgress" class="epub-import-progress hidden" role="status" aria-live="polite"></div>
+    <button id="epubImportConfirm" class="epub-import-confirm hidden" type="button" disabled>Nhập vào thư viện</button>
     <input id="epubFileInput" type="file" accept=".epub,application/epub+zip" multiple hidden>
   </section>
   <div class="add-section-separator"><span>HOẶC</span></div>
