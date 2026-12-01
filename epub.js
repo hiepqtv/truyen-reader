@@ -156,6 +156,33 @@ async function importFile(file,openAfter=true){
   zips.set(id,parsed.zip);
   window.hbookAddEpub(book,openAfter);
 }
+// Files selected with UIDocumentPicker are copied to the same native EPUB
+// directory first. Read their bytes through the existing native bridge,
+// then parse the book and add it without uploading those bytes again.
+async function importNative(id,name){
+  if(!/^[A-Za-z0-9_-]{1,96}$/.test(id))throw Error('Mã sách không hợp lệ.');
+  const bytes=await restoreFile(id);
+  const parsed=await parse(bytes);
+  const book={id,type:'epub',title:parsed.title||name.replace(/\\.epub$/i,''),
+    chapter:'',body:'',position:0,epubIndex:0,epubChapters:parsed.chapters};
+  const first=await readableChapter(parsed.zip,book,0,1);
+  book.epubIndex=first.index;book.chapter=first.chapter;book.body=first.body;
+  zips.set(id,parsed.zip);
+  window.hbookAddEpub(book,false);
+}
+function selectNative(){
+  const target=bridge();
+  if(!target)throw Error('Bộ chọn tệp iOS chưa được tích hợp trong bản IPA này.');
+  target.postMessage({action:'pick',id:'picker'});
+}
+function nativeSelectedBase64(encoded){
+  try{
+    const list=JSON.parse(atob(encoded));
+    if(!Array.isArray(list))throw Error('Danh sách EPUB không hợp lệ.');
+    window.hbookNativeEpubSelection?.(list);
+  }catch(error){window.hbookNativeEpubFailure?.(String(error.message||error))}
+}
+function nativeSelectionCancelled(){window.hbookNativeEpubCancelled?.()}
 async function open(book){
   const zip=await getZip(book),index=book.epubIndex||0;
   const data=await readableChapter(zip,book,index,1);
@@ -195,5 +222,5 @@ function receiveFinish(id,missing){
 }
 function receiveSave(id,ok){const p=saved.get(id);if(!p)return;saved.delete(id);ok?p.resolve():p.reject();}
 function remove(book){zips.delete(book.id);bridge()?.postMessage({action:'delete',id:book.id});}
-window.HbookEpub={importFile,open,change,jump,remove,receiveChunk,receiveFinish,receiveSave};
+window.HbookEpub={importFile,importNative,selectNative,nativeSelectedBase64,nativeSelectionCancelled,open,change,jump,remove,receiveChunk,receiveFinish,receiveSave};
 })();
