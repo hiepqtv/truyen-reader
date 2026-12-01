@@ -4,13 +4,23 @@
   <h1>Thư viện</h1>
   <div class="library-header-actions">
     <button id="addBtn" type="button" aria-label="Thêm sách" aria-expanded="false" aria-controls="addBookMenu" title="Thêm sách">＋</button>
-    <input id="epubFileInput" type="file" accept=".epub,application/epub+zip" hidden>
+    <input id="epubFileInput" type="file" accept=".epub,application/epub+zip" multiple hidden>
   
   </div>
 </header>
 <div id="addBookMenu" class="add-book-menu hidden" role="group" aria-label="Chọn cách thêm sách">
   <button id="linkAddBtn" type="button">Dán link Web Truyện Dịch</button>
   <button id="epubAddBtn" type="button">Nhập EPUB từ Tệp</button>
+</div>
+<div id="epubImportDialog" class="epub-import-dialog hidden" role="dialog" aria-modal="true" aria-labelledby="epubImportTitle">
+  <div class="epub-import-sheet">
+    <header><h2 id="epubImportTitle">Nhập sách EPUB</h2><button id="epubImportClose" type="button" aria-label="Đóng">✕</button></header>
+    <button id="epubChooseFiles" type="button" class="epub-choose-button">Chọn tệp EPUB từ Tệp</button>
+    <p class="epub-import-tip">Có thể chọn nhiều sách cùng lúc trong ứng dụng Tệp.</p>
+    <div id="epubSelectedFiles" class="epub-selected-files" aria-live="polite">Chưa chọn tệp nào.</div>
+    <div id="epubImportProgress" class="epub-import-progress" role="status" aria-live="polite"></div>
+    <button id="epubImportConfirm" type="button" class="epub-import-confirm" disabled>Nhập vào thư viện</button>
+  </div>
 </div>
 <div class="library-toolbar">
   <label class="library-search-label"><span class="search-symbol" aria-hidden="true">⌕</span><input id="librarySearch" type="search" placeholder="Tìm kiếm truyện" autocomplete="off" aria-label="Tìm kiếm truyện"></label>
