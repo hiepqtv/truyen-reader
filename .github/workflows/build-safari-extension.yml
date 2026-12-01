@@ -3,11 +3,12 @@ name: Build Hbook standalone IPA
 on:
   workflow_dispatch:
   push:
-    branches: [experiment/hbook-library-delete]
+    branches: [experiment/hbook-epub-import]
     paths:
       - 'safari-extension/**'
       - 'ios/**'
       - 'app.js'
+      - 'epub.js'
       - 'index.html'
       - 'style.css'
       - 'manifest.webmanifest'
@@ -27,6 +28,7 @@ jobs:
       - name: Validate extension sources
         run: |
           node --check app.js
+          node --check epub.js
           node -e "const fs=require('fs'); for(const p of ['index.html','style.css','manifest.webmanifest','icon.png','icon-512.png']) if(!fs.statSync(p).size) throw Error('Empty Vibook asset: '+p)"
           node --check safari-extension/pronouns.js
           node --check safari-extension/settings.js
@@ -92,6 +94,12 @@ jobs:
             -derivedDataPath "$PWD/build/DerivedData" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             build
+      - name: Bundle offline EPUB ZIP reader
+        run: |
+          set -euo pipefail
+          npm install --prefix build/epub-deps --ignore-scripts --no-audit --no-fund --no-save jszip@3.10.1
+          test -s build/epub-deps/node_modules/jszip/dist/jszip.min.js
+          node --check build/epub-deps/node_modules/jszip/dist/jszip.min.js
       - name: Package offline Vibook reader resources
         run: |
           set -euo pipefail
@@ -99,9 +107,13 @@ jobs:
           test -n "$APP"
           mkdir -p "$APP/VibookWeb"
           cp index.html app.js style.css manifest.webmanifest icon.png icon-512.png "$APP/VibookWeb/"
+          cp epub.js "$APP/VibookWeb/"
+          cp build/epub-deps/node_modules/jszip/dist/jszip.min.js "$APP/VibookWeb/"
           test -s "$APP/VibookWeb/index.html"
           test -s "$APP/VibookWeb/app.js"
           test -s "$APP/VibookWeb/style.css"
+          test -s "$APP/VibookWeb/epub.js"
+          test -s "$APP/VibookWeb/jszip.min.js"
           # Fail the build if the reader still depends on GitHub Pages.
           if grep -q 'https://hiepqtv.github.io/truyen-reader/' ios/ReaderViewController.swift; then
             echo "::error::Reader still uses remote GitHub Pages"
