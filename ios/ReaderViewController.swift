@@ -240,6 +240,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               fetchedCoverURLs.insert(slug + "|" + urlString).inserted else { return }
         var request = URLRequest(url: url)
         request.timeoutInterval = 12
+        if let scheme = URL(string: "https://" + (slug.hasPrefix("truyendichai:") ? "truyendichai.top" : "webtruyendich.com")) {
+            request.setValue(scheme.absoluteString + "/", forHTTPHeaderField: "Referer")
+        }
         URLSession.shared.dataTask(with: request) { [weak self] bytes, response, error in
             guard error == nil, let data = bytes, data.count < 3_000_000,
                   let http = response as? HTTPURLResponse, http.statusCode == 200,
@@ -704,31 +707,57 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         const p=new URL(url,location.href).pathname;
         return original ? /\/chuong-\d+/i.test(p) : /^\/[^/]+\/\d+\/chuong-\d+/i.test(p);
       }
+      let catalogCoverRequested=false;
+      function chooseCover(doc, baseURL, strict=false){
+        const selectors=[
+          '.book-cover img','.bookCover img','.novel-cover img','.cover img',
+          '[class*="book-cover"] img','[class*="novel-cover"] img',
+          'img[alt*="bìa"]','img[class*="cover"]','img[src*="cover"]'
+        ];
+        for(const selector of selectors){
+          for(const img of doc.querySelectorAll(selector)){
+            if(!strict && img.complete && img.naturalWidth && img.naturalHeight){
+              const ratio=img.naturalWidth/img.naturalHeight;
+              if(img.naturalWidth<100||img.naturalHeight<120||ratio<0.42||ratio>1.1)continue;
+            }
+            const raw=img.getAttribute('data-src')||img.getAttribute('data-original')||
+              img.getAttribute('data-lazy-src')||img.getAttribute('src');
+            if(!raw)continue;
+            try{
+              const u=new URL(raw,baseURL);
+              if(u.protocol==='https:' && !/placeholder|loading\\.gif|blank\\.gif/i.test(u.pathname))
+                return u.href;
+            }catch{}
+          }
+        }
+        const meta=doc.querySelector('meta[property="og:image"],meta[name="twitter:image"],link[rel="image_src"]');
+        const raw=meta?.getAttribute('content')||meta?.getAttribute('href');
+        if(raw){
+          try{const u=new URL(raw,baseURL);if(u.protocol==='https:')return u.href}catch{}
+        }
+        return null;
+      }
+      function postCover(url){
+        if(!url)return;
+        const key=novelSlug+'|'+url;
+        if(window.__hbookLastCover===key)return;
+        window.__hbookLastCover=key;
+        window.webkit.messageHandlers.autoCover.postMessage({novelSlug,coverUrl:url});
+      }
       function sendCover(){
         const landing=original?parts.length===2:parts.length===1;
-        const candidates=Array.from(document.querySelectorAll(
-          '.book-cover img,[class*="bookCover"] img,img[alt*="bìa"],img[class*="cover"],img[src*="cover"]'
-        ));
-        let chosen=null;
-        for(const img of candidates){
-          if(!img.complete||img.naturalWidth<100||img.naturalHeight<120)continue;
-          const ratio=img.naturalWidth/img.naturalHeight;
-          if(ratio<0.42||ratio>1.1)continue;
-          chosen=img.currentSrc||img.src;break;
-        }
-        if(!chosen&&landing){
-          chosen=document.querySelector('meta[property="og:image"]')?.content||
-                 document.querySelector('meta[name="twitter:image"]')?.content;
-        }
-        if(!chosen)return;
-        try{
-          const u=new URL(chosen,location.href);
-          if(u.protocol!=='https:')return;
-          const key=novelSlug+'|'+u.href;
-          if(window.__hbookLastCover===key)return;
-          window.__hbookLastCover=key;
-          window.webkit.messageHandlers.autoCover.postMessage({novelSlug,coverUrl:u.href});
-        }catch{}
+        // Images on chapter pages can be unrelated artwork; prefer the novel catalog.
+        if(landing){postCover(chooseCover(document,location.href));return}
+        if(catalogCoverRequested)return;
+        catalogCoverRequested=true;
+        const root=original?'/truyen/'+novelSlug:'/'+novelSlug;
+        fetch(root,{credentials:'same-origin'}).then(response=>{
+          if(!response.ok)throw Error('Catalog unavailable');
+          return response.text();
+        }).then(html=>{
+          const doc=new DOMParser().parseFromString(html,'text/html');
+          postCover(chooseCover(doc,new URL(root,location.origin).href,true));
+        }).catch(()=>{catalogCoverRequested=false});
       }
       function neighbor(direction){
         const pattern=direction>0 ? /chương\s*(tiếp|sau)|next\s*chapter|next/i :
