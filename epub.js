@@ -58,7 +58,7 @@ async function parse(bytes){
       const html=new DOMParser().parseFromString(await zip.file(navItem.path).async('text'),'text/html');
       for(const a of html.querySelectorAll('nav a[href]')){
         const key=resolvePath(navItem.path,a.getAttribute('href'));
-        const label=(a.textContent||'').replace(/\\s+/g,' ').trim().slice(0,130);
+        const label=(a.textContent||'').replace(/\s+/g,' ').trim().slice(0,130);
         if(label&&!labels.has(key))labels.set(key,label);
       }
     }
