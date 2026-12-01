@@ -21,7 +21,7 @@ function save(){const value=JSON.stringify(books);vibookBackup(STORE,value);writ
 function saveSettings(){const value=JSON.stringify(settings);vibookBackup(SETTINGS,value);writeLocal(SETTINGS,value)}
 // Share the canonical in-memory books with the native chapter-list button.
 window.hbookGetBooks=()=>books;
-function active(){return books.find(b=>b.id===activeId)}function show(name){for(const x of ['library','form','reader'])$(x).classList.toggle('hidden',x!==name);if(name!=='reader')$('epubToc').classList.add('hidden');if(name!=='library')closeAddBookMenu()}
+function active(){return books.find(b=>b.id===activeId)}function show(name){for(const x of ['library','form','reader'])$(x).classList.toggle('hidden',x!==name);if(name!=='reader')$('epubToc').classList.add('hidden');}
 let libraryQuery='',librarySort='recent';
 const coverThemes=[
   ['#173747','#527b86','#d8e7e4'],['#252b47','#6776ac','#e5e9ff'],
@@ -473,95 +473,74 @@ $('librarySortBtn').onclick=()=>{
 
 let epubSelection=[];
 let epubImporting=false;
-function closeEpubImport(){
-  if(epubImporting)return;
-  $('epubImportDialog').classList.add('hidden');
-  epubSelection=[];
-  $('epubSelectedFiles').textContent='Chưa chọn tệp nào.';
-  $('epubImportProgress').textContent='';
-  $('epubImportConfirm').disabled=true;
-  $('epubFileInput').value='';
-}
-function openEpubImport(){
-  closeAddBookMenu();
-  epubSelection=[];
-  $('epubFileInput').value='';
-  $('epubSelectedFiles').textContent='Chưa chọn tệp nào.';
-  $('epubImportConfirm').disabled=true;
-  $('epubImportProgress').textContent='';
-  $('epubImportDialog').classList.remove('hidden');
-}
-$('epubChooseFiles').onclick=()=>$('epubFileInput').click();
-$('epubImportClose').onclick=closeEpubImport;
-$('epubFileInput').onchange=event=>{
-  epubSelection=Array.from(event.target.files||[]).filter(file=>/\.epub$/i.test(file.name));
+function renderEpubSelection(){
   const host=$('epubSelectedFiles');
   host.replaceChildren();
   if(!epubSelection.length){
-    host.textContent='Chưa chọn tệp EPUB nào.';
+    host.textContent='Chưa chọn sách EPUB.';
   }else{
     const headline=document.createElement('strong');
-    headline.textContent='Đã chọn '+epubSelection.length+' tệp';
+    headline.textContent='Đã chọn '+epubSelection.length+' sách';
     host.append(headline);
     const list=document.createElement('ul');
     for(const file of epubSelection){
       const li=document.createElement('li');
-      li.textContent=file.name+' · '+(file.size/1048576).toFixed(1)+' MB';
+      li.textContent=file.name+' · '+(Number(file.size)/1048576).toFixed(1)+' MB';
       list.append(li);
     }
     host.append(list);
   }
-  $('epubImportConfirm').disabled=epubSelection.length===0;
+  $('epubImportConfirm').disabled=epubImporting||!epubSelection.length;
+}
+window.hbookNativeEpubSelection=list=>{
+  epubSelection=list.filter(file=>file&&/\\.epub$/i.test(file.name)&&file.id);
+  $('epubImportProgress').textContent=epubSelection.length?'Đã chọn sách. Bấm Nhập vào thư viện.':'Không có tệp EPUB hợp lệ.';
+  renderEpubSelection();
+};
+window.hbookNativeEpubFailure=message=>{
+  $('epubImportProgress').textContent='Lỗi chọn sách: '+message;
+};
+window.hbookNativeEpubCancelled=()=>{
+  $('epubImportProgress').textContent='Chưa chọn thêm sách.';
+};
+$('epubChooseFiles').onclick=()=>{
+  try{
+    $('epubImportProgress').textContent='Đang mở ứng dụng Tệp…';
+    HbookEpub.selectNative();
+  }catch(error){
+    $('epubImportProgress').textContent=String(error.message||error);
+  }
 };
 $('epubImportConfirm').onclick=async()=>{
-  if(!epubSelection.length||epubImporting)return;
+  if(epubImporting||!epubSelection.length)return;
   epubImporting=true;
   const choose=$('epubChooseFiles');
-  const submit=$('epubImportConfirm');
-  choose.disabled=true;submit.disabled=true;
+  choose.disabled=true;
+  renderEpubSelection();
   let success=0;const errors=[];
   for(let i=0;i<epubSelection.length;i++){
     const file=epubSelection[i];
-    $('epubImportProgress').textContent='Đang nhập '+(i+1)+' / '+epubSelection.length+': '+file.name;
+    $('epubImportProgress').textContent='Đang nhập '+(i+1)+'/'+epubSelection.length+': '+file.name;
     try{
-      await HbookEpub.importFile(file,false);
+      await HbookEpub.importNative(file.id,file.name);
       success++;
-    }catch(err){
-      errors.push(file.name+': '+(err?.message||String(err)));
+    }catch(error){
+      errors.push(file.name+': '+String(error.message||error));
     }
   }
   epubImporting=false;
   choose.disabled=false;
+  epubSelection=[];
+  renderEpubSelection();
   if(success){
-    closeEpubImport();
-    show('library');
+    $('epubImportProgress').textContent='Đã nhập '+success+' sách vào thư viện.';
     renderBooks();
-  }else{
-    submit.disabled=false;
-  }
-  if(errors.length){
-    alert('Đã nhập '+success+'/'+(success+errors.length)+' tệp.\n'+errors.slice(0,3).join('\n'));
-  }
+  }else $('epubImportProgress').textContent='Chưa nhập được sách. Vui lòng thử lại.';
+  if(errors.length)alert('Lỗi '+errors.length+' tệp EPUB:\\n'+errors.slice(0,3).join('\\n'));
 };
-
 $('epubTocBtn').onclick=epubTableOfContents;
 $('epubTocClose').onclick=()=>$('epubToc').classList.add('hidden');
-function closeAddBookMenu(){
-  $('addBookMenu').classList.add('hidden');
-  $('addBtn').setAttribute('aria-expanded','false');
-}
-$('addBtn').onclick=event=>{
-  event.stopPropagation();
-  const menu=$('addBookMenu');
-  const opening=menu.classList.contains('hidden');
-  menu.classList.toggle('hidden',!opening);
-  $('addBtn').setAttribute('aria-expanded',String(opening));
-};
-$('linkAddBtn').onclick=()=>{closeAddBookMenu();edit(null)};
-$('epubAddBtn').onclick=openEpubImport;
-document.addEventListener('click',event=>{
-  if(!$('addBookMenu').contains(event.target)&&event.target!==$('addBtn'))closeAddBookMenu();
-});
+$('addBtn').onclick=()=>edit(null);
 $('saveBtn').onclick=persistForm;document.querySelectorAll('[data-back="library"]').forEach(x=>x.onclick=()=>{renderBooks();show('library')});$('removeBtn').onclick=()=>deleteLibraryBook(formId);$('openOrigBtn').onclick=()=>openOriginal($('urlInput').value.trim());$('importBtn').onclick=()=>$('fileInput').click();$('fileInput').onchange=async e=>{const f=e.target.files?.[0];if(!f)return;if(f.size>5*1024*1024){alert('Tệp TXT phải nhỏ hơn 5 MB.');return}const buf=await f.arrayBuffer();const decoder=new TextDecoder('utf-8');$('bodyInput').value=decoder.decode(buf);e.target.value=''};
 $('dictionaryOpen').onclick=openDictionary;
 $('dictionaryAdd').onclick=()=>dictionaryRow();
