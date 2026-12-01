@@ -142,7 +142,7 @@ async function getZip(book){
   zips.set(book.id,parsed.zip);
   return parsed.zip;
 }
-async function importFile(file){
+async function importFile(file,openAfter=true){
   if(!file||!file.name.toLowerCase().endsWith('.epub'))throw Error('Hãy chọn tệp .epub.');
   if(file.size<100||file.size>MAX_SIZE)throw Error('EPUB phải nhỏ hơn 24 MB.');
   const bytes=new Uint8Array(await file.arrayBuffer());
@@ -154,7 +154,7 @@ async function importFile(file){
   book.chapter=first.chapter;book.body=first.body;
   await saveFile(id,bytes);
   zips.set(id,parsed.zip);
-  window.hbookAddEpub(book);
+  window.hbookAddEpub(book,openAfter);
 }
 async function open(book){
   const zip=await getZip(book),index=book.epubIndex||0;
