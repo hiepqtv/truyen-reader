@@ -244,7 +244,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             guard error == nil, let data = bytes, data.count < 3_000_000,
                   let http = response as? HTTPURLResponse, http.statusCode == 200,
                   http.mimeType?.hasPrefix("image/") == true,
-                  let image = UIImage(data: data), image.size.width >= 100, image.size.height >= 100 else { return }
+                  let image = UIImage(data: data), image.size.width >= 100, image.size.height >= 120,
+                  image.size.width / image.size.height >= 0.42,
+                  image.size.width / image.size.height <= 1.1 else { return }
             let scale = min(340 / image.size.width, 510 / image.size.height, 1)
             let size = CGSize(width: max(1, image.size.width * scale),
                               height: max(1, image.size.height * scale))
