@@ -841,8 +841,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                  createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = navigationAction.request.url, url.scheme == "https",
-           ["webtruyendich.com", "www.webtruyendich.com"].contains(url.host ?? "") {
+        if let url = navigationAction.request.url, isSupportedSource(url) {
             openSource(url)
         }
         return nil
@@ -902,8 +901,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               let text = packet["body"] as? String,
               text.count >= 100, text.count <= 200_000,
               let source = URL(string: original),
-              source.scheme == "https",
-              ["webtruyendich.com", "www.webtruyendich.com"].contains(source.host ?? "") else { return }
+              isChapterURL(source) else { return }
         // Base64-encode the JSON so chapter text cannot escape JavaScript source.
         guard let data = try? JSONSerialization.data(withJSONObject: packet),
               let key = packet["chapter"] as? String else { return }
