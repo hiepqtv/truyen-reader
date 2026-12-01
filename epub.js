@@ -1,0 +1,136 @@
+/* Offline EPUB support for Hbook. JSZip is bundled with the IPA. */
+(()=>{'use strict';
+const MAX_SIZE=24*1024*1024;
+const pending=new Map(),zips=new Map();
+const bridge=()=>window.webkit?.messageHandlers?.hbookEpub;
+const nodes=(root,name)=>Array.from(root.getElementsByTagName('*')).filter(n=>n.localName===name);
+const parseXML=s=>new DOMParser().parseFromString(s,'application/xml');
+function normalizePath(s){
+  const p=[];for(const t of s.split('/')){if(!t||t==='.')continue;if(t==='..')p.pop();else p.push(decodeURIComponent(t));}
+  return p.join('/');
+}
+function resolvePath(base,ref){return normalizePath(base.split('/').slice(0,-1).concat(ref.split('#')[0]).join('/'));}
+function extractText(source){
+  const doc=new DOMParser().parseFromString(source,'text/html');
+  doc.querySelectorAll('script,style,svg,nav,aside,iframe,object,form').forEach(e=>e.remove());
+  const root=doc.body||doc.documentElement,out=[];
+  for(const el of root.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,div')){
+    if(el.tagName==='DIV'&&el.querySelector('p,div,li,h1,h2,h3,h4,h5,h6'))continue;
+    const t=el.textContent?.replace(/\s+/gu,' ').trim();
+    if(t&&t.length<40000)out.push(t);
+  }
+  if(!out.length&&root.textContent?.trim())out.push(root.textContent.trim());
+  return {title:(root.querySelector('h1,h2,h3')?.textContent||doc.title||'').trim().slice(0,160),body:out.join('\n\n').slice(0,350000)};
+}
+async function parse(bytes){
+  if(typeof JSZip==='undefined')throw Error('Thiếu thư viện đọc EPUB.');
+  const zip=await JSZip.loadAsync(bytes);
+  if(Object.keys(zip.files).length>5000)throw Error('EPUB có quá nhiều tệp.');
+  const container=zip.file('META-INF/container.xml');
+  if(!container)throw Error('EPUB thiếu META-INF/container.xml.');
+  const doc=parseXML(await container.async('text'));
+  const opf=nodes(doc,'rootfile')[0]?.getAttribute('full-path');
+  if(!opf)throw Error('EPUB thiếu OPF.');
+  const opfFile=zip.file(normalizePath(opf));
+  if(!opfFile)throw Error('EPUB có OPF không hợp lệ.');
+  const pkg=parseXML(await opfFile.async('text'));
+  if(pkg.querySelector('parsererror'))throw Error('EPUB có XML không hợp lệ.');
+  const title=nodes(pkg,'title')[0]?.textContent?.trim()||'Sách EPUB';
+  const items=new Map();
+  for(const el of nodes(pkg,'item')){
+    const id=el.getAttribute('id'),href=el.getAttribute('href');
+    if(id&&href)items.set(id,{path:resolvePath(opf,href),type:el.getAttribute('media-type')||''});
+  }
+  const chapters=[];
+  for(const el of nodes(pkg,'itemref')){
+    if(el.getAttribute('linear')==='no')continue;
+    const item=items.get(el.getAttribute('idref'));
+    if(item&&/xhtml|html/i.test(item.type)&&zip.file(item.path))chapters.push({path:item.path,title:''});
+  }
+  if(!chapters.length)throw Error('EPUB không có chương HTML/XHTML có thể đọc.');
+  return {zip,title,chapters};
+}
+async function chapter(zip,book,index){
+  const target=book.epubChapters[index];
+  if(!target)throw Error('Không tìm thấy chương EPUB.');
+  const entry=zip.file(target.path);
+  if(!entry)throw Error('Không thể mở chương EPUB.');
+  const source=await entry.async('text');
+  if(source.length>1000000)throw Error('Một chương EPUB quá lớn.');
+  const data=extractText(source);
+  if(!data.body)throw Error('Chương EPUB không có nội dung văn bản.');
+  if(!target.title&&data.title)target.title=data.title;
+  return {body:data.body,chapter:target.title||'Phần '+(index+1)};
+}
+async function saveFile(id,bytes){
+  const b=bridge();if(!b)throw Error('Ứng dụng chưa hỗ trợ lưu EPUB.');
+  b.postMessage({action:'begin',id,size:bytes.length});
+  const step=24000;
+  for(let i=0;i<bytes.length;i+=step){
+    const part=bytes.subarray(i,i+step);let binary='';
+    for(const v of part)binary+=String.fromCharCode(v);
+    b.postMessage({action:'chunk',id,data:btoa(binary)});
+    if(i%(step*20)===0)await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  b.postMessage({action:'end',id});
+}
+async function restoreFile(id){
+  const b=bridge();if(!b)throw Error('Ứng dụng chưa hỗ trợ đọc EPUB.');
+  return await new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>{pending.delete(id);reject(Error('Không thể tải EPUB đã lưu.'))},45000);
+    pending.set(id,{parts:[],resolve:bytes=>{clearTimeout(timeout);resolve(bytes)},reject:e=>{clearTimeout(timeout);reject(e)}});
+    b.postMessage({action:'restore',id});
+  });
+}
+async function getZip(book){
+  if(zips.has(book.id))return zips.get(book.id);
+  const bytes=await restoreFile(book.id);
+  const parsed=await parse(bytes);
+  zips.set(book.id,parsed.zip);
+  return parsed.zip;
+}
+async function importFile(file){
+  if(!file||!file.name.toLowerCase().endsWith('.epub'))throw Error('Hãy chọn tệp .epub.');
+  if(file.size<100||file.size>MAX_SIZE)throw Error('EPUB phải nhỏ hơn 24 MB.');
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  const parsed=await parse(bytes);
+  const id=crypto.randomUUID?.()||'epub-'+Date.now();
+  const book={id,type:'epub',title:parsed.title,chapter:'',body:'',position:0,epubIndex:0,epubChapters:parsed.chapters};
+  const first=await chapter(parsed.zip,book,0);
+  book.chapter=first.chapter;book.body=first.body;
+  await saveFile(id,bytes);
+  zips.set(id,parsed.zip);
+  window.hbookAddEpub(book);
+}
+async function open(book){
+  const zip=await getZip(book),index=book.epubIndex||0;
+  const data=await chapter(zip,book,index);
+  book.chapter=data.chapter;book.body=data.body;
+  window.hbookDisplayEpub(book,false,true);
+}
+async function change(book,delta){
+  const index=(book.epubIndex||0)+delta;
+  if(index<0||index>=book.epubChapters.length)return false;
+  const zip=await getZip(book),data=await chapter(zip,book,index);
+  book.epubIndex=index;book.chapter=data.chapter;book.body=data.body;book.position=0;
+  window.hbookDisplayEpub(book,delta<0,false);
+  return true;
+}
+async function jump(book,index){
+  if(index<0||index>=book.epubChapters.length)return;
+  const zip=await getZip(book),data=await chapter(zip,book,index);
+  book.epubIndex=index;book.chapter=data.chapter;book.body=data.body;book.position=0;
+  window.hbookDisplayEpub(book,false,false);
+}
+function receiveChunk(id,data){pending.get(id)?.parts.push(data);}
+function receiveFinish(id,missing){
+  const p=pending.get(id);if(!p)return;pending.delete(id);
+  if(missing){p.reject(Error('Không tìm thấy EPUB đã lưu trên thiết bị.'));return;}
+  try{
+    const str=atob(p.parts.join(''));
+    p.resolve(Uint8Array.from(str,c=>c.charCodeAt(0)));
+  }catch(e){p.reject(e);}
+}
+function remove(book){zips.delete(book.id);bridge()?.postMessage({action:'delete',id:book.id});}
+window.HbookEpub={importFile,open,change,jump,remove,receiveChunk,receiveFinish};
+})();
