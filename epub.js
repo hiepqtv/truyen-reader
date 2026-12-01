@@ -177,7 +177,8 @@ function selectNative(){
 }
 function nativeSelectedBase64(encoded){
   try{
-    const list=JSON.parse(atob(encoded));
+    const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+    const list=JSON.parse(new TextDecoder('utf-8').decode(bytes));
     if(!Array.isArray(list))throw Error('Danh sách EPUB không hợp lệ.');
     window.hbookNativeEpubSelection?.(list);
   }catch(error){window.hbookNativeEpubFailure?.(String(error.message||error))}
