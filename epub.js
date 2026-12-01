@@ -183,6 +183,13 @@ function nativeSelectedBase64(encoded){
     window.hbookNativeEpubSelection?.(list);
   }catch(error){window.hbookNativeEpubFailure?.(String(error.message||error))}
 }
+function nativeFailureBase64(encoded){
+  try{
+    const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+    const message=new TextDecoder('utf-8').decode(bytes);
+    window.hbookNativeEpubFailure?.(message);
+  }catch{window.hbookNativeEpubFailure?.('Không đọc được tệp từ ứng dụng Tệp.')}
+}
 function nativeSelectionCancelled(){window.hbookNativeEpubCancelled?.()}
 async function open(book){
   const zip=await getZip(book),index=book.epubIndex||0;
@@ -223,5 +230,5 @@ function receiveFinish(id,missing){
 }
 function receiveSave(id,ok){const p=saved.get(id);if(!p)return;saved.delete(id);ok?p.resolve():p.reject();}
 function remove(book){zips.delete(book.id);bridge()?.postMessage({action:'delete',id:book.id});}
-window.HbookEpub={importFile,importNative,selectNative,nativeSelectedBase64,nativeSelectionCancelled,open,change,jump,remove,receiveChunk,receiveFinish,receiveSave};
+window.HbookEpub={importFile,importNative,selectNative,nativeSelectedBase64,nativeFailureBase64,nativeSelectionCancelled,open,change,jump,remove,receiveChunk,receiveFinish,receiveSave};
 })();
