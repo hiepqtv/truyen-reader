@@ -278,6 +278,34 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var catalogBookURL: URL?
     private var chapterNumberField: UITextField!
     private var chapterSearchButton: UIButton!
+    private var sourceRetryButton: UIButton!
+    private var sourceLoadGeneration = 0
+    private func startSourceFeedback() {
+        sourceLoadGeneration += 1
+        let generation = sourceLoadGeneration
+        sourceRetryButton.isHidden = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 14) { [weak self] in
+            guard let self = self, generation == self.sourceLoadGeneration,
+                  !self.sourcePanel.isHidden else { return }
+            self.sourceRetryButton.isHidden = false
+            if self.pendingSourceURL != nil {
+                self.sourceLabel.text = "Trang phản hồi chậm · Thử lại"
+            } else if self.browsingCatalog {
+                self.sourceLabel.text = "Danh sách tải chậm · Thử lại"
+            }
+        }
+    }
+    @objc private func retrySourceLoading() {
+        guard !sourcePanel.isHidden else { return }
+        sourceLabel.text = browsingCatalog ? "Đang tải danh sách chương..." : "Đang tải trang nguồn..."
+        startSourceFeedback()
+        if let target = chapterBrowser.url, target.scheme == "https" {
+            chapterBrowser.reload()
+        } else if let target = pendingSourceURL ?? catalogBookURL {
+            chapterBrowser.load(URLRequest(url: target))
+        }
+    }
+
 
 
     override var prefersStatusBarHidden: Bool { true }
@@ -405,6 +433,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         title.textAlignment = .center
         sourceLabel = title
         toolbar.addSubview(title)
+        let retry = UIButton(type: .system)
+        retry.setTitle("↻", for: .normal)
+        retry.titleLabel?.font = .systemFont(ofSize: 23)
+        retry.translatesAutoresizingMaskIntoConstraints = false
+        retry.isHidden = true
+        retry.addTarget(self, action: #selector(retrySourceLoading), for: .touchUpInside)
+        sourceRetryButton = retry
+        toolbar.addSubview(retry)
         let close = UIButton(type: .system)
         close.setTitle("Đóng", for: .normal)
         close.translatesAutoresizingMaskIntoConstraints = false
@@ -435,7 +471,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             toolbar.topAnchor.constraint(equalTo: panel.safeAreaLayoutGuide.topAnchor),
             toolbar.heightAnchor.constraint(equalToConstant: 46),
             title.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 12),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: chapterField.leadingAnchor, constant: -6),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: retry.leadingAnchor, constant: -6),
+            retry.trailingAnchor.constraint(equalTo: chapterField.leadingAnchor, constant: -4),
+            retry.widthAnchor.constraint(equalToConstant: 38),
+            retry.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
             chapterField.trailingAnchor.constraint(equalTo: jump.leadingAnchor, constant: -4),
             chapterField.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
             chapterField.widthAnchor.constraint(equalToConstant: 85),
@@ -476,7 +515,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         sourceLabel.text = "Danh sách chương"
         chapterNumberField.text = ""
         sourcePanel.isHidden = false
-        chapterBrowser.load(URLRequest(url: root))
+        startSourceFeedback()
+        if chapterBrowser.url != root { chapterBrowser.load(URLRequest(url: root)) }
     }
     @objc private func findChapterNumber() {
         guard browsingCatalog, let root = catalogBookURL,
@@ -534,12 +574,19 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         requestedChapterNumber = nil
         chapterNumberField.resignFirstResponder()
         chapterBrowser.stopLoading()
+        sourceLoadGeneration += 1
+        sourceRetryButton.isHidden = true
         sourcePanel.isHidden = true
     }
     private func openSource(_ url: URL) {
         guard url.scheme == "https",
               ["webtruyendich.com","www.webtruyendich.com"].contains(url.host ?? ""),
               url.path.hasPrefix("/truyen/") else { return }
+        // A novel landing page contains a chapter list, not chapter text.
+        if url.pathComponents.filter({ $0 != "/" }).count == 2 {
+            openCatalog(url)
+            return
+        }
         browsingCatalog = false
         requestedChapterNumber = nil
         pendingSourceURL = url
@@ -548,7 +595,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         lastCaptured = ""
         sourceLabel.text = "Đang tải chương và chờ bản dịch..."
         sourcePanel.isHidden = false
-        chapterBrowser.load(URLRequest(url: url))
+        startSourceFeedback()
+        if chapterBrowser.url == url {
+            // When revisiting an already loaded chapter, inspect its DOM
+            // immediately rather than downloading the same page again.
+            chapterBrowser.evaluateJavaScript("window.__hbookRecheck?.();", completionHandler: nil)
+        } else {
+            chapterBrowser.load(URLRequest(url: url))
+        }
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "hbookEpub" {
@@ -593,6 +647,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let fingerprint = urlText + "|" + String(body.count) + "|" + String(body.suffix(80))
         if lastCaptured == fingerprint { return }
         lastCaptured = fingerprint
+        sourceLoadGeneration += 1
+        sourceRetryButton.isHidden = true
         ReaderIncomingLink.packet = packet
         sourcePanel.isHidden = true
         pendingSourceURL = nil
@@ -650,6 +706,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         return null;
       }
+      window.__hbookRecheck=()=>{last='';stable=0;sent='';check()};
       function check() {
         const heading = (document.querySelector('h1')?.innerText || document.title || '').trim();
         if (!/chương\s*\d+/i.test(heading + location.pathname)) return;
@@ -668,7 +725,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if (fingerprint===sent) return;
         stable = fingerprint===last ? stable+1 : 0;
         last = fingerprint;
-        if (stable<2) return;
+        if (stable<1) return;
         sent = fingerprint;
         window.webkit.messageHandlers.autoChapter.postMessage({
           url:location.href, title:document.title.slice(0,180),
@@ -679,7 +736,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       }
       const observer = new MutationObserver(()=>{clearTimeout(window.__trAutoDelay);window.__trAutoDelay=setTimeout(check,550)});
       observer.observe(document.documentElement,{childList:true,characterData:true,subtree:true});
-      setInterval(check,1000);
+      setInterval(check,1700);
       check();
     })();
     """#
@@ -749,6 +806,20 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             sourceLabel.text = "Đang tải bản dịch..."
         }
         decisionHandler(.allow)
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) {
+        guard webView === chapterBrowser, !sourcePanel.isHidden else { return }
+        sourceLoadGeneration += 1
+        sourceRetryButton.isHidden = false
+        sourceLabel.text = "Không tải được · Thử lại"
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
+                 withError error: Error) {
+        guard webView === chapterBrowser, !sourcePanel.isHidden else { return }
+        sourceLoadGeneration += 1
+        sourceRetryButton.isHidden = false
+        sourceLabel.text = "Trang nguồn bị lỗi · Thử lại"
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if webView === chapterBrowser {
