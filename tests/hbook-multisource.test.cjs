@@ -1,0 +1,56 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const app=fs.readFileSync('app.js','utf8');
+const swift=fs.readFileSync('ios/ReaderViewController.swift','utf8');
+const begin=app.indexOf('function sourceProfile(link){');
+const end=app.indexOf('function persistForm(){',begin);
+assert(begin>=0&&end>begin,'Source profiles should be independently testable');
+const {sourceProfile,novelSlugFromURL}=vm.runInNewContext(
+  app.slice(begin,end)+'\n({sourceProfile,novelSlugFromURL})',{URL}
+);
+test('Web Truyen Dich chapters are still supported',()=>{
+  const p=sourceProfile('https://webtruyendich.com/truyen/my-novel/fanqie/chuong-123');
+  assert.equal(p.source,'webtruyendich');
+  assert.equal(p.chapter,true);
+  assert.equal(p.id,'my-novel');
+  assert.equal(p.root,'https://webtruyendich.com/truyen/my-novel');
+});
+test('TruyenDichAI chapter and catalog URLs have distinct routing',()=>{
+  const novel='tan-the-cau-sinh-ta-che-tao-ma-thuc-the-gioi';
+  const chapter=sourceProfile('https://truyendichai.top/'+novel+'/0/chuong-1');
+  const catalog=sourceProfile('https://truyendichai.top/'+novel);
+  assert.equal(chapter.source,'truyendichai');
+  assert.equal(chapter.chapter,true);
+  assert.equal(catalog.chapter,false);
+  assert.equal(chapter.root,'https://truyendichai.top/'+novel);
+});
+test('Site-specific library identity prevents cross-site book collisions',()=>{
+  assert.notEqual(novelSlugFromURL('https://webtruyendich.com/truyen/same-name'),
+                  novelSlugFromURL('https://truyendichai.top/same-name'));
+});
+test('No unapproved or non-HTTPS domains are accepted',()=>{
+  for(const url of ['https://evil.example/my-story/0/chuong-1',
+                    'http://truyendichai.top/my-story/0/chuong-1',
+                    'javascript:alert(1)'])
+    assert.equal(sourceProfile(url),null,url);
+});
+test('Native capture JavaScript compiles and identifies both supported providers',()=>{
+  const marker='private static let captureScript = #"""';
+  const start=swift.indexOf(marker);
+  const end=swift.indexOf('"""#',start+marker.length);
+  assert(start>=0&&end>start);
+  const script=swift.slice(start+marker.length,end);
+  new vm.Script(script);
+  assert.match(script,/truyendichai\.top/);
+  assert.match(script,/webtruyendich\.com/);
+  assert.match(script,/chapterURL/);
+});
+test('Native import, source view and catalog button accept second provider',()=>{
+  assert.match(swift,/private func isChapterURL/);
+  assert.match(swift,/private func catalogRoot/);
+  assert.match(swift,/truyendichai\.top/);
+  assert.match(swift,/isChapterURL\(source\)/);
+});
