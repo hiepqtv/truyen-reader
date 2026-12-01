@@ -386,7 +386,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let books = [];
         try { books = window.hbookGetBooks ? window.hbookGetBooks() : JSON.parse(localStorage.getItem('truyen-reader-books-v1') || '[]'); } catch {}
         const title = document.getElementById('readerCaption')?.textContent || '';
-        const book = books.find(b => b.chapter === title && /^https:\/\/(?:www\.)?webtruyendich\.com\/truyen\//i.test(b.url || ''));
+        const book = books.find(b => b.chapter === title && /^https:\/\/(?:www\.)?(?:webtruyendich\.com\/truyen\/|truyendichai\.top\/)/i.test(b.url || ''));
         if (!book) { alert('Chưa xác định được liên kết truyện. Hãy mở một chương đã tải.'); return; }
         window.webkit.messageHandlers.autoReaderUI.postMessage({action:'catalog',url:book.url});
       });
