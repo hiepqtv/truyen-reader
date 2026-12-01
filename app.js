@@ -213,26 +213,20 @@ function persistForm(){
   }
   let b=books.find(x=>x.id===formId && x.type!=='epub');
   if(!b)b=books.find(x=>x.type!=='epub'&&novelSlugFromURL(x.url)===slug);
-  if(b){
-    const oldSlug=novelSlugFromURL(b.url);
-    if(oldSlug&&oldSlug!==slug){
-      b.title=novelNameFromURL(url);
-      b.chapter='';b.body='';b.position=0;b.chapterCache={};
-    }
-    b.url=url;
-  }else{
+  // Preserve the current downloaded chapter and reading position until the
+  // source has actually supplied a different chapter. A novel URL is a catalog.
+  const sameCachedChapter=!!(b?.body?.trim() && b.url===url && /\/chuong-\d+/i.test(new URL(url).pathname));
+  if(!b){
     b={id:crypto.randomUUID?.()||String(Date.now()),
        title:novelNameFromURL(url),url,chapter:'',body:'',
        position:0,chapterCache:{}};
     books.unshift(b);
+  }else if(!b.url || !b.body?.trim()){
+    b.url=url;
   }
   save();renderBooks();show('library');
-  // Reusing the exact already-downloaded chapter should be immediate.
-  if(b.body?.trim() && b.url===url && /\/chuong-\d+/i.test(new URL(url).pathname)){
-    openBook(b.id);
-  }else{
-    openOriginal(url);
-  }
+  if(sameCachedChapter)openBook(b.id);
+  else openOriginal(url);
 }
 function openOriginal(url){if(!url){alert('Truyện này chưa có URL.');return}window.open(url,'_blank','noopener,noreferrer')}
 
