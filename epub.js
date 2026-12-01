@@ -86,9 +86,30 @@ async function chapter(zip,book,index){
   const source=await entry.async('text');
   if(source.length>1000000)throw Error('Một chương EPUB quá lớn.');
   const data=extractText(source);
-  if(!data.body)throw Error('Chương EPUB không có nội dung văn bản.');
+  if(!data.body.trim())throw Error('Chương EPUB không có nội dung văn bản.');
   if(!target.title&&data.title)target.title=data.title;
   return {body:data.body,chapter:target.title||'Phần '+(index+1)};
+}
+// EPUB spine often begins with a cover, title sheet, empty advertisement or
+// image-only pages. Ignore those pages for text reading but retain their order.
+async function readableChapter(zip,book,startIndex,direction=1){
+  let index=startIndex;
+  while(index>=0&&index<book.epubChapters.length){
+    const item=book.epubChapters[index];
+    try{
+      const data=await chapter(zip,book,index);
+      // A page with only a heading or copyright notice is not a chapter.
+      // Do not reject every short legitimate chapter; instead reject only
+      // image-only and genuinely empty sections.
+      if(data.body.trim())return {index,...data};
+    }catch(error){
+      // Only empty XHTML pages may be skipped. Invalid/corrupt source is
+      // reported instead of silently ignoring it.
+      if(!/không có nội dung văn bản/.test(String(error.message)))throw error;
+    }
+    index+=direction;
+  }
+  throw Error('EPUB không có chương văn bản ở vị trí này. Nếu sách chỉ chứa ảnh, phiên bản này chưa hỗ trợ.');
 }
 async function saveFile(id,bytes){
   const b=bridge();if(!b)throw Error('Ứng dụng chưa hỗ trợ lưu EPUB.');
@@ -128,7 +149,8 @@ async function importFile(file){
   const parsed=await parse(bytes);
   const id=crypto.randomUUID?.()||'epub-'+Date.now();
   const book={id,type:'epub',title:parsed.title,chapter:'',body:'',position:0,epubIndex:0,epubChapters:parsed.chapters};
-  const first=await chapter(parsed.zip,book,0);
+  const first=await readableChapter(parsed.zip,book,0,1);
+  book.epubIndex=first.index;
   book.chapter=first.chapter;book.body=first.body;
   await saveFile(id,bytes);
   zips.set(id,parsed.zip);
@@ -136,22 +158,30 @@ async function importFile(file){
 }
 async function open(book){
   const zip=await getZip(book),index=book.epubIndex||0;
-  const data=await chapter(zip,book,index);
+  const data=await readableChapter(zip,book,index,1);
+  if(data.index!==index)book.position=0;
+  book.epubIndex=data.index;
   book.chapter=data.chapter;book.body=data.body;
   window.hbookDisplayEpub(book,false,true);
 }
 async function change(book,delta){
   const index=(book.epubIndex||0)+delta;
   if(index<0||index>=book.epubChapters.length)return false;
-  const zip=await getZip(book),data=await chapter(zip,book,index);
-  book.epubIndex=index;book.chapter=data.chapter;book.body=data.body;book.position=0;
+  const zip=await getZip(book);
+  let data;
+  try{data=await readableChapter(zip,book,index,delta)}
+  catch(error){
+    if(/EPUB không có chương văn bản ở vị trí này/.test(String(error.message)))return false;
+    throw error;
+  }
+  book.epubIndex=data.index;book.chapter=data.chapter;book.body=data.body;book.position=0;
   window.hbookDisplayEpub(book,delta<0,false);
   return true;
 }
 async function jump(book,index){
   if(index<0||index>=book.epubChapters.length)return;
-  const zip=await getZip(book),data=await chapter(zip,book,index);
-  book.epubIndex=index;book.chapter=data.chapter;book.body=data.body;book.position=0;
+  const zip=await getZip(book),data=await readableChapter(zip,book,index,1);
+  book.epubIndex=data.index;book.chapter=data.chapter;book.body=data.body;book.position=0;
   window.hbookDisplayEpub(book,false,false);
 }
 function receiveChunk(id,data){pending.get(id)?.parts.push(data);}
