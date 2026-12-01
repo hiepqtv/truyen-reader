@@ -231,8 +231,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private var fetchedCoverURLs = Set<String>()
     private func fetchNovelCover(slug: String, urlString: String) {
-        guard slug.count >= 2, slug.count < 180,
-              slug.range(of: "^[A-Za-z0-9-]+$", options: .regularExpression) != nil,
+        guard slug.count >= 3, slug.count < 200,
+              slug.range(of: "^(webtruyendich|truyendichai):[A-Za-z0-9-]+$", options: .regularExpression) != nil,
               urlString.count < 2048, let url = URL(string: urlString),
               url.scheme == "https", url.user == nil, url.password == nil,
               let host = url.host, !host.isEmpty,
@@ -492,16 +492,37 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             web.trailingAnchor.constraint(equalTo: panel.trailingAnchor)
         ])
     }
+    // Site-specific URL routing. Extend here and in captureScript for each
+    // additional source. Only these explicit HTTPS hosts may import chapters.
+    private func isSupportedSource(_ url: URL) -> Bool {
+        guard url.scheme == "https" else { return false }
+        return ["webtruyendich.com", "www.webtruyendich.com",
+                "truyendichai.top", "www.truyendichai.top"].contains(url.host ?? "")
+    }
+    private func isChapterURL(_ url: URL) -> Bool {
+        guard isSupportedSource(url) else { return false }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        if ["webtruyendich.com", "www.webtruyendich.com"].contains(url.host ?? "") {
+            return parts.count >= 4 && parts[0] == "truyen" &&
+                url.path.range(of: "/chuong-[0-9]+", options: .regularExpression) != nil
+        }
+        return parts.count >= 3 && parts[1].allSatisfy(\.isNumber) &&
+            parts[2].range(of: "^chuong-[0-9]+", options: .regularExpression) != nil
+    }
     private func catalogRoot(from chapterURL: URL) -> URL? {
-        guard chapterURL.scheme == "https",
-              ["webtruyendich.com", "www.webtruyendich.com"].contains(chapterURL.host ?? "") else { return nil }
+        guard isSupportedSource(chapterURL) else { return nil }
         let parts = chapterURL.pathComponents.filter { $0 != "/" }
-        guard parts.count >= 2, parts[0] == "truyen", !parts[1].isEmpty else { return nil }
-        var url = URLComponents()
-        url.scheme = "https"
-        url.host = chapterURL.host
-        url.path = "/truyen/" + parts[1]
-        return url.url
+        var result = URLComponents()
+        result.scheme = "https"
+        result.host = chapterURL.host
+        if ["webtruyendich.com", "www.webtruyendich.com"].contains(chapterURL.host ?? "") {
+            guard parts.count >= 2, parts[0] == "truyen", !parts[1].isEmpty else { return nil }
+            result.path = "/truyen/" + parts[1]
+        } else {
+            guard let slug = parts.first, slug.count > 1 else { return nil }
+            result.path = "/" + slug
+        }
+        return result.url
     }
     private func openCatalog(_ chapterURL: URL) {
         guard let root = catalogRoot(from: chapterURL) else { return }
@@ -510,8 +531,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         requestedChapterNumber = nil
         pendingSourceURL = nil
         lastCaptured = ""
-        chapterNumberField.isHidden = false
-        chapterSearchButton.isHidden = false
+        // The numeric page=... mapping belongs only to Web Truyện Dịch.
+        // On TruyenDichAI use the site's real chapter list links instead.
+        let supportsNumberJump = ["webtruyendich.com", "www.webtruyendich.com"].contains(root.host ?? "")
+        chapterNumberField.isHidden = !supportsNumberJump
+        chapterSearchButton.isHidden = !supportsNumberJump
         sourceLabel.text = "Danh sách chương"
         chapterNumberField.text = ""
         sourcePanel.isHidden = false
@@ -579,11 +603,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         sourcePanel.isHidden = true
     }
     private func openSource(_ url: URL) {
-        guard url.scheme == "https",
-              ["webtruyendich.com","www.webtruyendich.com"].contains(url.host ?? ""),
-              url.path.hasPrefix("/truyen/") else { return }
-        // A novel landing page contains a chapter list, not chapter text.
-        if url.pathComponents.filter({ $0 != "/" }).count == 2 {
+        guard isSupportedSource(url), catalogRoot(from: url) != nil else { return }
+        // The landing page contains the chapter list, not chapter text.
+        if !isChapterURL(url) {
             openCatalog(url)
             return
         }
@@ -612,11 +634,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         if message.name == "autoCover" {
             guard message.webView === chapterBrowser,
-                  ["webtruyendich.com", "www.webtruyendich.com"].contains(message.frameInfo.securityOrigin.host),
+                  isSupportedSource(URL(string: "https://" + message.frameInfo.securityOrigin.host)!),
                   let payload = message.body as? [String: Any],
                   let slug = payload["novelSlug"] as? String,
                   let urlString = payload["coverUrl"] as? String else { return }
-            fetchNovelCover(slug: slug, urlString: urlString)
+            let source = ["truyendichai.top", "www.truyendichai.top"].contains(message.frameInfo.securityOrigin.host) ?
+                "truyendichai:" : "webtruyendich:"
+            fetchNovelCover(slug: source + slug, urlString: urlString)
             return
         }
         if message.name == "vibookStorage" {
@@ -642,8 +666,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               body.count >= 450, body.count <= 200_000,
               pendingSourceURL != nil,
               chapterBrowser.url == url,
-              ["webtruyendich.com","www.webtruyendich.com"].contains(url.host ?? ""),
-              ["webtruyendich.com","www.webtruyendich.com"].contains(message.frameInfo.securityOrigin.host) else { return }
+              isChapterURL(url),
+              url.host == message.frameInfo.securityOrigin.host else { return }
         let fingerprint = urlText + "|" + String(body.count) + "|" + String(body.suffix(80))
         if lastCaptured == fingerprint { return }
         lastCaptured = fingerprint
@@ -794,8 +818,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                  decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if webView === chapterBrowser, let target = navigationAction.request.url,
-           ["webtruyendich.com", "www.webtruyendich.com"].contains(target.host ?? ""),
-           target.path.range(of: "/chuong-[0-9]+", options: .regularExpression) != nil {
+           isChapterURL(target) {
             // A chapter selected from the website's visible list is now the
             // capture target. Preserve its normal loading and Cloudflare flow.
             browsingCatalog = false
