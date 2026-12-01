@@ -469,3 +469,43 @@ body.white .reader-progress-control{background:rgba(0,0,0,.06)}
   font-weight:650;font-size:17px;
 }
 #epubImportConfirm:disabled{opacity:.35}
+
+/* Combined Add screen: EPUB first, Web Truyen Dich link below. */
+.hbook-add-unified{
+  display:flex;
+  flex-direction:column;
+  gap:22px;
+  padding:22px 18px calc(env(safe-area-inset-bottom) + 30px)!important;
+  overflow-y:auto;
+}
+.hbook-add-unified .add-section{
+  display:flex;flex-direction:column;gap:13px;min-width:0;
+}
+.hbook-add-unified h2{
+  margin:0 0 3px;font-size:18px;font-weight:650;
+  color:#f6f6f6;
+}
+.hbook-add-unified #epubChooseFiles,
+.hbook-add-unified #epubImportConfirm{
+  width:100%;
+  min-height:50px!important;
+}
+.hbook-add-unified #urlInput{
+  border:1px solid #535353;border-radius:12px;
+  width:100%;min-height:53px;padding:13px;
+  color:#f7f7f7;background:#252525;font-size:16px;
+}
+.hbook-add-unified #saveBtn{
+  margin-top:4px;
+}
+.hbook-add-unified .add-section-separator{
+  display:flex;align-items:center;gap:14px;
+  color:#929292;text-align:center;font-size:12px;
+}
+.hbook-add-unified .add-section-separator:before,
+.hbook-add-unified .add-section-separator:after{
+  content:'';height:1px;background:#474747;flex:1;
+}
+.hbook-add-unified .epub-selected-files{
+  min-height:58px;max-height:180px;overflow-y:auto;
+}
