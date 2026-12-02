@@ -1,5 +1,5 @@
 # Latest verified Hbook IPA
-Workflow run: 46842505987
-Build commit: 49363cb191b507b4d6db8bc4d9b0e8e33a4da41a
-Release: https://github.com/hiepqtv/truyen-reader/releases/tag/hbook-build-166-attempt-1
-Asset: https://github.com/hiepqtv/truyen-reader/releases/download/hbook-build-166-attempt-1/Hbook-unsigned.ipa
+Workflow run: 46842849542
+Build commit: 5e8ce3fe9066f1ddb8d2fe5ffa2a8392f58d53b0
+Release: https://github.com/hiepqtv/truyen-reader/releases/tag/hbook-build-167-attempt-1
+Asset: https://github.com/hiepqtv/truyen-reader/releases/download/hbook-build-167-attempt-1/Hbook-unsigned.ipa
