@@ -44,6 +44,14 @@ test('Lacatruyen PWA reader and chapter-query URLs stay in the same library',()=
   assert.equal(novelSlugFromURL(root),novelSlugFromURL(route));
   assert.equal(novelSlugFromURL(root),novelSlugFromURL(query));
 });
+test('Real Lacatruyen standalone chapter 4 URL is recognized',()=>{
+  const url='https://www.lacatruyen.email/chapter/chuong-4-gz-005-nham-chuan-khoan-dia-dan-2674-217320';
+  const p=sourceProfile(url);
+  assert.equal(p.source,'lacatruyen');
+  assert.equal(p.chapter,true);
+  assert.equal(p.id,'chuong-4-gz-005-nham-chuan-khoan-dia-dan-2674-217320');
+  assert.equal(p.root,'https://www.lacatruyen.email/story/'+p.id);
+});
 test('Lacatruyen URLs must stay on approved HTTPS origin',()=>{
   assert.equal(sourceProfile('https://example.org/story/co-giap-vo-than'),null);
   assert.equal(sourceProfile('http://lacatruyen.email/story/co-giap-vo-than'),null);
