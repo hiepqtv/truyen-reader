@@ -33,6 +33,14 @@ jobs:
                     if path not in matches: matches.append(path)
                 lines.extend(['Discovered link paths (public HTML):']+['- '+v for v in matches[:40]])
                 if not matches: lines.append('- None visible in static HTML; site may use client rendering')
+                lines.append('Script bundle paths:')
+                scripts=re.findall(r'<script[^>]+src=["\\']([^"\\']+)["\\']',data,re.I)
+                for src in scripts[:30]: lines.append('- '+urllib.parse.urljoin(r.url,src))
+                lines.append('Client route hints:')
+                for pattern in [r'/read/[A-Za-z0-9_/-]+',r'/chapter/[A-Za-z0-9_/-]+',r'/chapters/[A-Za-z0-9_/-]+',r'/story/[A-Za-z0-9_/-]+']:
+                  found=list(dict.fromkeys(re.findall(pattern,data,re.I)))
+                  lines.extend(['- '+m[:180] for m in found[:12]])
+
             except Exception as e:lines.append('Error: '+type(e).__name__+' '+str(e)[:180])
             lines.append('')
           p=pathlib.Path('diagnostics/lacatruyen-public-routes.md');p.parent.mkdir(exist_ok=True);p.write_text('\n'.join(lines),encoding='utf-8')
