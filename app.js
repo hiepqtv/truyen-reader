@@ -209,7 +209,7 @@ function sourceProfile(link){
         root:'https://'+u.hostname+'/'+seg[0],
         chapter:seg.length>=3&&/^chuong-\d+/i.test(seg[2])};
     }
-    if(['lacatruyen.email','www.lacatruyen.email','lacatruyen.com','www.lacatruyen.com','lacatruyen.space','www.lacatruyen.space'].includes(u.hostname)){
+    if(/^(?:www\.)?lacatruyen\.[a-z]{2,15}$/i.test(u.hostname)){
       const validSlug=x=>/^[a-z0-9-]{3,180}$/i.test(x||'');
       // Lacatruyen is a PWA. Its reader can use a separate /read route
       // rather than nesting a chapter below /story.
@@ -234,6 +234,22 @@ function novelNameFromURL(link){
   const p=sourceProfile(link);
   return p ? p.id.split('-').filter(Boolean).map(x=>x.charAt(0).toLocaleUpperCase('vi')+x.slice(1)).join(' ') : 'Truyện mới';
 }
+const LACATRUYEN_TRUSTED_HOSTS='hbook.lacatruyen.domains.v1';
+function approveLacatruyenDomain(link){
+  const p=sourceProfile(link);
+  if(p?.source!=='lacatruyen')return true;
+  const host=new URL(link).hostname;
+  const defaults=['lacatruyen.email','www.lacatruyen.email','lacatruyen.com',
+    'www.lacatruyen.com','lacatruyen.space','www.lacatruyen.space'];
+  let trusted=[];try{trusted=JSON.parse(localStorage.getItem(LACATRUYEN_TRUSTED_HOSTS)||'[]')}catch{}
+  if(!defaults.includes(host)&&!trusted.includes(host)){
+    if(!window.confirm('Nguồn Lacatruyen mới: '+host+
+      '\\nChỉ tiếp tục nếu đây là tên miền chính thức mà bạn tin tưởng. Đăng nhập cũ có thể không dùng được.'))return false;
+    trusted.push(host);
+    localStorage.setItem(LACATRUYEN_TRUSTED_HOSTS,JSON.stringify(trusted.slice(-25)));
+  }
+  return true;
+}
 function persistForm(){
   const url=$('urlInput').value.trim();
   const slug=novelSlugFromURL(url);
@@ -241,6 +257,7 @@ function persistForm(){
     alert('Dán liên kết truyện hoặc chương từ một website được Hbook hỗ trợ.');
     return;
   }
+  if(!approveLacatruyenDomain(url))return;
   let b=books.find(x=>x.id===formId && x.type!=='epub');
   if(!b)b=books.find(x=>x.type!=='epub'&&novelSlugFromURL(x.url)===slug);
   // Preserve the current downloaded chapter and reading position until the
@@ -264,14 +281,13 @@ function persistForm(){
 }
 function openOriginal(url){
   if(!url){alert('Truyện này chưa có URL.');return}
+  // Never silently redirect a saved account to an unrelated host. A new
+  // Lacatruyen address is trusted only when the user pastes and approves it.
   try{
-    const parsed=new URL(url);
-    // Lacatruyen changed its public domain. Preserve every path/query but
-    // launch old saved links on the currently supplied domain.
-    if(['lacatruyen.email','www.lacatruyen.email','lacatruyen.com','www.lacatruyen.com'].includes(parsed.hostname))
-      parsed.hostname='lacatruyen.space';
-    url=parsed.href;
-  }catch{}
+    const u=new URL(url);
+    const p=sourceProfile(url);
+    if(p?.source==='lacatruyen'&&!approveLacatruyenDomain(url))return;
+  }catch{return}
   window.open(url,'_blank','noopener,noreferrer');
 }
 
