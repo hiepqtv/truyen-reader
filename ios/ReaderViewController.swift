@@ -821,7 +821,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           // Use only small visible element labels; never read whole page text.
           for(const el of document.querySelectorAll('li,button,a,[role="button"],[role="listitem"],div,span')){
             if(!visible(el)||el.childElementCount>2)continue;
-            const text=(el.innerText||'').replace(/\\s+/g,' ').trim();
+            const text=(el.innerText||'').replace(/\s+/g,' ').trim();
             if(text.length>=9&&text.length<=165)addChapter(text);
           }
           const entries=[...normalized.values()].sort((a,b)=>a.number-b.number);
