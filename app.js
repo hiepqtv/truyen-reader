@@ -209,11 +209,18 @@ function sourceProfile(link){
         root:'https://'+u.hostname+'/'+seg[0],
         chapter:seg.length>=3&&/^chuong-\d+/i.test(seg[2])};
     }
-    if(['lacatruyen.email','www.lacatruyen.email'].includes(u.hostname)
-        &&seg[0]==='story'&&seg[1]&&/^[a-z0-9-]+$/i.test(seg[1])){
-      return {source:'lacatruyen',id:seg[1],host:u.hostname,
-        root:'https://'+u.hostname+'/story/'+seg[1],
-        chapter:seg.length>2 && /^(?:chapter|chuong|read)$/i.test(seg[2])};
+    if(['lacatruyen.email','www.lacatruyen.email'].includes(u.hostname)){
+      const validSlug=x=>/^[a-z0-9-]{3,180}$/i.test(x||'');
+      // Lacatruyen is a PWA. Its reader can use a separate /read route
+      // rather than nesting a chapter below /story.
+      const isStory=seg[0]==='story'&&validSlug(seg[1]);
+      const isReader=['read','chapter','chapters','chuong'].includes(seg[0])&&validSlug(seg[1])&&seg.length>=3;
+      if(isStory||isReader){
+        const id=seg[1],queryChapter=u.searchParams.has('chapter')||u.searchParams.has('chap');
+        return {source:'lacatruyen',id,host:u.hostname,
+          root:'https://'+u.hostname+'/story/'+id,
+          chapter:isReader||(isStory&&(seg.length>=3||queryChapter||/^#(?:chapter|chap|read)[-/=]/i.test(u.hash)))};
+      }
     }
   }catch{}
   return null;
