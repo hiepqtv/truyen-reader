@@ -614,14 +614,17 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             "lacatruyen.com", "www.lacatruyen.com"].contains(root.host ?? "")
         batchDiscoveryAttempts = 0
         if batchAwaitingCatalog {
+            batchSourceBookURL = root
+            batchButton.setTitle("Dừng tìm", for: .normal)
             sourceLabel.text = "Đọc danh sách chương..."
-            batchStatusLabel.text = "Đang tìm chương công khai"
+            batchStatusLabel.text = "Đang tìm chương có thể đọc"
             batchStatusLabel.isHidden = false
         }
         chapterNumberField.text = ""
         sourcePanel.isHidden = false
         startSourceFeedback()
         if chapterBrowser.url != root { chapterBrowser.load(URLRequest(url: root)) }
+        else if batchAwaitingCatalog { discoverFreeChapterLinks() }
     }
     @objc private func findChapterNumber() {
         guard browsingCatalog, let root = catalogBookURL,
@@ -677,6 +680,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if batchActive { finishFreeChapterBatch("Đã dừng tải"); return }
         if batchAwaitingCatalog {
             batchAwaitingCatalog = false
+            batchButton.setTitle("Tải miễn phí", for: .normal)
             sourceLabel.text = "Đã dừng tìm chương"
             batchStatusLabel.isHidden = true
             return
@@ -734,7 +738,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             let info = result as? [String: Any]
             let links = info?["links"] as? [String] ?? []
             let urls = links.compactMap(URL.init(string:)).filter { self.isChapterURL($0) }
-            if urls.count >= 2 || (urls.count == 1 && attempt >= 5) {
+            if urls.count >= 2 {
                 self.batchAwaitingCatalog = false
                 self.batchChapterURLs = urls
                 self.batchIndex = 0
@@ -750,6 +754,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             }
             if attempt >= 8 {
                 self.batchAwaitingCatalog = false
+                self.batchButton.setTitle("Tải miễn phí", for: .normal)
                 self.batchStatusLabel.text = "Chỉ tìm thấy \(urls.count) chương · Chưa tải"
                 self.sourceLabel.text = error == nil ? "Chưa đọc được danh sách chương" : "Lỗi truy cập danh sách"
                 return
