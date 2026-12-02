@@ -876,15 +876,26 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
     private func loadNextFreeChapter() {
         guard batchActive else { return }
-        guard batchIndex < batchChapterURLs.count else {
+        let total = batchRowMode ? batchChapterNumbers.count : batchChapterURLs.count
+        guard batchIndex < total else {
             finishFreeChapterBatch("Hoàn tất các chương tìm thấy")
             return
         }
-        let target = batchChapterURLs[batchIndex]
         let generation = batchGeneration
         sourceLabel.text = "Đang tải"
-        batchStatusLabel.text = "Chương \(batchIndex + 1)/\(batchChapterURLs.count) · Lưu \(batchSaved) · Bỏ qua \(batchSkipped)"
-        chapterBrowser.load(URLRequest(url: target))
+        batchStatusLabel.text = "Chương \(batchIndex + 1)/\(total) · Lưu \(batchSaved) · Bỏ qua \(batchSkipped)"
+        if batchRowMode {
+            batchRowClicked = false
+            batchRowClickAttempts = 0
+            guard let story = batchSourceBookURL else {
+                finishFreeChapterBatch("Thiếu liên kết truyện"); return
+            }
+            if chapterBrowser.url == story { clickBatchChapterRow() }
+            else { chapterBrowser.load(URLRequest(url: story)) }
+        } else {
+            let target = batchChapterURLs[batchIndex]
+            chapterBrowser.load(URLRequest(url: target))
+        }
         // If a free chapter has no readable text, stop at the first failure.
         // This avoids bulk downloading VIP placeholders or encrypted data.
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
@@ -892,9 +903,81 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             self.finishFreeChapterBatch("Dừng tại chương không đọc được hoặc bị khóa")
         }
     }
+    private func clickBatchChapterRow() {
+        guard batchActive, batchRowMode, batchIndex < batchChapterNumbers.count else { return }
+        batchRowClickAttempts += 1
+        let attempt = batchRowClickAttempts
+        let number = batchChapterNumbers[batchIndex]
+        let js = #"""
+        (() => {
+          const target=TARGET_NUMBER;
+          const visible=e=>e.getClientRects().length>0 &&
+            getComputedStyle(e).visibility!=='hidden';
+          const nodes=[...document.querySelectorAll('button,a,[role="button"],div,li,span')];
+          const labeled=nodes.filter(e=>visible(e)&&
+            new RegExp('^Chương\\s*'+target+'\\s*[-–:]','iu').test((e.innerText||'').trim()) &&
+            (e.innerText||'').trim().length<165);
+          const row=labeled.sort((a,b)=>(a.innerText||'').length-(b.innerText||'').length)[0];
+          if(row){
+            const clickable=row.closest('button,a,[role="button"]')||row;
+            clickable.click();
+            return 'clicked';
+          }
+          const tab=nodes.filter(e=>visible(e)&&
+            /^\d+\s*[-–]\s*\d+$/.test((e.innerText||'').trim())).find(e=>{
+              const m=(e.innerText||'').trim().match(/^(\d+)\s*[-–]\s*(\d+)$/);
+              return m&&Number(m[1])<=target&&target<=Number(m[2])
+            });
+          if(tab){tab.click();return 'tab'}
+          const open=nodes.find(e=>visible(e)&&/danh sách chương|mục lục/iu.test(
+            ((e.getAttribute('aria-label')||'')+' '+(e.getAttribute('title')||'')).trim()));
+          if(open){open.click();return 'opened'}
+          const read=nodes.find(e=>visible(e)&&/^(?:đọc tiếp|đọc từ đầu|tiếp tục đọc)$/iu.test((e.innerText||'').trim()));
+          if(read){
+            const r=read.getBoundingClientRect();
+            const left=nodes.filter(e=>visible(e)&&e!==read&&
+              ['BUTTON','A'].includes(e.tagName)).filter(e=>{
+                const b=e.getBoundingClientRect();
+                return b.right<=r.left+12&&r.left-b.right<170&&
+                  Math.abs((r.top+r.bottom-b.top-b.bottom)/2)<55
+              }).sort((a,b)=>b.getBoundingClientRect().right-a.getBoundingClientRect().right)[0];
+            if(left){left.click();return 'opened'}
+          }
+          return 'not-found';
+        })()
+        """#.replacingOccurrences(of: "TARGET_NUMBER", with: String(number))
+        chapterBrowser.evaluateJavaScript(js) { [weak self] result, error in
+            guard let self = self, self.batchActive, self.batchRowMode,
+                  self.batchIndex < self.batchChapterNumbers.count,
+                  self.batchChapterNumbers[self.batchIndex] == number,
+                  self.batchRowClickAttempts == attempt else { return }
+            let stage = result as? String ?? ""
+            if stage == "clicked" {
+                self.batchRowClicked = true
+                self.batchStatusLabel.text = "Đã chọn chương \(number) · Đang đọc nội dung"
+                return
+            }
+            if attempt >= 12 {
+                self.finishFreeChapterBatch("Không mở được chương \(number)")
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                self?.clickBatchChapterRow()
+            }
+        }
+    }
     private func storeFreeChapter(_ packet: [String: Any], chapterURL: URL) {
-        guard batchActive, batchIndex < batchChapterURLs.count,
-              batchChapterURLs[batchIndex] == chapterURL else { return }
+        guard batchActive else { return }
+        if batchRowMode {
+            guard batchIndex < batchChapterNumbers.count,
+                  let title = packet["chapter"] as? String,
+                  let match = title.range(of: #"^Chươngs*d+"#, options: .regularExpression),
+                  Int(title[match].dropFirst("Chương".count).trimmingCharacters(in: .whitespaces)) == batchChapterNumbers[batchIndex],
+                  isChapterURL(chapterURL) else { return }
+        } else {
+            guard batchIndex < batchChapterURLs.count,
+                  batchChapterURLs[batchIndex] == chapterURL else { return }
+        }
         var value = packet
         value["bookURL"] = batchSourceBookURL?.absoluteString ?? (packet["bookURL"] as? String ?? "")
         guard let bytes = try? JSONSerialization.data(withJSONObject: value),
@@ -1029,8 +1112,16 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         guard isChapterURL(url) || visiblePwaChapter else { return }
         // Batch visits do not use pendingSourceURL: accept only the exact
         // URL currently scheduled by the one-tap chapter downloader.
-        let expectedBatchChapter = batchActive && batchIndex < batchChapterURLs.count &&
-            batchChapterURLs[batchIndex] == url
+        let expectedBatchChapter: Bool
+        if batchActive && batchRowMode && batchIndex < batchChapterNumbers.count,
+           let title = packet["chapter"] as? String,
+           let match = title.range(of: #"^Chươngs*d+"#, options: .regularExpression) {
+            let digits = title[match].dropFirst("Chương".count).trimmingCharacters(in: .whitespaces)
+            expectedBatchChapter = Int(digits) == batchChapterNumbers[batchIndex] && isChapterURL(url)
+        } else {
+            expectedBatchChapter = batchActive && batchIndex < batchChapterURLs.count &&
+                batchChapterURLs[batchIndex] == url
+        }
         guard (expectedBatchChapter || pendingSourceURL != nil ||
                (lacaHost && browsingCatalog && visiblePwaChapter)),
               chapterBrowser.url?.host == url.host,
@@ -1472,7 +1563,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if webView === chapterBrowser {
             if batchAwaitingCatalog { discoverFreeChapterLinks(); return }
-            if batchActive { chapterBrowser.evaluateJavaScript("window.__hbookRecheck?.()"); return }
+            if batchActive {
+                if batchRowMode && !batchRowClicked { clickBatchChapterRow() }
+                else { chapterBrowser.evaluateJavaScript("window.__hbookRecheck?.()") }
+                return
+            }
             if browsingCatalog, let n = requestedChapterNumber { findExactChapterLink(n) }
             else if pendingSourceURL != nil {
                 sourceLabel.text = "Trang đã mở · Đợi nội dung dịch..."
