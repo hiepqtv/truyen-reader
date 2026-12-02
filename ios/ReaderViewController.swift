@@ -817,11 +817,19 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           for(const el of document.querySelectorAll('a[href],[data-href],[data-url],[data-to]')){
             for(const attr of ['href','data-href','data-url','data-to'])toChapterURL(el.getAttribute(attr));
           }
+          // Some PWA layouts split a chapter label over several text nodes.
+          // Use only small visible element labels; never read whole page text.
+          for(const el of document.querySelectorAll('li,button,a,[role="button"],[role="listitem"],div,span')){
+            if(!visible(el)||el.childElementCount>2)continue;
+            const text=(el.innerText||'').replace(/\\s+/g,' ').trim();
+            if(text.length>=9&&text.length<=165)addChapter(text);
+          }
           const entries=[...normalized.values()].sort((a,b)=>a.number-b.number);
           const tabList=[...tabs.entries()].sort((a,b)=>Number(a[0].split('-')[0])-Number(b[0].split('-')[0]));
-          // If rows are already visible, the chapter modal IS open. Do not
-          // click the heading "Danh sách chương" as though it were a button.
-          if(!rows.size && !window.__hbookCatalogExpanded){
+          // A stray "Chương 1" link on the cover page is not a chapter list.
+          // The real modal contains a tab strip or multiple chapter rows.
+          const modalVisible=rows.size>=2 || tabList.length>0;
+          if(!modalVisible && !window.__hbookCatalogExpanded){
             const all=[...document.querySelectorAll('button,a,[role="button"],[aria-label],[title]')];
             const label=el=>[el.innerText,el.getAttribute('aria-label'),el.getAttribute('title')]
               .filter(Boolean).join(' ').trim();
@@ -846,7 +854,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               return {links:[],rows:[],tabs:0,tabScan:0,expanded:true,textNodes};
             }
           }
-          if(rows.size && tabList.length>1){
+          if(modalVisible && tabList.length>1){
             const index=window.__hbookTabScanIndex||0;
             if(index<tabList.length){
               window.__hbookTabScanIndex=index+1;
@@ -854,7 +862,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               tabList[index][1].click();
             }
           }
-          return {links:entries.map(x=>x.url),rows:[...rows],tabs:tabList.length,
+          return {links:entries.map(x=>x.url),rows:modalVisible?[...rows]:[],tabs:tabList.length,
             tabScan:window.__hbookTabScanIndex||0,textNodes,
             at:location.pathname};
         })()
