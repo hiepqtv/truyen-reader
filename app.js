@@ -214,12 +214,13 @@ function sourceProfile(link){
       // Lacatruyen is a PWA. Its reader can use a separate /read route
       // rather than nesting a chapter below /story.
       const isStory=seg[0]==='story'&&validSlug(seg[1]);
+      const isStandaloneChapter=seg[0]==='chapter'&&seg.length===2&&/^chuong-\d+-[a-z0-9-]+$/i.test(seg[1]);
       const isReader=['read','reader','chapter','chapters','chuong'].includes(seg[0])&&validSlug(seg[1])&&seg.length>=3;
-      if(isStory||isReader){
+      if(isStory||isReader||isStandaloneChapter){
         const id=seg[1],queryChapter=u.searchParams.has('chapter')||u.searchParams.has('chap');
         return {source:'lacatruyen',id,host:u.hostname,
           root:'https://'+u.hostname+'/story/'+id,
-          chapter:isReader||(isStory&&(seg.length>=3||queryChapter||/^#(?:chapter|chap|read)[-/=]/i.test(u.hash)))};
+          chapter:isStandaloneChapter||isReader||(isStory&&(seg.length>=3||queryChapter||/^#(?:chapter|chap|read)[-/=]/i.test(u.hash)))};
       }
     }
   }catch{}
@@ -269,7 +270,7 @@ function importFromClipboardText(value){
   receiveChapterFromHash();
 }
 function validChapterLink(link){try{const u=new URL(link);return sourceProfile(u.href)?.chapter?u.href:null}catch{return null}}
-function importChapterPacket(p){const u=new URL(p.url);const profile=sourceProfile(p.url);const pwaChapter=profile?.source==='lacatruyen'&&p.readerVisible===true&&/^Chương\s*\d+/iu.test(String(p.chapter||''));if(!profile||( !profile.chapter&&!pwaChapter))throw Error('Nguồn truyện không được hỗ trợ');if(typeof p.body!=='string'||p.body.trim().length<100||p.body.length>200000)throw Error('Nội dung chương không hợp lệ');const chapterBody=stripWebsiteFooter(p.body);let b=books.find(x=>novelSlugFromURL(x.url)===novelSlugFromURL(p.url));if(!b){b={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),title:p.bookTitle||p.title||novelNameFromURL(p.url),url:p.url,chapter:p.chapter||'Chương mới',body:chapterBody,position:0,chapterCache:{},nextUrl:validChapterLink(p.nextUrl),prevUrl:validChapterLink(p.prevUrl),coverUrl:validCoverUrl(p.coverUrl)};books.unshift(b)}else{if(p.bookTitle&&(b.title==='Truyện mới'||b.title===novelNameFromURL(b.url)))b.title=p.bookTitle;b.chapterCache=b.chapterCache||{};if(b.body&&b.url&&b.url!==p.url)b.chapterCache[b.url]={chapter:b.chapter,body:b.body,nextUrl:b.nextUrl||null,prevUrl:b.prevUrl||null};b.url=p.url;b.chapter=p.chapter||'Chương mới';b.body=chapterBody;b.position=0;b.nextUrl=validChapterLink(p.nextUrl);b.prevUrl=validChapterLink(p.prevUrl);b.coverUrl=validCoverUrl(p.coverUrl)||b.coverUrl||null}save();renderBooks();openBook(b.id)}
+function importChapterPacket(p){const u=new URL(p.url);const profile=sourceProfile(p.url);const pwaChapter=profile?.source==='lacatruyen'&&p.readerVisible===true&&/^Chương\s*\d+/iu.test(String(p.chapter||''));if(!profile||( !profile.chapter&&!pwaChapter))throw Error('Nguồn truyện không được hỗ trợ');if(typeof p.body!=='string'||p.body.trim().length<100||p.body.length>200000)throw Error('Nội dung chương không hợp lệ');const chapterBody=stripWebsiteFooter(p.body);const bookProfile=p.bookURL?sourceProfile(p.bookURL):null;const identity=bookProfile?.source==='lacatruyen'&&!bookProfile.chapter?novelSlugFromURL(p.bookURL):novelSlugFromURL(p.url);let b=books.find(x=>novelSlugFromURL(x.url)===identity);if(!b){b={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),title:p.bookTitle||p.title||novelNameFromURL(p.url),url:p.url,chapter:p.chapter||'Chương mới',body:chapterBody,position:0,chapterCache:{},nextUrl:validChapterLink(p.nextUrl),prevUrl:validChapterLink(p.prevUrl),coverUrl:validCoverUrl(p.coverUrl)};books.unshift(b)}else{if(p.bookTitle&&(b.title==='Truyện mới'||b.title===novelNameFromURL(b.url)))b.title=p.bookTitle;b.chapterCache=b.chapterCache||{};if(b.body&&b.url&&b.url!==p.url)b.chapterCache[b.url]={chapter:b.chapter,body:b.body,nextUrl:b.nextUrl||null,prevUrl:b.prevUrl||null};b.url=p.url;b.chapter=p.chapter||'Chương mới';b.body=chapterBody;b.position=0;b.nextUrl=validChapterLink(p.nextUrl);b.prevUrl=validChapterLink(p.prevUrl);b.coverUrl=validCoverUrl(p.coverUrl)||b.coverUrl||null}save();renderBooks();openBook(b.id)}
 // Native Vibook receives chapter text directly through the local WKWebView.
 // Keep existing validation, caching, positions and dictionary behavior.
 window.vibookImportChapter = function(packet){ importChapterPacket(packet); return true; };
