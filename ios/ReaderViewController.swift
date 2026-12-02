@@ -839,26 +839,31 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           const tabList=[...tabs.entries()].sort((a,b)=>Number(a[0].split('-')[0])-Number(b[0].split('-')[0]));
           // A stray "Chương 1" link on the cover page is not a chapter list.
           // The real modal contains a tab strip or multiple chapter rows.
-          const modalVisible=rows.size>=2 || tabList.length>0;
+          // Lacatruyen's real chapter modal always has 50-chapter range tabs.
+          // Chapter teasers on the cover can contain several "Chương" labels.
+          const modalVisible=tabList.length>0;
           if(!modalVisible && !window.__hbookCatalogExpanded){
             const all=[...document.querySelectorAll('button,a,[role="button"],[aria-label],[title]')];
             const label=el=>[el.innerText,el.getAttribute('aria-label'),el.getAttribute('title')]
               .filter(Boolean).join(' ').trim();
-            let control=all.find(el=>visible(el)&&
+            // The unlabeled list icon is immediately left of the large
+            // "Đọc truyện" button. Prefer it over text labels in unrelated
+            // elements, which were previously misidentified as catalog links.
+            const read=all.find(el=>visible(el)&&
+              /^(?:đọc tiếp|đọc từ đầu|tiếp tục đọc|đọc truyện)$/iu.test(label(el)));
+            let control=null;
+            if(read){
+              const r=read.getBoundingClientRect();
+              control=all.filter(el=>visible(el)&&el!==read).filter(el=>{
+                const b=el.getBoundingClientRect();
+                return b.right<=r.left+12 && r.left-b.right<180 &&
+                  Math.abs((b.top+b.bottom-r.top-r.bottom)/2)<48 &&
+                  b.width>=25 && b.width<130;
+              }).sort((a,b)=>b.getBoundingClientRect().right-a.getBoundingClientRect().right)[0]||null;
+            }
+            if(!control)control=all.find(el=>visible(el)&&
               /(?:danh sách chương|xem danh sách|mục lục|toàn bộ chương|chapter list)/iu.test(label(el)) &&
               label(el).length<100);
-            if(!control){
-              const read=all.find(el=>visible(el)&&
-                /^(?:đọc tiếp|đọc từ đầu|tiếp tục đọc|đọc truyện)$/iu.test(label(el)));
-              if(read){
-                const r=read.getBoundingClientRect();
-                control=all.filter(el=>visible(el)&&el!==read).filter(el=>{
-                  const b=el.getBoundingClientRect();
-                  return b.right<=r.left+12 && r.left-b.right<150 &&
-                    Math.abs((b.top+b.bottom-r.top-r.bottom)/2)<45;
-                }).sort((a,b)=>b.getBoundingClientRect().right-a.getBoundingClientRect().right)[0];
-              }
-            }
             if(control){
               window.__hbookCatalogExpanded=true;
               control.click();
