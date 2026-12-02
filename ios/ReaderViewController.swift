@@ -984,7 +984,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     } else {
                         self.batchAwaitingCatalog = false
                         self.batchButton.setTitle("Tải miễn phí", for: .normal)
-                        self.batchStatusLabel.text = "Chưa đọc được chương 1 trong nhóm 1–50 · Chưa tải"
+                        self.batchStatusLabel.text = "Chưa nhận diện chương 1 · Nhấn mục lục, chọn nhóm 1–50 rồi bấm Tải miễn phí"
                     }
                     return
                 }
@@ -1002,8 +1002,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             if attempt >= scanLimit {
                 self.batchAwaitingCatalog = false
                 self.batchButton.setTitle("Tải miễn phí", for: .normal)
-                self.batchStatusLabel.text = "Chưa tải · URL \(urls.count) · Dòng \(self.batchFoundRows.count) · Tab \(scanned)/\(tabs)"
-                self.sourceLabel.text = error == nil ? "Chưa đọc được danh sách chương" : "Lỗi truy cập danh sách"
+                if tabs == 0 {
+                    self.batchStatusLabel.text = "Không mở được mục lục · Nhấn biểu tượng 3 dòng cạnh Đọc truyện, sau đó bấm Tải miễn phí"
+                    self.sourceLabel.text = "Cần mở mục lục"
+                } else {
+                    self.batchStatusLabel.text = "Chưa tải · URL \(urls.count) · Dòng \(self.batchFoundRows.count) · Tab \(scanned)/\(tabs)"
+                    self.sourceLabel.text = error == nil ? "Chưa đọc được danh sách chương" : "Lỗi truy cập danh sách"
+                }
                 return
             }
             self.batchStatusLabel.text = "Quét \(attempt)/\(scanLimit) · URL \(urls.count) · Dòng \(self.batchFoundRows.count) · Tab \(scanned)/\(tabs)"
