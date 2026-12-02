@@ -778,11 +778,32 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               return {links:[],expanded:true,at:location.href};
             }
           }
-          if(entries.length && !window.__hbookCatalogScrolled){
+          // Lacatruyen's modal renders React chapter rows without href.
+          // Collect visible chapter numbers; a row will be clicked by Hbook
+          // later, rather than fabricating a URL.
+          const rows=new Set();
+          const labels=[...document.querySelectorAll('button,a,div,li,[role="button"]')];
+          for(const el of labels){
+            if(!visible(el))continue;
+            const txt=(el.innerText||'').trim();
+            if(txt.length<12||txt.length>165)continue;
+            const m=txt.match(/^Chương\s*(\d+)\s*[-–:]/iu);
+            if(m && Number(m[1])>=1 && Number(m[1])<=100000)rows.add(Number(m[1]));
+          }
+          const tabs=labels.filter(el=>visible(el)&&/^\d+\s*[-–]\s*\d+$/.test((el.innerText||'').trim()));
+          if(rows.size && tabs.length>1){
+            const index=window.__hbookTabScanIndex||0;
+            // Visit each visible 50-chapter tab, storing rows between scans.
+            if(index<tabs.length){
+              window.__hbookTabScanIndex=index+1;
+              tabs[index].click();
+            }
+          }else if(entries.length && !window.__hbookCatalogScrolled){
             window.__hbookCatalogScrolled=true;
             window.scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'});
           }
-          return {links:entries.map(x=>x.url),expanded:false,at:location.href};
+          return {links:entries.map(x=>x.url),rows:[...rows],tabs:tabs.length,
+            tabScan:window.__hbookTabScanIndex||0,at:location.href};
         })()
         """#
         chapterBrowser.evaluateJavaScript(js) { [weak self] result, error in
@@ -791,6 +812,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             let info = result as? [String: Any]
             let links = info?["links"] as? [String] ?? []
             var urls = links.compactMap(URL.init(string:)).filter { self.isChapterURL($0) }
+            let rowNumbers = info?["rows"] as? [Int] ?? []
+            for n in rowNumbers where n > 0 && n < 100001 {
+                self.batchFoundRows.insert(n)
+            }
             let before = self.batchFoundLinks.count
             for url in urls { self.batchFoundLinks.insert(url.absoluteString) }
             self.batchDiscoveryStableRounds = self.batchFoundLinks.count == before
@@ -800,8 +825,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 let n2 = Int($1.lastPathComponent.split(separator: "-").dropFirst().first ?? "") ?? 0
                 return n1 < n2
             }
-            if urls.count >= 2 && (self.batchDiscoveryStableRounds >= 2 || attempt >= 8) {
+            let tabs = info?["tabs"] as? Int ?? 0
+            let scanned = info?["tabScan"] as? Int ?? 0
+            let completeScan = tabs <= 1 || scanned >= tabs
+            if (urls.count >= 2 || self.batchFoundRows.count >= 2) &&
+               ((self.batchDiscoveryStableRounds >= 2 && completeScan) || attempt >= 8) {
                 self.batchAwaitingCatalog = false
+                self.batchRowMode = self.batchFoundRows.count > urls.count
+                self.batchChapterNumbers = self.batchFoundRows.sorted()
                 self.batchChapterURLs = urls
                 self.batchIndex = 0
                 self.batchSaved = 0
@@ -810,14 +841,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 self.batchGeneration += 1
                 self.batchButton.setTitle("Dừng", for: .normal)
                 self.batchStatusLabel.isHidden = false
-                self.batchStatusLabel.text = "Tìm thấy \(urls.count) chương · Bắt đầu tải"
+                self.batchStatusLabel.text = "Tìm thấy \(self.batchRowMode ? self.batchChapterNumbers.count : urls.count) chương · Bắt đầu tải"
                 self.loadNextFreeChapter()
                 return
             }
             if attempt >= 8 {
                 self.batchAwaitingCatalog = false
                 self.batchButton.setTitle("Tải miễn phí", for: .normal)
-                self.batchStatusLabel.text = "Chỉ tìm thấy \(urls.count) chương · Chưa tải"
+                self.batchStatusLabel.text = "Chỉ tìm thấy \(max(urls.count,self.batchFoundRows.count)) chương · Chưa tải"
                 self.sourceLabel.text = error == nil ? "Chưa đọc được danh sách chương" : "Lỗi truy cập danh sách"
                 return
             }
