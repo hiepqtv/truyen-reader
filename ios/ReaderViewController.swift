@@ -698,10 +698,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       const host=location.hostname.toLowerCase();
       const original=['webtruyendich.com','www.webtruyendich.com'].includes(host);
       const ai=['truyendichai.top','www.truyendichai.top'].includes(host);
-      if (!original&&!ai) return;
+      const laca=['lacatruyen.email','www.lacatruyen.email'].includes(host);
+      if (!original&&!ai&&!laca) return;
       window.__trAutoCapture=true;
       const parts=location.pathname.split('/').filter(Boolean);
-      const novelSlug=original ? parts[1] : parts[0];
+      const novelSlug=original ? parts[1] : laca ? (parts[0]==='story'?parts[1]:null) : parts[0];
       if (!novelSlug || (original&&parts[0]!=='truyen')) return;
       let last='',stable=0,sent='';
       function permitted(url) {
@@ -709,13 +710,16 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           const u=new URL(url,location.href);
           if(u.protocol!=='https:'||u.hostname!==host) return false;
           if(original) return u.pathname.startsWith('/truyen/'+novelSlug+'/');
+          if(laca) return u.pathname.startsWith('/story/'+novelSlug+'/');
           return u.pathname.startsWith('/'+novelSlug+'/');
         }catch{return false}
       }
       function chapterURL(url) {
         if(!permitted(url)) return false;
         const p=new URL(url,location.href).pathname;
-        return original ? /\/chuong-\d+/i.test(p) : /^\/[^/]+\/\d+\/chuong-\d+/i.test(p);
+        return original ? /\/chuong-\d+/i.test(p) : laca ?
+          /^\/story\/[^/]+\/(?:chapter|chuong|read)\/[^/]+/i.test(p) :
+          /^\/[^/]+\/\d+\/chuong-\d+/i.test(p);
       }
       let catalogCoverRequested=false;
       function chooseCover(doc, baseURL, strict=false){
@@ -755,12 +759,12 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         window.webkit.messageHandlers.autoCover.postMessage({novelSlug,coverUrl:url});
       }
       function sendCover(){
-        const landing=original?parts.length===2:parts.length===1;
+        const landing=original?parts.length===2:laca?parts.length===2:parts.length===1;
         // Images on chapter pages can be unrelated artwork; prefer the novel catalog.
         if(landing){postCover(chooseCover(document,location.href));return}
         if(catalogCoverRequested)return;
         catalogCoverRequested=true;
-        const root=original?'/truyen/'+novelSlug:'/'+novelSlug;
+        const root=original?'/truyen/'+novelSlug:laca?'/story/'+novelSlug:'/'+novelSlug;
         fetch(root,{credentials:'same-origin'}).then(response=>{
           if(!response.ok)throw Error('Catalog unavailable');
           return response.text();
