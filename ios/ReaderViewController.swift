@@ -671,12 +671,17 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             links.push({url:u.href,number,title});
           }
           links.sort((a,b)=>a.number-b.number);
-          return links.slice(0,500).map(x=>x.url);
+          const storyLink=[...document.querySelectorAll('a[href]')].map(a=>{
+            try{return new URL(a.href,current)}catch{return null}
+          }).find(u=>u&&u.origin===location.origin&&/^\/story\/[a-z0-9-]+\/?$/i.test(u.pathname));
+          const ownStory=/^\/story\/[a-z0-9-]+\/?$/i.test(location.pathname)?location.href:null;
+          return {chapters:links.slice(0,500).map(x=>x.url),storyURL:ownStory||storyLink?.href||null};
         })();
         """#
         chapterBrowser.evaluateJavaScript(js) { [weak self] result, error in
             guard let self = self, !self.batchActive else { return }
-            guard error == nil, let strings = result as? [String] else {
+            guard error == nil, let data = result as? [String: Any],
+                  let strings = data["chapters"] as? [String] else {
                 self.sourceLabel.text = "Chưa đọc được danh sách chương"
                 return
             }
@@ -685,9 +690,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 self.sourceLabel.text = "Hãy mở danh sách chương trên web rồi bấm Tải miễn phí"
                 return
             }
+            let story = (data["storyURL"] as? String).flatMap(URL.init(string:))
+            let original = self.catalogBookURL
+            guard let book = story ?? original,
+                  book.path.hasPrefix("/story/"), self.isSupportedSource(book) else {
+                self.sourceLabel.text = "Hãy mở trang truyện trước khi tải hàng loạt"
+                return
+            }
             self.batchChapterURLs = urls
-            self.batchSourceBookURL = self.catalogBookURL ??
-                (url.path.hasPrefix("/story/") ? url : nil)
+            self.batchSourceBookURL = book
             self.batchIndex = 0
             self.batchSaved = 0
             self.batchSkipped = 0
