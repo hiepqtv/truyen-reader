@@ -842,7 +842,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           // Lacatruyen's real chapter modal always has 50-chapter range tabs.
           // Chapter teasers on the cover can contain several "Chương" labels.
           const modalVisible=tabList.length>0;
-          if(!modalVisible && !window.__hbookCatalogExpanded){
+          window.__hbookCatalogProbeCount=(window.__hbookCatalogProbeCount||0)+1;
+          if(!modalVisible &&
+             (!window.__hbookCatalogExpanded ||
+              (window.__hbookCatalogProbeCount>=4 && window.__hbookCatalogProbeCount%3===1))){
             const all=[...document.querySelectorAll('button,a,[role="button"],[aria-label],[title]')];
             const label=el=>[el.innerText,el.getAttribute('aria-label'),el.getAttribute('title')]
               .filter(Boolean).join(' ').trim();
@@ -920,8 +923,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             let tabs = info?["tabs"] as? Int ?? 0
             let scanned = info?["tabScan"] as? Int ?? 0
             let completeScan = tabs <= 1 || scanned >= tabs
+            let scanLimit = max(12, min(120, tabs + 8))
             if (urls.count >= 2 || self.batchFoundRows.count >= 2) &&
-               ((self.batchDiscoveryStableRounds >= 2 && completeScan) || attempt >= 8) {
+               ((self.batchDiscoveryStableRounds >= 2 && completeScan) || attempt >= scanLimit) {
                 self.batchAwaitingCatalog = false
                 // Lacatruyen exposes some chapter URLs outside the modal.
                 // If chapter 1 exists as a visible row but has no direct URL,
@@ -983,14 +987,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 self.loadNextFreeChapter()
                 return
             }
-            if attempt >= 8 {
+            if attempt >= scanLimit {
                 self.batchAwaitingCatalog = false
                 self.batchButton.setTitle("Tải miễn phí", for: .normal)
                 self.batchStatusLabel.text = "Chưa tải · URL \(urls.count) · Dòng \(self.batchFoundRows.count) · Tab \(scanned)/\(tabs)"
                 self.sourceLabel.text = error == nil ? "Chưa đọc được danh sách chương" : "Lỗi truy cập danh sách"
                 return
             }
-            self.batchStatusLabel.text = "Quét \(attempt)/8 · URL \(urls.count) · Dòng \(self.batchFoundRows.count) · Tab \(scanned)/\(tabs)"
+            self.batchStatusLabel.text = "Quét \(attempt)/\(scanLimit) · URL \(urls.count) · Dòng \(self.batchFoundRows.count) · Tab \(scanned)/\(tabs)"
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
                 guard let self = self, self.batchAwaitingCatalog else { return }
                 self.discoverFreeChapterLinks()
