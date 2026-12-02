@@ -928,7 +928,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         (() => {
                           const tabs=[...document.querySelectorAll('button,a,[role="tab"],[role="button"],div,span')]
                             .filter(e=>e.getClientRects().length>0&&e.childElementCount<3);
-                          const first=tabs.find(e=>/^1\\s*[-–]\\s*50$/.test((e.innerText||'').trim()));
+                          const first=tabs.find(e=>/^1\s*[-–]\s*50$/.test((e.innerText||'').trim()));
                           const el=first?.closest('button,a,[role="tab"],[role="button"]')||first;
                           if(el){el.click();window.__hbookFirstTabSelected=true;return true}
                           return false;
