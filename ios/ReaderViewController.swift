@@ -284,6 +284,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var chapterSearchButton: UIButton!
     private var sourceRetryButton: UIButton!
     private var sourceLoadGeneration = 0
+    private var batchButton: UIButton!
+    private var batchChapterURLs: [URL] = []
+    private var batchSourceBookURL: URL?
+    private var batchIndex = 0
+    private var batchSaved = 0
+    private var batchSkipped = 0
+    private var batchGeneration = 0
+    private var batchActive = false
     private func startSourceFeedback() {
         sourceLoadGeneration += 1
         let generation = sourceLoadGeneration
@@ -458,6 +466,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         readNow.translatesAutoresizingMaskIntoConstraints = false
         readNow.addTarget(self, action: #selector(captureCurrentLacatruyenChapter), for: .touchUpInside)
         toolbar.addSubview(readNow)
+        let batch = UIButton(type: .system)
+        batch.setTitle("Tải miễn phí", for: .normal)
+        batch.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
+        batch.translatesAutoresizingMaskIntoConstraints = false
+        batch.addTarget(self, action: #selector(toggleFreeChapterBatch), for: .touchUpInside)
+        batchButton = batch
+        toolbar.addSubview(batch)
         let chapterField = UITextField()
         chapterField.placeholder = "Số chương"
         chapterField.keyboardType = .numberPad
@@ -491,7 +506,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             chapterField.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
             chapterField.widthAnchor.constraint(equalToConstant: 85),
             chapterField.heightAnchor.constraint(equalToConstant: 32),
-            jump.trailingAnchor.constraint(equalTo: readNow.leadingAnchor, constant: -2),
+            jump.trailingAnchor.constraint(equalTo: batch.leadingAnchor, constant: -2),
+            batch.trailingAnchor.constraint(equalTo: readNow.leadingAnchor, constant: -3),
+            batch.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
+            batch.widthAnchor.constraint(equalToConstant: 81),
             readNow.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -6),
             readNow.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
             readNow.widthAnchor.constraint(equalToConstant: 42),
@@ -630,6 +648,111 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
     }
 
+    @objc private func toggleFreeChapterBatch() {
+        if batchActive { finishFreeChapterBatch("Đã dừng tải"); return }
+        guard let url = chapterBrowser.url,
+              ["lacatruyen.email", "www.lacatruyen.email", "lacatruyen.com", "www.lacatruyen.com"].contains(url.host ?? "") else {
+            sourceLabel.text = "Chỉ hỗ trợ tải Lacatruyen"
+            return
+        }
+        // Link enumeration reads only the actual chapter anchors the website
+        // currently exposes to this signed-in user; never construct VIP URLs.
+        let js = #"""
+        (() => {
+          const current = location.href,links=[];
+          const known=new Set();
+          for (const a of document.querySelectorAll('a[href]')) {
+            let u;try{u=new URL(a.href,current)}catch{continue}
+            if (u.origin!==location.origin || !/^\/chapter\/chuong-\d+-[a-z0-9-]+$/i.test(u.pathname))continue;
+            if(known.has(u.href))continue;
+            known.add(u.href);
+            const title=(a.textContent||'').trim();
+            const number=Number(u.pathname.match(/^\/chapter\/chuong-(\d+)/i)?.[1]||0);
+            links.push({url:u.href,number,title});
+          }
+          links.sort((a,b)=>a.number-b.number);
+          return links.slice(0,500).map(x=>x.url);
+        })();
+        """#
+        chapterBrowser.evaluateJavaScript(js) { [weak self] result, error in
+            guard let self = self, !self.batchActive else { return }
+            guard error == nil, let strings = result as? [String] else {
+                self.sourceLabel.text = "Chưa đọc được danh sách chương"
+                return
+            }
+            let urls = strings.compactMap(URL.init(string:)).filter { self.isChapterURL($0) }
+            guard !urls.isEmpty else {
+                self.sourceLabel.text = "Hãy mở danh sách chương trên web rồi bấm Tải miễn phí"
+                return
+            }
+            self.batchChapterURLs = urls
+            self.batchSourceBookURL = self.catalogBookURL ??
+                (url.path.hasPrefix("/story/") ? url : nil)
+            self.batchIndex = 0
+            self.batchSaved = 0
+            self.batchSkipped = 0
+            self.batchActive = true
+            self.batchGeneration += 1
+            self.batchButton.setTitle("Dừng tải", for: .normal)
+            self.loadNextFreeChapter()
+        }
+    }
+    private func finishFreeChapterBatch(_ reason: String) {
+        batchActive = false
+        batchGeneration += 1
+        batchButton.setTitle("Tải miễn phí", for: .normal)
+        sourceLabel.text = "\(reason) · Đã lưu \(batchSaved), bỏ qua \(batchSkipped)"
+        batchChapterURLs.removeAll()
+        batchSourceBookURL = nil
+        batchIndex = 0
+    }
+    private func loadNextFreeChapter() {
+        guard batchActive else { return }
+        guard batchIndex < batchChapterURLs.count else {
+            finishFreeChapterBatch("Hoàn tất các chương tìm thấy")
+            return
+        }
+        let target = batchChapterURLs[batchIndex]
+        let generation = batchGeneration
+        sourceLabel.text = "Tải \(batchIndex + 1)/\(batchChapterURLs.count) · Đã lưu \(batchSaved)"
+        chapterBrowser.load(URLRequest(url: target))
+        // If a free chapter has no readable text, stop at the first failure.
+        // This avoids bulk downloading VIP placeholders or encrypted data.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 16) { [weak self] in
+            guard let self = self, self.batchActive, self.batchGeneration == generation else { return }
+            self.finishFreeChapterBatch("Dừng tại chương không đọc được hoặc bị khóa")
+        }
+    }
+    private func storeFreeChapter(_ packet: [String: Any], chapterURL: URL) {
+        guard batchActive, batchIndex < batchChapterURLs.count,
+              batchChapterURLs[batchIndex] == chapterURL else { return }
+        var value = packet
+        value["bookURL"] = batchSourceBookURL?.absoluteString ?? (packet["bookURL"] as? String ?? "")
+        guard let bytes = try? JSONSerialization.data(withJSONObject: value),
+              bytes.count < 250_000 else {
+            finishFreeChapterBatch("Nội dung chương không hợp lệ"); return
+        }
+        let b64 = bytes.base64EncodedString()
+        let js = """
+        (() => {
+          const bytes=Uint8Array.from(atob('\(b64)'),c=>c.charCodeAt(0));
+          const packet=JSON.parse(new TextDecoder().decode(bytes));
+          return window.hbookStoreChapterForBatch?.(packet) ?? {ok:false,reason:'Reader not ready'};
+        })()
+        """
+        reader.evaluateJavaScript(js) { [weak self] result, error in
+            guard let self = self, self.batchActive else { return }
+            guard error == nil, let info = result as? [String: Any],
+                  info["ok"] as? Bool == true else {
+                self.finishFreeChapterBatch("Không thể lưu chương"); return
+            }
+            if info["skipped"] as? Bool == true { self.batchSkipped += 1 }
+            else { self.batchSaved += 1 }
+            self.batchIndex += 1
+            self.batchGeneration += 1
+            self.loadNextFreeChapter()
+        }
+    }
     @objc private func captureCurrentLacatruyenChapter() {
         guard let url = chapterBrowser.url, isSupportedSource(url),
               ["lacatruyen.email", "www.lacatruyen.email", "lacatruyen.com", "www.lacatruyen.com"].contains(url.host ?? "") else {
@@ -649,6 +772,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
     }
     @objc private func closeSource() {
+        if batchActive { finishFreeChapterBatch("Đã dừng tải") }
         pendingSourceURL = nil
         browsingCatalog = false
         requestedChapterNumber = nil
@@ -733,6 +857,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         guard (pendingSourceURL != nil || (lacaHost && browsingCatalog && visiblePwaChapter)),
               chapterBrowser.url?.host == url.host,
               (lacaHost || chapterBrowser.url == url) else { return }
+        if batchActive {
+            storeFreeChapter(packet, chapterURL: url)
+            return
+        }
         let fingerprint = urlText + "|" + String(body.count) + "|" + String(body.suffix(80))
         if lastCaptured == fingerprint { return }
         lastCaptured = fingerprint
@@ -1135,7 +1263,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     func webView(_ webView: WKWebView,
                  decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if webView === chapterBrowser, let target = navigationAction.request.url,
+        if !batchActive, webView === chapterBrowser, let target = navigationAction.request.url,
            isChapterURL(target) {
             // A chapter selected from the website's visible list is now the
             // capture target. Preserve its normal loading and Cloudflare flow.
@@ -1165,6 +1293,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if webView === chapterBrowser {
+            if batchActive { chapterBrowser.evaluateJavaScript("window.__hbookRecheck?.()"); return }
             if browsingCatalog, let n = requestedChapterNumber { findExactChapterLink(n) }
             else if pendingSourceURL != nil {
                 sourceLabel.text = "Trang đã mở · Đợi nội dung dịch..."
