@@ -514,8 +514,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 url.path.range(of: "/chuong-[0-9]+", options: .regularExpression) != nil
         }
         if ["lacatruyen.email", "www.lacatruyen.email"].contains(url.host ?? "") {
-            return parts.count >= 4 && parts[0] == "story" &&
-                ["chapter", "chuong", "read"].contains(parts[2].lowercased())
+            let isStoryChapter = parts.count >= 3 && parts[0] == "story"
+            let isReaderRoute = parts.count >= 3 &&
+                ["read", "reader", "chapter", "chapters", "chuong"].contains(parts[0])
+            let queryChapter = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.contains(where: { ["chapter", "chap"].contains($0.name.lowercased()) }) ?? false
+            return isStoryChapter || isReaderRoute ||
+                (parts.count == 2 && parts[0] == "story" && queryChapter)
         }
         return parts.count >= 3 && parts[1].allSatisfy(\.isNumber) &&
             parts[2].range(of: "^chuong-[0-9]+", options: .regularExpression) != nil
@@ -530,7 +535,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             guard parts.count >= 2, parts[0] == "truyen", !parts[1].isEmpty else { return nil }
             result.path = "/truyen/" + parts[1]
         } else if ["lacatruyen.email", "www.lacatruyen.email"].contains(chapterURL.host ?? "") {
-            guard parts.count >= 2, parts[0] == "story", !parts[1].isEmpty else { return nil }
+            guard parts.count >= 2,
+                  ["story", "read", "reader", "chapter", "chapters", "chuong"].contains(parts[0]),
+                  !parts[1].isEmpty else { return nil }
             result.path = "/story/" + parts[1]
         } else {
             guard let slug = parts.first, slug.count > 1 else { return nil }
@@ -714,7 +721,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           const u=new URL(url,location.href);
           if(u.protocol!=='https:'||u.hostname!==host) return false;
           if(original) return u.pathname.startsWith('/truyen/'+novelSlug+'/');
-          if(laca) return u.pathname.startsWith('/story/'+novelSlug+'/');
+          if(laca) {
+            return ['/story/','/read/','/reader/','/chapter/','/chapters/','/chuong/'].some(prefix=>
+              u.pathname.startsWith(prefix+novelSlug+'/')) ||
+              u.pathname==='/story/'+novelSlug && (u.searchParams.has('chapter')||u.searchParams.has('chap'));
+          }
           return u.pathname.startsWith('/'+novelSlug+'/');
         }catch{return false}
       }
@@ -722,7 +733,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if(!permitted(url)) return false;
         const p=new URL(url,location.href).pathname;
         return original ? /\/chuong-\d+/i.test(p) : laca ?
-          /^\/story\/[^/]+\/(?:chapter|chuong|read)\/[^/]+/i.test(p) :
+          /^\/(?:story|read|reader|chapter|chapters|chuong)\/[^/]+\/.+/i.test(p) ||
+          (p==='/story/'+novelSlug && /(?:^|[?&])(?:chapter|chap)=/i.test(new URL(url,location.href).search)) :
           /^\/[^/]+\/\d+\/chuong-\d+/i.test(p);
       }
       let catalogCoverRequested=false;
