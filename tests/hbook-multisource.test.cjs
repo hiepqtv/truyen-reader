@@ -57,6 +57,23 @@ test('Lacatruyen URLs must stay on approved HTTPS origin',()=>{
   assert.equal(sourceProfile('http://lacatruyen.email/story/co-giap-vo-than'),null);
   assert.equal(sourceProfile('https://lacatruyen.email/login'),null);
 });
+test('Approved completely new host is recognized for the same novel',()=>{
+  const source='const memory = {getItem:()=>JSON.stringify(["new-home-books.net"]) };';
+  const scripts=app.slice(begin,end);
+  const value=vm.runInNewContext(scripts+'\n({sourceProfile,novelSlugFromURL})',{
+    URL,localStorage:{getItem:()=>JSON.stringify(['new-home-books.net'])}
+  });
+  const chapter='https://new-home-books.net/story/co-giap-vo-than-bat-dau-tu-hanh-tinh-mo';
+  assert.equal(value.sourceProfile(chapter).source,'lacatruyen');
+  assert.equal(value.novelSlugFromURL(chapter),
+    novelSlugFromURL('https://lacatruyen.space/story/co-giap-vo-than-bat-dau-tu-hanh-tinh-mo'));
+  assert.equal(value.sourceProfile('https://untrusted-home-books.net/story/same-book'),null);
+});
+test('New hosts require a specific saved reader trust action',()=>{
+  assert.match(swift,/HbookTrustedLacatruyenDomains/);
+  assert.match(swift,/trustLacatruyenDomain/);
+  assert.match(swift,/window\.__hbookTrustedLacaHosts/);
+});
 test('Lacatruyen uses a future domain without changing source identity',()=>{
   const slug='co-giap-vo-than-bat-dau-tu-hanh-tinh-mo';
   for(const host of ['lacatruyen.space','www.lacatruyen.space','lacatruyen.xyz']){
