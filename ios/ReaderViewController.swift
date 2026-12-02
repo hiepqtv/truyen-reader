@@ -297,6 +297,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var batchDiscoveryAttempts = 0
     private var batchDiscoveryStableRounds = 0
     private var batchFoundLinks: Set<String> = []
+    private var batchFoundRows: Set<Int> = []
+    private var batchChapterNumbers: [Int] = []
+    private var batchRowMode = false
+    private var batchRowClickAttempts = 0
+    private var batchRowClicked = false
     private func startSourceFeedback() {
         sourceLoadGeneration += 1
         let generation = sourceLoadGeneration
@@ -617,6 +622,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         batchDiscoveryAttempts = 0
         batchDiscoveryStableRounds = 0
         batchFoundLinks.removeAll()
+        batchFoundRows.removeAll()
+        batchRowMode = false
         if batchAwaitingCatalog {
             batchSourceBookURL = root
             batchButton.setTitle("Dừng tìm", for: .normal)
@@ -830,6 +837,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         batchStatusLabel.text = "\(reason) · Lưu \(batchSaved) · Bỏ qua \(batchSkipped)"
         sourceLabel.text = "Xong"
         batchChapterURLs.removeAll()
+        batchChapterNumbers.removeAll()
+        batchRowMode = false
+        batchRowClicked = false
         batchSourceBookURL = nil
         batchIndex = 0
     }
