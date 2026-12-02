@@ -894,7 +894,22 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 self.batchAwaitingCatalog = false
                 self.batchRowMode = self.batchFoundRows.count > urls.count
                 self.batchChapterNumbers = self.batchFoundRows.sorted()
-                self.batchChapterURLs = urls
+                self.batchChapterURLs = urls.sorted {
+                    let n1 = Int($0.lastPathComponent.split(separator: "-").dropFirst().first ?? "") ?? Int.max
+                    let n2 = Int($1.lastPathComponent.split(separator: "-").dropFirst().first ?? "") ?? Int.max
+                    return n1 < n2
+                }
+                // Never start from a late chapter just because the PWA's last
+                // scanned tab stayed selected. Require the first chapter.
+                let firstAvailable: Int = self.batchRowMode ?
+                    (self.batchChapterNumbers.first ?? 0) :
+                    (Int(self.batchChapterURLs.first?.lastPathComponent.split(separator: "-").dropFirst().first ?? "") ?? 0)
+                guard firstAvailable == 1 else {
+                    self.batchAwaitingCatalog = false
+                    self.batchButton.setTitle("Tải miễn phí", for: .normal)
+                    self.batchStatusLabel.text = "Chưa tìm thấy chương 1 · Chưa tải"
+                    return
+                }
                 self.batchIndex = 0
                 self.batchSaved = 0
                 self.batchSkipped = 0
@@ -965,7 +980,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         sourceLabel.text = "Đang tải"
         let selectedNumber = batchRowMode ? batchChapterNumbers[batchIndex] :
             (Int(batchChapterURLs[batchIndex].lastPathComponent.split(separator: "-").dropFirst().first ?? "") ?? batchIndex + 1)
-        batchStatusLabel.text = "Đang tải chương \(selectedNumber) (\(batchIndex + 1)/\(total)) · Lưu \(batchSaved)"
+        batchStatusLabel.text = "Tải từ chương 1 · Hiện chương \(selectedNumber) (\(batchIndex + 1)/\(total)) · Lưu \(batchSaved)"
         if batchRowMode {
             batchRowClicked = false
             batchRowClickAttempts = 0
