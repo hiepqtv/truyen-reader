@@ -812,7 +812,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         chapterBrowser.load(URLRequest(url: target))
         // If a free chapter has no readable text, stop at the first failure.
         // This avoids bulk downloading VIP placeholders or encrypted data.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 16) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
             guard let self = self, self.batchActive, self.batchGeneration == generation else { return }
             self.finishFreeChapterBatch("Dừng tại chương không đọc được hoặc bị khóa")
         }
@@ -945,6 +945,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               let body = packet["body"] as? String,
               body.count >= 450, body.count <= 200_000,
               url.host == message.frameInfo.securityOrigin.host else { return }
+        // Catalog discovery must not accidentally import a teaser paragraph.
+        if batchAwaitingCatalog { return }
         let lacaHost = ["lacatruyen.email", "www.lacatruyen.email", "lacatruyen.com", "www.lacatruyen.com"].contains(url.host ?? "")
         let visiblePwaChapter = lacaHost && (packet["readerVisible"] as? Bool == true) &&
             (packet["chapter"] as? String)?.range(of: #"^Chương\s*\d+"#, options: .regularExpression) != nil &&
