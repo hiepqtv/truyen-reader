@@ -200,7 +200,7 @@ function hbookTrustedLacatruyenHosts(){
   }catch{return []}
 }
 function hbookIsLacatruyenHost(host){
-  return /^(?:www\\.)?lacatruyen\\.[a-z]{2,15}$/i.test(host) ||
+  return /^(?:www\.)?lacatruyen\.[a-z]{2,15}$/i.test(host) ||
     hbookTrustedLacatruyenHosts().includes(host);
 }
 function hbookPossibleLacatruyenLink(link){
@@ -208,10 +208,10 @@ function hbookPossibleLacatruyenLink(link){
     const u=new URL(link);
     if(u.protocol!=='https:'||u.username||u.password||u.port)return false;
     const host=u.hostname.toLowerCase();
-    if(!/^(?:[a-z0-9-]{1,63}\\.)+[a-z]{2,24}$/i.test(host)||host.endsWith('.local')||host==='localhost')return false;
+    if(!/^(?:[a-z0-9-]{1,63}\.)+[a-z]{2,24}$/i.test(host)||host.endsWith('.local')||host==='localhost')return false;
     const seg=u.pathname.split('/').filter(Boolean);
     return (seg[0]==='story' && /^[a-z0-9-]{3,180}$/i.test(seg[1]||'')) ||
-      (seg[0]==='chapter' && /^chuong-\\d+-[a-z0-9-]+$/i.test(seg[1]||''));
+      (seg[0]==='chapter' && /^chuong-\d+-[a-z0-9-]+$/i.test(seg[1]||''));
   }catch{return false}
 }
 function sourceProfile(link){
