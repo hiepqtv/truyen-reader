@@ -847,30 +847,42 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
              (!window.__hbookCatalogExpanded ||
               (window.__hbookCatalogProbeCount>=4 && window.__hbookCatalogProbeCount%3===1))){
             const all=[...document.querySelectorAll('button,a,[role="button"],[aria-label],[title]')];
-            const label=el=>[el.innerText,el.getAttribute('aria-label'),el.getAttribute('title')]
-              .filter(Boolean).join(' ').trim();
-            // The unlabeled list icon is immediately left of the large
-            // "Đọc truyện" button. Prefer it over text labels in unrelated
-            // elements, which were previously misidentified as catalog links.
-            const read=all.find(el=>visible(el)&&
-              /^(?:đọc tiếp|đọc từ đầu|tiếp tục đọc|đọc truyện)$/iu.test(label(el)));
+            const label=el=>((el.innerText||el.textContent||'')+'').replace(/\s+/g,' ').trim();
+            // Find the actual large "Đọc truyện" action by its visible text.
+            // Its aria-label/title may duplicate that text, so don't combine them.
+            const read=all.filter(el=>visible(el)&&
+              /^(?:đọc tiếp|đọc từ đầu|tiếp tục đọc|đọc truyện)$/iu.test(label(el)))
+              .sort((a,b)=>b.getBoundingClientRect().width-a.getBoundingClientRect().width)[0];
             let control=null;
             if(read){
               const r=read.getBoundingClientRect();
-              control=all.filter(el=>visible(el)&&el!==read).filter(el=>{
+              const cy=(r.top+r.bottom)/2;
+              const candidates=all.filter(el=>visible(el)&&el!==read).filter(el=>{
                 const b=el.getBoundingClientRect();
-                return b.right<=r.left+12 && r.left-b.right<180 &&
-                  Math.abs((b.top+b.bottom-r.top-r.bottom)/2)<48 &&
-                  b.width>=25 && b.width<130;
-              }).sort((a,b)=>b.getBoundingClientRect().right-a.getBoundingClientRect().right)[0]||null;
+                return b.right<=r.left+20 && r.left-b.right<170 &&
+                  Math.abs((b.top+b.bottom)/2-cy)<45 &&
+                  b.width>=24 && b.width<125 && b.height>=24;
+              }).sort((a,b)=>{
+                const ar=a.getBoundingClientRect(),br=b.getBoundingClientRect();
+                return br.right-ar.right || ar.width-br.width;
+              });
+              control=candidates[0]||null;
+              if(!control){
+                // The icon can be a DIV with a click listener instead of a BUTTON.
+                const point=document.elementFromPoint(Math.max(8,r.left-45),cy);
+                control=point?.closest('button,a,[role="button"],[tabindex]')||point;
+                if(control===read || control?.contains(read))control=null;
+              }
             }
             if(!control)control=all.find(el=>visible(el)&&
-              /(?:danh sách chương|xem danh sách|mục lục|toàn bộ chương|chapter list)/iu.test(label(el)) &&
+              /(?:danh sách chương|xem danh sách|mục lục|toàn bộ chương|chapter list)/iu.test(
+                [label(el),el.getAttribute('aria-label')||'',el.getAttribute('title')||''].join(' ')) &&
               label(el).length<100);
             if(control){
               window.__hbookCatalogExpanded=true;
               control.click();
-              return {links:[],rows:[],tabs:0,tabScan:0,expanded:true,textNodes};
+              return {links:[],rows:[],tabs:0,tabScan:0,expanded:true,
+                method:read?'left-of-read':'named-control',textNodes};
             }
           }
           if(modalVisible && tabList.length>1){
