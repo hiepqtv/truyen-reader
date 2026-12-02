@@ -232,7 +232,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var fetchedCoverURLs = Set<String>()
     private func fetchNovelCover(slug: String, urlString: String) {
         guard slug.count >= 3, slug.count < 200,
-              slug.range(of: "^(webtruyendich|truyendichai):[A-Za-z0-9-]+$", options: .regularExpression) != nil,
+              slug.range(of: "^(webtruyendich|truyendichai|lacatruyen):[A-Za-z0-9-]+$", options: .regularExpression) != nil,
               urlString.count < 2048, let url = URL(string: urlString),
               url.scheme == "https", url.user == nil, url.password == nil,
               let host = url.host, !host.isEmpty,
@@ -240,7 +240,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               fetchedCoverURLs.insert(slug + "|" + urlString).inserted else { return }
         var request = URLRequest(url: url)
         request.timeoutInterval = 12
-        if let scheme = URL(string: "https://" + (slug.hasPrefix("truyendichai:") ? "truyendichai.top" : "webtruyendich.com")) {
+        if let scheme = URL(string: "https://" + (slug.hasPrefix("truyendichai:") ? "truyendichai.top" :
+              (slug.hasPrefix("lacatruyen:") ? "www.lacatruyen.email" : "webtruyendich.com"))) {
             request.setValue(scheme.absoluteString + "/", forHTTPHeaderField: "Referer")
         }
         URLSession.shared.dataTask(with: request) { [weak self] bytes, response, error in
@@ -648,12 +649,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if message.name == "autoCover" {
             guard message.webView === chapterBrowser,
                   ["webtruyendich.com", "www.webtruyendich.com",
-                   "truyendichai.top", "www.truyendichai.top"].contains(message.frameInfo.securityOrigin.host),
+                   "truyendichai.top", "www.truyendichai.top",
+                   "lacatruyen.email", "www.lacatruyen.email"].contains(message.frameInfo.securityOrigin.host),
                   let payload = message.body as? [String: Any],
                   let slug = payload["novelSlug"] as? String,
                   let urlString = payload["coverUrl"] as? String else { return }
-            let source = ["truyendichai.top", "www.truyendichai.top"].contains(message.frameInfo.securityOrigin.host) ?
-                "truyendichai:" : "webtruyendich:"
+            let source = ["lacatruyen.email", "www.lacatruyen.email"].contains(message.frameInfo.securityOrigin.host) ?
+                "lacatruyen:" :
+                (["truyendichai.top", "www.truyendichai.top"].contains(message.frameInfo.securityOrigin.host) ?
+                 "truyendichai:" : "webtruyendich:")
             fetchNovelCover(slug: source + slug, urlString: urlString)
             return
         }
@@ -815,6 +819,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         const heading=chapterTitle();
         if(!heading)return;
         const body=readBody();
+        if(laca && /(?:đăng ký|mua|nâng cấp)\s+(?:gói\s+)?vip\s+để\s+đọc|(?:mở khóa|unlock)\s+(?:toàn bộ|chương|nội dung)|chỉ\s+(?:đọc|xem)\s+được\s+40%/iu.test(body))return;
         if(body.length<450)return;
         const fingerprint=location.href+'|'+body.length+'|'+body.slice(-80);
         if(fingerprint===sent)return;
