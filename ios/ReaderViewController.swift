@@ -524,11 +524,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         if ["lacatruyen.email", "www.lacatruyen.email", "lacatruyen.com", "www.lacatruyen.com"].contains(url.host ?? "") {
             let isStoryChapter = parts.count >= 3 && parts[0] == "story"
+            let isStandaloneChapter = parts.count == 2 && parts[0] == "chapter" &&
+                parts[1].range(of: #"^chuong-[0-9]+-[a-z0-9-]+$"#, options: .regularExpression) != nil
             let isReaderRoute = parts.count >= 3 &&
                 ["read", "reader", "chapter", "chapters", "chuong"].contains(parts[0])
             let queryChapter = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.contains(where: { ["chapter", "chap"].contains($0.name.lowercased()) }) ?? false
-            return isStoryChapter || isReaderRoute ||
+            return isStoryChapter || isReaderRoute || isStandaloneChapter ||
                 (parts.count == 2 && parts[0] == "story" && queryChapter)
         }
         return parts.count >= 3 && parts[1].allSatisfy(\.isNumber) &&
@@ -547,7 +549,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             guard parts.count >= 2,
                   ["story", "read", "reader", "chapter", "chapters", "chuong"].contains(parts[0]),
                   !parts[1].isEmpty else { return nil }
-            result.path = "/story/" + parts[1]
+            if parts[0] == "chapter" && parts.count == 2 {
+                // A real Lacatruyen chapter has a standalone, globally unique
+                // slug. Do not invent a /story/ URL from the chapter slug.
+                result.path = "/chapter/" + parts[1]
+            } else {
+                result.path = "/story/" + parts[1]
+            }
         } else {
             guard let slug = parts.first, slug.count > 1 else { return nil }
             result.path = "/" + slug
@@ -745,6 +753,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       if (!original&&!ai&&!laca) return;
       window.__trAutoCapture=true;
       const parts=location.pathname.split('/').filter(Boolean);
+      const standaloneLacaChapter=laca&&parts[0]==='chapter'&&parts.length===2&&/^chuong-\d+-[a-z0-9-]+$/i.test(parts[1]);
       const novelSlug=original ? parts[1] : laca ?
         (['story','read','reader','chapter','chapters','chuong'].includes(parts[0])?parts[1]:null) : parts[0];
       if (!novelSlug || (original&&parts[0]!=='truyen')) return;
@@ -755,6 +764,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           if(u.protocol!=='https:'||u.hostname!==host) return false;
           if(original) return u.pathname.startsWith('/truyen/'+novelSlug+'/');
           if(laca) {
+            if(standaloneLacaChapter && u.pathname===location.pathname)return true;
             return ['/story/','/read/','/reader/','/chapter/','/chapters/','/chuong/'].some(prefix=>
               u.pathname.startsWith(prefix+novelSlug+'/')) ||
               u.pathname==='/story/'+novelSlug && (u.searchParams.has('chapter')||u.searchParams.has('chap'));
@@ -766,6 +776,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if(!permitted(url)) return false;
         const p=new URL(url,location.href).pathname;
         return original ? /\/chuong-\d+/i.test(p) : laca ?
+          /^\/chapter\/chuong-\d+-[a-z0-9-]+$/i.test(p) ||
           /^\/(?:story|read|reader|chapter|chapters|chuong)\/[^/]+\/.+/i.test(p) ||
           (p==='/story/'+novelSlug && /(?:^|[?&])(?:chapter|chap)=/i.test(new URL(url,location.href).search)) :
           /^\/[^/]+\/\d+\/chuong-\d+/i.test(p);
@@ -808,9 +819,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         window.webkit.messageHandlers.autoCover.postMessage({novelSlug,coverUrl:url});
       }
       function sendCover(){
-        const landing=original?parts.length===2:laca?parts.length===2:parts.length===1;
+        const landing=original?parts.length===2:laca?parts[0]==='story'&&parts.length===2:parts.length===1;
         // Images on chapter pages can be unrelated artwork; prefer the novel catalog.
         if(landing){postCover(chooseCover(document,location.href));return}
+        if(laca&&standaloneLacaChapter)return;
         if(catalogCoverRequested)return;
         catalogCoverRequested=true;
         const root=original?'/truyen/'+novelSlug:laca?'/story/'+novelSlug:'/'+novelSlug;
@@ -821,6 +833,16 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           const doc=new DOMParser().parseFromString(html,'text/html');
           postCover(chooseCover(doc,new URL(root,location.origin).href,true));
         }).catch(()=>{catalogCoverRequested=false});
+      }
+      function lacaStoryURL(){
+        if(!laca)return null;
+        const a=[...document.querySelectorAll('a[href]')].find(a=>{
+          try {
+            const u=new URL(a.href,location.href);
+            return u.hostname===host&&/^\/story\/[a-z0-9-]+\/?$/i.test(u.pathname);
+          }catch{return false}
+        });
+        return a?.href||null;
       }
       function neighbor(direction){
         const pattern=direction>0 ? /chương\s*(tiếp|sau)|next\s*chapter|next/i :
@@ -935,7 +957,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         window.webkit.messageHandlers.autoChapter.postMessage({
           url:location.href,title:title.slice(0,180),
           bookTitle: ai?title.slice(0,180):'',
-          chapter:heading,body,readerVisible:laca,
+          chapter:heading,body,readerVisible:laca,bookURL:lacaStoryURL(),
           nextUrl:neighbor(1),prevUrl:neighbor(-1)
         });
       }
@@ -969,7 +991,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if(body.length>200000)return 'Chương quá dài để nhập';
         const packet={
           url:location.href,chapter:heading,title:document.title.slice(0,180),
-          bookTitle:'',body,readerVisible:true,
+          bookTitle:'',body,readerVisible:true,bookURL:lacaStoryURL(),
           nextUrl:neighbor(1),prevUrl:neighbor(-1)
         };
         window.webkit.messageHandlers.autoChapter.postMessage(packet);
