@@ -271,6 +271,43 @@ function importFromClipboardText(value){
 }
 function validChapterLink(link){try{const u=new URL(link);return sourceProfile(u.href)?.chapter?u.href:null}catch{return null}}
 function importChapterPacket(p){const u=new URL(p.url);const profile=sourceProfile(p.url);const pwaChapter=profile?.source==='lacatruyen'&&p.readerVisible===true&&/^Chương\s*\d+/iu.test(String(p.chapter||''));if(!profile||( !profile.chapter&&!pwaChapter))throw Error('Nguồn truyện không được hỗ trợ');if(typeof p.body!=='string'||p.body.trim().length<100||p.body.length>200000)throw Error('Nội dung chương không hợp lệ');const chapterBody=stripWebsiteFooter(p.body);const bookProfile=p.bookURL?sourceProfile(p.bookURL):null;const identity=bookProfile?.source==='lacatruyen'&&!bookProfile.chapter?novelSlugFromURL(p.bookURL):novelSlugFromURL(p.url);let b=books.find(x=>(novelSlugFromURL(x.bookURL||x.url)===identity)||(novelSlugFromURL(x.url)===identity));if(!b){b={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),title:p.bookTitle||p.title||novelNameFromURL(p.url),url:p.url,chapter:p.chapter||'Chương mới',body:chapterBody,bookURL:bookProfile?.source==='lacatruyen'&&!bookProfile.chapter?p.bookURL:null,position:0,chapterCache:{},nextUrl:validChapterLink(p.nextUrl),prevUrl:validChapterLink(p.prevUrl),coverUrl:validCoverUrl(p.coverUrl)};books.unshift(b)}else{if(p.bookTitle&&(b.title==='Truyện mới'||b.title===novelNameFromURL(b.url)))b.title=p.bookTitle;b.chapterCache=b.chapterCache||{};if(b.body&&b.url&&b.url!==p.url)b.chapterCache[b.url]={chapter:b.chapter,body:b.body,nextUrl:b.nextUrl||null,prevUrl:b.prevUrl||null};b.url=p.url;if(bookProfile?.source==='lacatruyen'&&!bookProfile.chapter)b.bookURL=p.bookURL;b.chapter=p.chapter||'Chương mới';b.body=chapterBody;b.position=0;b.nextUrl=validChapterLink(p.nextUrl);b.prevUrl=validChapterLink(p.prevUrl);b.coverUrl=validCoverUrl(p.coverUrl)||b.coverUrl||null}save();renderBooks();openBook(b.id)}
+// Batch imports must never change the book being read, its current page,
+// nor the original story record. They populate the existing chapter cache.
+window.hbookStoreChapterForBatch = function(p){
+  const source=sourceProfile(String(p?.url||''));
+  if(!source?.chapter || source.source!=='lacatruyen')return {ok:false,reason:'Invalid chapter URL'};
+  const profile=p.bookURL?sourceProfile(p.bookURL):null;
+  if(!profile || profile.source!=='lacatruyen' || profile.chapter)return {ok:false,reason:'Open the novel catalog before batch importing'};
+  const raw=String(p.body||'');
+  if(raw.length<450||raw.length>200000)return {ok:false,reason:'No readable chapter text'};
+  const cleaned=stripWebsiteFooter(raw);
+  const chapter=String(p.chapter||'').trim();
+  if(!/^Chương\s*\d+/iu.test(chapter))return {ok:false,reason:'Missing chapter title'};
+  const key=novelSlugFromURL(p.bookURL);
+  let b=books.find(x=>novelSlugFromURL(x.bookURL||x.url)===key);
+  const existed=!!b;
+  if(!b){
+    b={id:crypto.randomUUID?.()||String(Date.now()),title:p.bookTitle||novelNameFromURL(p.bookURL),
+      url:p.url,bookURL:p.bookURL,chapter,body:cleaned,position:0,
+      chapterCache:{},nextUrl:validChapterLink(p.nextUrl),prevUrl:validChapterLink(p.prevUrl)};
+  }
+  const cache=b.chapterCache||{};
+  const record={chapter,body:cleaned,nextUrl:validChapterLink(p.nextUrl),prevUrl:validChapterLink(p.prevUrl)};
+  const previous=cache[p.url];
+  if(previous?.body===cleaned)return {ok:true,skipped:true};
+  // Preserve the active chapter and page; a corrected copy of the active
+  // chapter may be stored in cache without touching the reader's position.
+  const candidate={...b,chapterCache:{...cache,[p.url]:record}};
+  const target=existed?books.map(x=>x===b?candidate:x):[candidate,...books];
+  const serialized=JSON.stringify(target);
+  if(new TextEncoder().encode(serialized).length>11_500_000)
+    return {ok:false,reason:'Library is full; keep the chapters already saved'};
+  books=target;
+  save();
+  if($('library')&&!$('library').classList.contains('hidden'))renderBooks();
+  return {ok:true,skipped:false};
+};
+
 // Native Vibook receives chapter text directly through the local WKWebView.
 // Keep existing validation, caching, positions and dictionary behavior.
 window.vibookImportChapter = function(packet){ importChapterPacket(packet); return true; };
