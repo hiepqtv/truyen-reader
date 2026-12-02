@@ -241,7 +241,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         var request = URLRequest(url: url)
         request.timeoutInterval = 12
         if let scheme = URL(string: "https://" + (slug.hasPrefix("truyendichai:") ? "truyendichai.top" :
-              (slug.hasPrefix("lacatruyen:") ? "www.lacatruyen.email" : "webtruyendich.com"))) {
+              (slug.hasPrefix("lacatruyen:") ? "lacatruyen.space" : "webtruyendich.com"))) {
             request.setValue(scheme.absoluteString + "/", forHTTPHeaderField: "Referer")
         }
         URLSession.shared.dataTask(with: request) { [weak self] bytes, response, error in
@@ -551,11 +551,18 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
     // Site-specific URL routing. Extend here and in captureScript for each
     // additional source. Only these explicit HTTPS hosts may import chapters.
+    private func isLacatruyenHost(_ host: String?) -> Bool {
+        guard let host = host?.lowercased() else { return false }
+        // Future TLDs work when the user pastes a matching HTTPS story link.
+        // Match the complete host, never a lookalike subdomain.
+        return host.range(of: #"^(?:www\.)?lacatruyen\.[a-z]{2,15}$"#,
+                          options: [.regularExpression, .caseInsensitive]) != nil
+    }
     private func isSupportedSource(_ url: URL) -> Bool {
         guard url.scheme == "https" else { return false }
         return ["webtruyendich.com", "www.webtruyendich.com",
                 "truyendichai.top", "www.truyendichai.top",
-                "lacatruyen.email", "www.lacatruyen.email", "lacatruyen.com", "www.lacatruyen.com"].contains(url.host ?? "")
+                ].contains(url.host ?? "") || isLacatruyenHost(url.host)
     }
     private func isChapterURL(_ url: URL) -> Bool {
         guard isSupportedSource(url) else { return false }
@@ -564,7 +571,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             return parts.count >= 4 && parts[0] == "truyen" &&
                 url.path.range(of: "/chuong-[0-9]+", options: .regularExpression) != nil
         }
-        if ["lacatruyen.email", "www.lacatruyen.email", "lacatruyen.com", "www.lacatruyen.com"].contains(url.host ?? "") {
+        if isLacatruyenHost(url.host) {
             let isStoryChapter = parts.count >= 3 && parts[0] == "story"
             let isStandaloneChapter = parts.count == 2 && parts[0] == "chapter" &&
                 parts[1].range(of: #"^chuong-[0-9]+-[a-z0-9-]+$"#, options: .regularExpression) != nil
@@ -587,7 +594,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if ["webtruyendich.com", "www.webtruyendich.com"].contains(chapterURL.host ?? "") {
             guard parts.count >= 2, parts[0] == "truyen", !parts[1].isEmpty else { return nil }
             result.path = "/truyen/" + parts[1]
-        } else if ["lacatruyen.email", "www.lacatruyen.email", "lacatruyen.com", "www.lacatruyen.com"].contains(chapterURL.host ?? "") {
+        } else if isLacatruyenHost(chapterURL.host) {
             guard parts.count >= 2,
                   ["story", "read", "reader", "chapter", "chapters", "chuong"].contains(parts[0]),
                   !parts[1].isEmpty else { return nil }
@@ -618,8 +625,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         chapterSearchButton.isHidden = !supportsNumberJump
         sourceLabel.text = "Danh sách chương"
         // A pasted Lacatruyen story URL initiates chapter-list discovery.
-        batchAwaitingCatalog = ["lacatruyen.email", "www.lacatruyen.email",
-            "lacatruyen.com", "www.lacatruyen.com"].contains(root.host ?? "")
+        batchAwaitingCatalog = isLacatruyenHost(root.host)
         batchDiscoveryAttempts = 0
         batchDiscoveryStableRounds = 0
         batchFoundLinks.removeAll()
@@ -698,7 +704,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             return
         }
         guard let url = chapterBrowser.url,
-              ["lacatruyen.email", "www.lacatruyen.email", "lacatruyen.com", "www.lacatruyen.com"].contains(url.host ?? "") else {
+              isLacatruyenHost(url.host) else {
             sourceLabel.text = "Chỉ hỗ trợ tải Lacatruyen"
             return
         }
@@ -1009,7 +1015,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
     @objc private func captureCurrentLacatruyenChapter() {
         guard let url = chapterBrowser.url, isSupportedSource(url),
-              ["lacatruyen.email", "www.lacatruyen.email", "lacatruyen.com", "www.lacatruyen.com"].contains(url.host ?? "") else {
+              isLacatruyenHost(url.host) else {
             sourceLabel.text = "Nút Đọc chỉ hỗ trợ Lacatruyen"
             return
         }
@@ -1072,8 +1078,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             guard message.webView === chapterBrowser, batchActive,
                   let packet = message.body as? [String: Any],
                   let host = chapterBrowser.url?.host,
-                  ["lacatruyen.email", "www.lacatruyen.email",
-                   "lacatruyen.com", "www.lacatruyen.com"].contains(host) else { return }
+                  isLacatruyenHost(host) else { return }
             let number = batchRowMode && batchIndex < batchChapterNumbers.count ?
                 batchChapterNumbers[batchIndex] : batchIndex + 1
             let count = packet["characters"] as? Int ?? 0
@@ -1085,13 +1090,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         if message.name == "autoCover" {
             guard message.webView === chapterBrowser,
-                  ["webtruyendich.com", "www.webtruyendich.com",
-                   "truyendichai.top", "www.truyendichai.top",
-                   "lacatruyen.email", "www.lacatruyen.email", "lacatruyen.com", "www.lacatruyen.com"].contains(message.frameInfo.securityOrigin.host),
+                  (["webtruyendich.com", "www.webtruyendich.com",
+                   "truyendichai.top", "www.truyendichai.top"].contains(message.frameInfo.securityOrigin.host) ||
+                   isLacatruyenHost(message.frameInfo.securityOrigin.host)),
                   let payload = message.body as? [String: Any],
                   let slug = payload["novelSlug"] as? String,
                   let urlString = payload["coverUrl"] as? String else { return }
-            let source = ["lacatruyen.email", "www.lacatruyen.email", "lacatruyen.com", "www.lacatruyen.com"].contains(message.frameInfo.securityOrigin.host) ?
+            let source = isLacatruyenHost(message.frameInfo.securityOrigin.host) ?
                 "lacatruyen:" :
                 (["truyendichai.top", "www.truyendichai.top"].contains(message.frameInfo.securityOrigin.host) ?
                  "truyendichai:" : "webtruyendich:")
@@ -1122,7 +1127,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               url.host == message.frameInfo.securityOrigin.host else { return }
         // Catalog discovery must not accidentally import a teaser paragraph.
         if batchAwaitingCatalog { return }
-        let lacaHost = ["lacatruyen.email", "www.lacatruyen.email", "lacatruyen.com", "www.lacatruyen.com"].contains(url.host ?? "")
+        let lacaHost = isLacatruyenHost(url.host)
         let visiblePwaChapter = lacaHost && (packet["readerVisible"] as? Bool == true) &&
             (packet["chapter"] as? String)?.range(of: #"^Chương\s*\d+"#, options: .regularExpression) != nil &&
             catalogRoot(from: url) != nil
@@ -1163,7 +1168,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       const host=location.hostname.toLowerCase();
       const original=['webtruyendich.com','www.webtruyendich.com'].includes(host);
       const ai=['truyendichai.top','www.truyendichai.top'].includes(host);
-      const laca=['lacatruyen.email','www.lacatruyen.email','lacatruyen.com','www.lacatruyen.com'].includes(host);
+      const laca=/^(?:www\.)?lacatruyen\.[a-z]{2,15}$/i.test(host);
       if (!original&&!ai&&!laca) return;
       window.__trAutoCapture=true;
       const parts=location.pathname.split('/').filter(Boolean);
@@ -1620,7 +1625,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               let source = URL(string: original) else { return }
         // PWA Lacatruyen may render the selected chapter directly on the
         // /story/<slug> page. Accept only native-validated visible chapter packets.
-        let lacaPwa = ["lacatruyen.email", "www.lacatruyen.email", "lacatruyen.com", "www.lacatruyen.com"].contains(source.host ?? "") &&
+        let lacaPwa = isLacatruyenHost(source.host) &&
             (packet["readerVisible"] as? Bool == true) &&
             (packet["chapter"] as? String)?.range(of: #"^Chương\s*\d+"#, options: .regularExpression) != nil &&
             catalogRoot(from: source) != nil
