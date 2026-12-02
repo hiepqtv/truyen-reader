@@ -884,11 +884,16 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             (packet["chapter"] as? String)?.range(of: #"^Chương\s*\d+"#, options: .regularExpression) != nil &&
             catalogRoot(from: url) != nil
         guard isChapterURL(url) || visiblePwaChapter else { return }
-        guard (pendingSourceURL != nil || (lacaHost && browsingCatalog && visiblePwaChapter)),
+        // Batch visits do not use pendingSourceURL: accept only the exact
+        // URL currently scheduled by the one-tap chapter downloader.
+        let expectedBatchChapter = batchActive && batchIndex < batchChapterURLs.count &&
+            batchChapterURLs[batchIndex] == url
+        guard (expectedBatchChapter || pendingSourceURL != nil ||
+               (lacaHost && browsingCatalog && visiblePwaChapter)),
               chapterBrowser.url?.host == url.host,
               (lacaHost || chapterBrowser.url == url) else { return }
         if batchActive {
-            storeFreeChapter(packet, chapterURL: url)
+            if expectedBatchChapter { storeFreeChapter(packet, chapterURL: url) }
             return
         }
         let fingerprint = urlText + "|" + String(body.count) + "|" + String(body.suffix(80))
