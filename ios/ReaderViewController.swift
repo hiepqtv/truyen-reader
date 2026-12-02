@@ -876,6 +876,79 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         return '';
       }
+      function vietnameseScore(text){
+        const words=(String(text||'').toLocaleLowerCase('vi').match(/[\p{L}\p{M}]+/gu)||[]);
+        if(words.length<25)return 0;
+        const common=new Set(('là có không một của cho với trong trên dưới người và đã được cũng như khi thì lại '+
+          'này kia đó những các hắn ta ngươi cô anh họ bọn vào ra đi đến từ để sẽ vẫn còn '+
+          'chỉ phải làm thấy biết nói hỏi đáp rằng nhưng đang vì rất hơn thật thế sao gì nào '+
+          'đầu tay mắt mặt chân cơ giáp trạm tàu kiếm sắt thép chương lúc sau trước').split(/\s+/));
+        return words.filter(w=>common.has(w)).length/words.length;
+      }
+      function visibleVisualText(root){
+        // Some sites shuffle DOM character order while CSS restores what readers see.
+        // Reconstruct only the visible glyphs from their actual on-screen geometry.
+        const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+        const pieces=[];const range=document.createRange();
+        let node;
+        while((node=walker.nextNode())&&pieces.length<45000){
+          if(!node.textContent?.trim())continue;
+          const parent=node.parentElement;
+          if(!parent||parent.closest('script,style,nav,header,footer,aside,form,[hidden],[aria-hidden="true"]'))continue;
+          const css=getComputedStyle(parent);
+          if(css.display==='none'||css.visibility==='hidden'||Number(css.opacity)===0)continue;
+          range.selectNodeContents(node);
+          const rects=Array.from(range.getClientRects()).filter(r=>r.width>0.1&&r.height>0.1);
+          if(!rects.length)continue;
+          const value=node.textContent||'';
+          // Split visual line fragments at grapheme boundaries when necessary.
+          // Most shuffled chapters use one glyph per absolutely-positioned span.
+          if(rects.length===1){
+            const r=rects[0];pieces.push({top:r.top,left:r.left,right:r.right,txt:value,size:parseFloat(css.fontSize)||20});
+          }else if(value.length<=180 && pieces.length<40000){
+            const chars=typeof Intl?.Segmenter==='function'?
+              Array.from(new Intl.Segmenter('vi',{granularity:'grapheme'}).segment(value),x=>x.segment):
+              Array.from(value);
+            let offset=0;
+            for(const ch of chars){
+              range.setStart(node,offset);range.setEnd(node,offset+ch.length);
+              offset+=ch.length;
+              const r=range.getBoundingClientRect();
+              if(r.width>0.1&&r.height>0.1)pieces.push({top:r.top,left:r.left,right:r.right,txt:ch,size:parseFloat(css.fontSize)||20});
+            }
+          }
+        }
+        range.detach?.();
+        if(pieces.length<50||pieces.length>=45000)return '';
+        pieces.sort((a,b)=>a.top-b.top||a.left-b.left);
+        const lines=[];
+        for(const piece of pieces){
+          const last=lines[lines.length-1];
+          const tol=Math.max(3,piece.size*.32);
+          if(last && Math.abs(piece.top-last.top)<=tol)last.items.push(piece);
+          else lines.push({top:piece.top,items:[piece]});
+        }
+        const output=[];
+        for(const line of lines){
+          const items=line.items.sort((a,b)=>a.left-b.left);
+          let text='',prev=null;
+          for(const p of items){
+            const gap=prev?p.left-prev.right:0;
+            if(prev && gap>Math.max(3.5,Math.min(prev.size,p.size)*.20) &&
+               !/\s$/.test(text) && !/^\s/.test(p.txt))text+=' ';
+            text+=p.txt;
+            prev=p;
+          }
+          if(text.trim())output.push(text.trim());
+        }
+        return output.join('\n').trim();
+      }
+      function bestVisibleText(root,raw){
+        if(vietnameseScore(raw)>=.18)return raw;
+        const visual=visibleVisualText(root);
+        if(visual.length<450)return raw;
+        return vietnameseScore(visual)>vietnameseScore(raw)+.065?visual:raw;
+      }
       function readBody(){
         // For a paywalled provider, capture only paragraphs the signed-in
         // browser visibly renders. Never inspect hidden/locked content.
@@ -903,7 +976,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                   getComputedStyle(p).visibility!=='hidden')
                 .map(p=>(p.innerText||'').trim()).filter(Boolean);
               // innerText excludes CSS-hidden content; textContent may include locked paragraphs.
-              const candidate=(paragraphs.length>=3?paragraphs.join('\n\n'):(root.innerText||'')).trim();
+              const raw=(paragraphs.length>=3?paragraphs.join('\n\n'):(root.innerText||'')).trim();
+              const candidate=bestVisibleText(root,raw);
               if(candidate.length<450||candidate.length>200000)continue;
               const navigationalLinks=root.querySelectorAll('a[href]').length;
               const lines=candidate.split(/\n+/).map(t=>t.trim()).filter(Boolean);
@@ -941,6 +1015,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if(!heading)return;
         const body=readBody();
         if(body.length<450)return;
+        if(laca && vietnameseScore(body)<.12)return;
         // A Lacatruyen SPA can display a chapter without changing the
         // /story/<slug> location. Signal this only with visible prose + title.
         const pwaReader=laca&&!urlIsChapter&&
@@ -988,6 +1063,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         if(!heading)return 'Chưa tìm thấy tên chương đang đọc';
         if(body.length<450)return 'Chưa tìm thấy phần chữ chương (ít nhất 450 ký tự)';
+        if(vietnameseScore(body)<.12)return 'Trang đang xáo trộn ký tự; chưa thể lấy bản chữ đúng. Có thể tiếp tục đọc trực tiếp trên web.';
         if(body.length>200000)return 'Chương quá dài để nhập';
         const packet={
           url:location.href,chapter:heading,title:document.title.slice(0,180),
