@@ -35,6 +35,15 @@ test('Lacatruyen story URL is accepted for persistent in-app browser',()=>{
   const ch=sourceProfile(p.root+'/chapter/1');
   assert.equal(ch.chapter,true);
 });
+test('Lacatruyen PWA reader and chapter-query URLs stay in the same library',()=>{
+  const root='https://www.lacatruyen.email/story/co-giap-vo-than-bat-dau-tu-hanh-tinh-mo';
+  const route='https://www.lacatruyen.email/read/co-giap-vo-than-bat-dau-tu-hanh-tinh-mo/1';
+  const query=root+'?chapter=1';
+  assert.equal(sourceProfile(route).chapter,true);
+  assert.equal(sourceProfile(query).chapter,true);
+  assert.equal(novelSlugFromURL(root),novelSlugFromURL(route));
+  assert.equal(novelSlugFromURL(root),novelSlugFromURL(query));
+});
 test('Lacatruyen URLs must stay on approved HTTPS origin',()=>{
   assert.equal(sourceProfile('https://example.org/story/co-giap-vo-than'),null);
   assert.equal(sourceProfile('http://lacatruyen.email/story/co-giap-vo-than'),null);
