@@ -769,7 +769,41 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let js = #"""
         (() => {
           const origin=location.origin,normalized=new Map();
-          function toChapterURL(href) {
+          const visible=el=>{
+            if(!el||!el.getClientRects().length)return false;
+            const style=getComputedStyle(el);
+            return style.display!=='none'&&style.visibility!=='hidden';
+          };
+          const rows=new Set();
+          const tabs=new Map();
+          let textNodes=0;
+          const chapter=/^\s*Chương\s*(\d+)\s*(?:[-–—:.]|\b)/iu;
+          function addChapter(text){
+            const value=(text||'').replace(/\s+/g,' ').trim();
+            if(!value||value.length>220)return;
+            const m=value.match(chapter);
+            if(m){
+              const n=Number(m[1]);
+              if(n>=1&&n<=100000)rows.add(n);
+            }
+          }
+          // React chapters are often plain text inside SPAN elements, not
+          // anchors. Read actual visible text nodes instead of guessing URLs.
+          const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+          let node;
+          while((node=walker.nextNode()) && textNodes<12000){
+            textNodes++;
+            const el=node.parentElement;
+            if(!el||el.closest('script,style,template,[hidden],[aria-hidden="true"]')||!visible(el))continue;
+            const text=(node.textContent||'').trim();
+            addChapter(text);
+            const tab=text.match(/^(\d+)\s*[-–]\s*(\d+)$/);
+            if(tab&&Number(tab[1])<=Number(tab[2])&&Number(tab[2])-Number(tab[1])<=100){
+              const holder=el.closest('button,a,[role="tab"],[role="button"]')||el;
+              if(visible(holder))tabs.set(tab[1]+'-'+tab[2],holder);
+            }
+          }
+          function toChapterURL(href){
             if(!href)return;
             let u;try{u=new URL(href,location.href)}catch{return}
             if(u.origin!==origin)return;
@@ -778,78 +812,51 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             const number=Number(m[1]);
             if(!Number.isSafeInteger(number)||number<1)return;
             normalized.set(u.href,{url:u.href,number});
+            rows.add(number);
           }
-          // React/PWA menus can use data-url or data-href instead of <a href>.
           for(const el of document.querySelectorAll('a[href],[data-href],[data-url],[data-to]')){
-            toChapterURL(el.getAttribute('href'));
-            toChapterURL(el.getAttribute('data-href'));
-            toChapterURL(el.getAttribute('data-url'));
-            toChapterURL(el.getAttribute('data-to'));
+            for(const attr of ['href','data-href','data-url','data-to'])toChapterURL(el.getAttribute(attr));
           }
           const entries=[...normalized.values()].sort((a,b)=>a.number-b.number);
-          const visible=el=>!!el.getClientRects().length &&
-            getComputedStyle(el).visibility!=='hidden';
-          if(entries.length<2 && !window.__hbookCatalogExpanded){
-            const candidates=[...document.querySelectorAll('a,button,[role="button"],[aria-label],[title]')];
+          const tabList=[...tabs.entries()].sort((a,b)=>Number(a[0].split('-')[0])-Number(b[0].split('-')[0]));
+          // If rows are already visible, the chapter modal IS open. Do not
+          // click the heading "Danh sách chương" as though it were a button.
+          if(!rows.size && !window.__hbookCatalogExpanded){
+            const all=[...document.querySelectorAll('button,a,[role="button"],[aria-label],[title]')];
             const label=el=>[el.innerText,el.getAttribute('aria-label'),el.getAttribute('title')]
               .filter(Boolean).join(' ').trim();
-            // Prefer an explicitly named table of contents control.
-            let control=candidates.find(el=>visible(el) &&
-              /(?:danh sách chương|xem danh sách|mục lục|toàn bộ chương|xem thêm chương|chapter list|chapters)/iu.test(label(el)) &&
-              label(el).length<120);
+            let control=all.find(el=>visible(el)&&
+              /(?:danh sách chương|xem danh sách|mục lục|toàn bộ chương|chapter list)/iu.test(label(el)) &&
+              label(el).length<100);
             if(!control){
-              // Lacatruyen places an unlabeled "list" icon immediately LEFT
-              // of the "Đọc tiếp" button in the book action bar.
-              const read=candidates.find(el=>visible(el) &&
-                /^(?:đọc tiếp|đọc từ đầu|tiếp tục đọc)$/iu.test(label(el)));
+              const read=all.find(el=>visible(el)&&
+                /^(?:đọc tiếp|đọc từ đầu|tiếp tục đọc|đọc truyện)$/iu.test(label(el)));
               if(read){
-                let row=read.parentElement;
-                for(let depth=0;depth<3 && row;depth++,row=row.parentElement){
-                  const siblings=[...row.querySelectorAll('button,a,[role="button"]')]
-                    .filter(el=>visible(el) && el!==read);
-                  const readBox=read.getBoundingClientRect();
-                  const left=siblings.filter(el=>{
-                    const r=el.getBoundingClientRect();
-                    return r.right<=readBox.left+12 &&
-                      Math.abs((r.top+r.bottom)/2-(readBox.top+readBox.bottom)/2)<55 &&
-                      r.width>=24 && r.width<130;
-                  }).sort((a,b)=>b.getBoundingClientRect().right-a.getBoundingClientRect().right);
-                  if(left.length){control=left[0];break}
-                }
+                const r=read.getBoundingClientRect();
+                control=all.filter(el=>visible(el)&&el!==read).filter(el=>{
+                  const b=el.getBoundingClientRect();
+                  return b.right<=r.left+12 && r.left-b.right<150 &&
+                    Math.abs((b.top+b.bottom-r.top-r.bottom)/2)<45;
+                }).sort((a,b)=>b.getBoundingClientRect().right-a.getBoundingClientRect().right)[0];
               }
             }
             if(control){
               window.__hbookCatalogExpanded=true;
               control.click();
-              return {links:[],expanded:true,at:location.href};
+              return {links:[],rows:[],tabs:0,tabScan:0,expanded:true,textNodes};
             }
           }
-          // Lacatruyen's modal renders React chapter rows without href.
-          // Collect visible chapter numbers; a row will be clicked by Hbook
-          // later, rather than fabricating a URL.
-          const rows=new Set();
-          const labels=[...document.querySelectorAll('button,a,div,li,[role="button"]')];
-          for(const el of labels){
-            if(!visible(el))continue;
-            const txt=(el.innerText||'').trim();
-            if(txt.length<12||txt.length>165)continue;
-            const m=txt.match(/^Chương\s*(\d+)\s*[-–:]/iu);
-            if(m && Number(m[1])>=1 && Number(m[1])<=100000)rows.add(Number(m[1]));
-          }
-          const tabs=labels.filter(el=>visible(el)&&/^\d+\s*[-–]\s*\d+$/.test((el.innerText||'').trim()));
-          if(rows.size && tabs.length>1){
+          if(rows.size && tabList.length>1){
             const index=window.__hbookTabScanIndex||0;
-            // Visit each visible 50-chapter tab, storing rows between scans.
-            if(index<tabs.length){
+            if(index<tabList.length){
               window.__hbookTabScanIndex=index+1;
-              tabs[index].click();
+              // Snapshot current tab BEFORE moving to next tab.
+              tabList[index][1].click();
             }
-          }else if(entries.length && !window.__hbookCatalogScrolled){
-            window.__hbookCatalogScrolled=true;
-            window.scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'});
           }
-          return {links:entries.map(x=>x.url),rows:[...rows],tabs:tabs.length,
-            tabScan:window.__hbookTabScanIndex||0,at:location.href};
+          return {links:entries.map(x=>x.url),rows:[...rows],tabs:tabList.length,
+            tabScan:window.__hbookTabScanIndex||0,textNodes,
+            at:location.pathname};
         })()
         """#
         chapterBrowser.evaluateJavaScript(js) { [weak self] result, error in
@@ -894,11 +901,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             if attempt >= 8 {
                 self.batchAwaitingCatalog = false
                 self.batchButton.setTitle("Tải miễn phí", for: .normal)
-                self.batchStatusLabel.text = "Chỉ tìm thấy \(max(urls.count,self.batchFoundRows.count)) chương · Chưa tải"
+                self.batchStatusLabel.text = "Chưa tải · URL \(urls.count) · Dòng \(self.batchFoundRows.count) · Tab \(scanned)/\(tabs)"
                 self.sourceLabel.text = error == nil ? "Chưa đọc được danh sách chương" : "Lỗi truy cập danh sách"
                 return
             }
-            self.batchStatusLabel.text = "Đang quét danh sách · Lần \(attempt)/8 · \(urls.count) chương"
+            self.batchStatusLabel.text = "Quét \(attempt)/8 · URL \(urls.count) · Dòng \(self.batchFoundRows.count) · Tab \(scanned)/\(tabs)"
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
                 guard let self = self, self.batchAwaitingCatalog else { return }
                 self.discoverFreeChapterLinks()
