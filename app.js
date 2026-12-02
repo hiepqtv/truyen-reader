@@ -271,7 +271,7 @@ function stripWebsiteFooter(value){
   // Only remove a site notice at the very end; never cut ordinary story text.
   const lines=text.split(/\n+/);
   let cut=-1;
-  const notice=/^kh[oô]ng t[iì]m th[aấ]y ch[ươ]ơng n[aà]o kh[ơớ]p v[ơớ]i t[ừư] kh[oó]a[.!]?$/iu;
+  const notice=/^không tìm thấy chương nào khớp với từ khóa\b/iu;
   for(let i=Math.max(0,lines.length-9);i<lines.length;i++){
     if(!notice.test(lines[i].trim()))continue;
     const tail=lines.slice(i+1).join(' ').toLocaleLowerCase('vi');
