@@ -404,7 +404,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         controller.add(self, name: "autoCover")
         controller.addUserScript(WKUserScript(source: Self.captureScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
+        // Persistent site cookies retain the user's VIP login where supported.
+        // Hbook does not save passwords or copy authentication tokens.
+        config.websiteDataStore = WKWebsiteDataStore.default()
         config.userContentController = controller
         let panel = UIView()
         panel.backgroundColor = .black
@@ -500,7 +502,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private func isSupportedSource(_ url: URL) -> Bool {
         guard url.scheme == "https" else { return false }
         return ["webtruyendich.com", "www.webtruyendich.com",
-                "truyendichai.top", "www.truyendichai.top"].contains(url.host ?? "")
+                "truyendichai.top", "www.truyendichai.top",
+                "lacatruyen.email", "www.lacatruyen.email"].contains(url.host ?? "")
     }
     private func isChapterURL(_ url: URL) -> Bool {
         guard isSupportedSource(url) else { return false }
@@ -508,6 +511,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if ["webtruyendich.com", "www.webtruyendich.com"].contains(url.host ?? "") {
             return parts.count >= 4 && parts[0] == "truyen" &&
                 url.path.range(of: "/chuong-[0-9]+", options: .regularExpression) != nil
+        }
+        if ["lacatruyen.email", "www.lacatruyen.email"].contains(url.host ?? "") {
+            return parts.count >= 4 && parts[0] == "story" &&
+                ["chapter", "chuong", "read"].contains(parts[2].lowercased())
         }
         return parts.count >= 3 && parts[1].allSatisfy(\.isNumber) &&
             parts[2].range(of: "^chuong-[0-9]+", options: .regularExpression) != nil
@@ -521,6 +528,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if ["webtruyendich.com", "www.webtruyendich.com"].contains(chapterURL.host ?? "") {
             guard parts.count >= 2, parts[0] == "truyen", !parts[1].isEmpty else { return nil }
             result.path = "/truyen/" + parts[1]
+        } else if ["lacatruyen.email", "www.lacatruyen.email"].contains(chapterURL.host ?? "") {
+            guard parts.count >= 2, parts[0] == "story", !parts[1].isEmpty else { return nil }
+            result.path = "/story/" + parts[1]
         } else {
             guard let slug = parts.first, slug.count > 1 else { return nil }
             result.path = "/" + slug
@@ -871,7 +881,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                  for navigationAction: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = navigationAction.request.url, isSupportedSource(url) {
-            openSource(url)
+            if webView === chapterBrowser {
+                chapterBrowser.load(URLRequest(url: url))
+            } else {
+                openSource(url)
+            }
         }
         return nil
     }
