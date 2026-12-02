@@ -452,6 +452,12 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         close.translatesAutoresizingMaskIntoConstraints = false
         close.addTarget(self, action: #selector(closeSource), for: .touchUpInside)
         toolbar.addSubview(close)
+        let readNow = UIButton(type: .system)
+        readNow.setTitle("Đọc", for: .normal)
+        readNow.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
+        readNow.translatesAutoresizingMaskIntoConstraints = false
+        readNow.addTarget(self, action: #selector(captureCurrentLacatruyenChapter), for: .touchUpInside)
+        toolbar.addSubview(readNow)
         let chapterField = UITextField()
         chapterField.placeholder = "Số chương"
         chapterField.keyboardType = .numberPad
@@ -485,7 +491,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             chapterField.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
             chapterField.widthAnchor.constraint(equalToConstant: 85),
             chapterField.heightAnchor.constraint(equalToConstant: 32),
-            jump.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -2),
+            jump.trailingAnchor.constraint(equalTo: readNow.leadingAnchor, constant: -2),
+            readNow.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -6),
+            readNow.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
+            readNow.widthAnchor.constraint(equalToConstant: 42),
             jump.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
             jump.widthAnchor.constraint(equalToConstant: 34),
             title.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
@@ -613,6 +622,24 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
     }
 
+    @objc private func captureCurrentLacatruyenChapter() {
+        guard let url = chapterBrowser.url, isSupportedSource(url),
+              ["lacatruyen.email", "www.lacatruyen.email"].contains(url.host ?? "") else {
+            sourceLabel.text = "Nút Đọc chỉ hỗ trợ Lacatruyen"
+            return
+        }
+        sourceLabel.text = "Đang lấy chữ trên trang..."
+        // User-triggered capture works even when the PWA changes chapters
+        // without a URL navigation or a reload.
+        chapterBrowser.evaluateJavaScript("window.__hbookCaptureNow?.()") { [weak self] result, error in
+            guard let self = self else { return }
+            if let message = result as? String, !message.isEmpty {
+                self.sourceLabel.text = message
+            } else if error != nil || result == nil {
+                self.sourceLabel.text = "Chưa nhận diện được chương · Thử lại"
+            }
+        }
+    }
     @objc private func closeSource() {
         pendingSourceURL = nil
         browsingCatalog = false
