@@ -422,6 +422,12 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         controller.add(self, name: "autoChapter")
         controller.add(self, name: "autoCover")
         controller.add(self, name: "chapterProbe")
+        for host in trustedLacatruyenHosts {
+            guard let encoded = try? JSONSerialization.data(withJSONObject: host),
+                  let literal = String(data: encoded, encoding: .utf8) else { continue }
+            let source = "window.__hbookTrustedLacaHosts=window.__hbookTrustedLacaHosts||[];window.__hbookTrustedLacaHosts.push(" + literal + ");"
+            controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         controller.addUserScript(WKUserScript(source: Self.captureScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let config = WKWebViewConfiguration()
         // Persistent site cookies retain the user's VIP login where supported.
@@ -551,12 +557,45 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
     // Site-specific URL routing. Extend here and in captureScript for each
     // additional source. Only these explicit HTTPS hosts may import chapters.
+    private static let trustedLacatruyenKey = "HbookTrustedLacatruyenDomains"
+    private var trustedLacatruyenHosts: [String] {
+        UserDefaults.standard.stringArray(forKey: Self.trustedLacatruyenKey) ?? []
+    }
+    private func installLacatruyenTrustScript(_ host: String) {
+        guard let encoded = try? JSONSerialization.data(withJSONObject: host),
+              let literal = String(data: encoded, encoding: .utf8) else { return }
+        let source = "window.__hbookTrustedLacaHosts=window.__hbookTrustedLacaHosts||[];window.__hbookTrustedLacaHosts.push(" + literal + ");"
+        chapterBrowser.configuration.userContentController.addUserScript(
+            WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+    private func registerTrustedLacatruyenHost(_ host: String, sourceURL: URL) {
+        let validDomain = host.range(of: #"^(?:[a-z0-9-]{1,63}\.)+[a-z]{2,24}$"#,
+                                     options: [.regularExpression, .caseInsensitive]) != nil
+        guard validDomain, sourceURL.scheme == "https",
+              sourceURL.host == host, sourceURL.user == nil, sourceURL.password == nil,
+              sourceURL.port == nil else { return }
+        let parts = sourceURL.pathComponents.filter { $0 != "/" }
+        guard parts.count >= 2 else { return }
+        let validStory = parts[0] == "story" &&
+            parts[1].range(of: #"^[a-z0-9-]{3,180}$"#, options: .regularExpression) != nil
+        let validChapter = parts[0] == "chapter" &&
+            parts[1].range(of: #"^chuong-\d+-[a-z0-9-]+$"#, options: .regularExpression) != nil
+        guard validStory || validChapter else { return }
+        var trusted = trustedLacatruyenHosts
+        if !trusted.contains(host) {
+            trusted.append(host)
+            UserDefaults.standard.set(Array(trusted.suffix(25)), forKey: Self.trustedLacatruyenKey)
+            installLacatruyenTrustScript(host)
+        }
+        openSource(sourceURL)
+    }
     private func isLacatruyenHost(_ host: String?) -> Bool {
         guard let host = host?.lowercased() else { return false }
         // Future TLDs work when the user pastes a matching HTTPS story link.
         // Match the complete host, never a lookalike subdomain.
         return host.range(of: #"^(?:www\.)?lacatruyen\.[a-z]{2,15}$"#,
-                          options: [.regularExpression, .caseInsensitive]) != nil
+                          options: [.regularExpression, .caseInsensitive]) != nil ||
+            trustedLacatruyenHosts.contains(host)
     }
     private func isSupportedSource(_ url: URL) -> Bool {
         guard url.scheme == "https" else { return false }
@@ -1111,10 +1150,17 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if message.name == "autoReaderUI" {
             guard message.webView === reader,
                   let info = message.body as? [String: Any],
-                  info["action"] as? String == "catalog",
-                  let link = info["url"] as? String,
-                  let url = URL(string: link) else { return }
-            openCatalog(url)
+                  let action = info["action"] as? String else { return }
+            if action == "trustLacatruyenDomain",
+               let host = info["host"] as? String,
+               let link = info["sourceURL"] as? String,
+               let sourceURL = URL(string: link) {
+                registerTrustedLacatruyenHost(host, sourceURL: sourceURL)
+                return
+            }
+            if action == "catalog",
+               let link = info["url"] as? String,
+               let url = URL(string: link) { openCatalog(url) }
             return
         }
         guard message.name == "autoChapter",
@@ -1168,7 +1214,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       const host=location.hostname.toLowerCase();
       const original=['webtruyendich.com','www.webtruyendich.com'].includes(host);
       const ai=['truyendichai.top','www.truyendichai.top'].includes(host);
-      const laca=/^(?:www\.)?lacatruyen\.[a-z]{2,15}$/i.test(host);
+      const laca=/^(?:www\.)?lacatruyen\.[a-z]{2,15}$/i.test(host) ||
+        (window.__hbookTrustedLacaHosts||[]).includes(host);
       if (!original&&!ai&&!laca) return;
       window.__trAutoCapture=true;
       const parts=location.pathname.split('/').filter(Boolean);
