@@ -164,7 +164,7 @@ function renderBooks(){
     info.append(title,sub);
     const actions=document.createElement('div');actions.className='book-actions';
     const webBtn=document.createElement('button');webBtn.className='web-read-btn';webBtn.textContent='↗';webBtn.title='Mở trên website';webBtn.setAttribute('aria-label','Mở '+bookDisplayTitle(b)+' trên website');
-    webBtn.disabled=!b.url || b.type==='epub';webBtn.onclick=e=>{e.stopPropagation();openOriginal(b.url)};
+    webBtn.disabled=!(b.bookURL||b.url) || b.type==='epub';webBtn.onclick=e=>{e.stopPropagation();openOriginal(b.bookURL||b.url)};
     const deleteBtn=document.createElement('button');
     deleteBtn.type='button';
     deleteBtn.className='book-delete-btn';
@@ -273,8 +273,12 @@ function persistForm(){
   }
   // Update the website entry point without overwriting previously downloaded
   // chapter text, cache, reader position, or dictionary on a domain migration.
-  if(sourceProfile(url)?.source==='lacatruyen' && !sourceProfile(url)?.chapter && b)
+  if(sourceProfile(url)?.source==='lacatruyen' && !sourceProfile(url)?.chapter && b) {
     b.bookURL=url;
+    // Keep downloaded chapter URLs and progress intact. Only update the
+    // catalog location, which users explicitly supplied as the new domain.
+    if(!sourceProfile(b.url)?.chapter)b.url=url;
+  }
   save();renderBooks();show('library');
   if(sameCachedChapter)openBook(b.id);
   else openOriginal(url);
@@ -355,7 +359,7 @@ window.vibookImportChapter = function(packet){ importChapterPacket(packet); retu
 function receiveChapterFromHash(){const hash=location.hash;if(!hash.startsWith('#import='))return;try{const token=hash.slice(8).replace(/-/g,'+').replace(/_/g,'/');const bin=atob(token);const bytes=Uint8Array.from(bin,c=>c.charCodeAt(0));const p=JSON.parse(new TextDecoder().decode(bytes));importChapterPacket(p);history.replaceState(null,'',location.pathname+location.search)}catch(e){history.replaceState(null,'',location.pathname+location.search);alert('Không nhập được chương: '+e.message)}}
 window.addEventListener('message',event=>{if(event.source!==window||event.origin!==location.origin||event.data?.type!=='TR_EXTENSION_CHAPTER')return;try{importChapterPacket(event.data.payload);window.postMessage({type:'TR_READER_IMPORTED',url:event.data.payload.url},'*')}catch(e){console.warn('Import failed',e);window.postMessage({type:'TR_READER_IMPORT_ERROR',message:String(e.message)},'*')}});
 
-function openBook(id){const b=books.find(x=>x.id===id);if(!b)return;activeId=id;$('epubTocBtn').classList.toggle('hidden',b.type!=='epub');if(b.type==='epub'){HbookEpub.open(b).catch(hbookEpubNotice);return}if(!b.body.trim()){if(b.url){openOriginal(b.url)}else{edit(id)}return}show('reader');$('readerCaption').textContent=b.chapter||b.title;setAppearance();requestAnimationFrame(()=>{paginate();setPage(Math.min(b.position||0,pages-1));document.fonts?.ready.then(()=>{if(activeId===id&&!$('reader').classList.contains('hidden'))paginate()})})}
+function openBook(id){const b=books.find(x=>x.id===id);if(!b)return;activeId=id;$('epubTocBtn').classList.toggle('hidden',b.type!=='epub');if(b.type==='epub'){HbookEpub.open(b).catch(hbookEpubNotice);return}if(!b.body.trim()){if(b.bookURL||b.url){openOriginal(b.bookURL||b.url)}else{edit(id)}return}show('reader');$('readerCaption').textContent=b.chapter||b.title;setAppearance();requestAnimationFrame(()=>{paginate();setPage(Math.min(b.position||0,pages-1));document.fonts?.ready.then(()=>{if(activeId===id&&!$('reader').classList.contains('hidden'))paginate()})})}
 function cleanText(s){return s.replace(/\r\n?/g,'\n').trim()}
 
 function stripWebsiteFooter(value){
