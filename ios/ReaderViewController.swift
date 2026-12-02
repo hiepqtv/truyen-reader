@@ -812,6 +812,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           ...(laca?Array.from(document.querySelectorAll('[class*="chapter-title"],[class*="chapterTitle"],[class*="chapter-name"],[data-chapter-title]')).slice(0,12).map(n=>n.innerText||''):[]),
           document.title||''
         ];
+        if(laca){
+          // Lacatruyen PWA puts the chapter name inside an ordinary toolbar div.
+          // Inspect small visible labels only, not chapter paragraphs or hidden DOM.
+          const labels=Array.from(document.querySelectorAll('div,span,button'))
+            .filter(el=>el.childElementCount<=2 && el.getClientRects().length>0)
+            .map(el=>(el.innerText||'').trim())
+            .filter(t=>t.length<=140 && /^Chương\s*\d+\s*[-:–]/iu.test(t));
+          sources.unshift(...labels.slice(0,12));
+        }
         for(const source of sources){
           const match=source.match(/Chương\s*\d+[^\n|]*/i);
           if(match)return match[0].replace(/\s*[-–]\s*TruyenDichAI.*/i,'').trim().slice(0,180);
