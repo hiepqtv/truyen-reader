@@ -5,11 +5,11 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const app=fs.readFileSync('app.js','utf8');
 const swift=fs.readFileSync('ios/ReaderViewController.swift','utf8');
-const begin=app.indexOf('function sourceProfile(link){');
+const begin=app.indexOf('function hbookTrustedLacatruyenHosts(){');
 const end=app.indexOf('function persistForm(){',begin);
 assert(begin>=0&&end>begin,'Source profiles should be independently testable');
 const {sourceProfile,novelSlugFromURL}=vm.runInNewContext(
-  app.slice(begin,end)+'\n({sourceProfile,novelSlugFromURL})',{URL}
+  app.slice(begin,end)+'\n({sourceProfile,novelSlugFromURL})',{URL,localStorage:{getItem:()=>null}}
 );
 test('Web Truyen Dich chapters are still supported',()=>{
   const p=sourceProfile('https://webtruyendich.com/truyen/my-novel/fanqie/chuong-123');
@@ -56,6 +56,18 @@ test('Lacatruyen URLs must stay on approved HTTPS origin',()=>{
   assert.equal(sourceProfile('https://example.org/story/co-giap-vo-than'),null);
   assert.equal(sourceProfile('http://lacatruyen.email/story/co-giap-vo-than'),null);
   assert.equal(sourceProfile('https://lacatruyen.email/login'),null);
+});
+test('Lacatruyen uses a future domain without changing source identity',()=>{
+  const slug='co-giap-vo-than-bat-dau-tu-hanh-tinh-mo';
+  for(const host of ['lacatruyen.space','www.lacatruyen.space','lacatruyen.xyz']){
+    const p=sourceProfile('https://'+host+'/story/'+slug);
+    assert.equal(p.source,'lacatruyen');
+    assert.equal(p.id,slug);
+    assert.equal(p.chapter,false);
+  }
+  assert.equal(novelSlugFromURL('https://lacatruyen.space/story/'+slug),
+               novelSlugFromURL('https://lacatruyen.email/story/'+slug));
+  assert.equal(sourceProfile('https://fake-lacatruyen.space/story/'+slug),null);
 });
 test('Site-specific library identity prevents cross-site book collisions',()=>{
   assert.notEqual(novelSlugFromURL('https://webtruyendich.com/truyen/same-name'),
