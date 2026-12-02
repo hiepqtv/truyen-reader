@@ -104,6 +104,17 @@ test('Batch chapter import bridge is present and preserves reader state',()=>{
   assert.match(swift,/batchChapterURLs/);
   assert.match(swift,/WKWebsiteDataStore\.default\(\)/);
 });
+test('Catalog discovery targets visible Doc truyen button and left icon',()=>{
+  const start=swift.indexOf('private func discoverFreeChapterLinks()');
+  const open=swift.indexOf('let js = #"""',start);
+  const close=swift.indexOf('"""#',open);
+  const script=swift.slice(open+'let js = #"""'.length,close);
+  new vm.Script(script);
+  assert.match(script,/document\.elementFromPoint/);
+  assert.match(script,/left-of-read/);
+  assert.match(script,/đọc truyện/iu);
+  assert.match(script,/window\.__hbookFirstChapterObserved/);
+});
 test('Native catalog discovery script parses and includes unlabeled chapter list button support',()=>{
   const start=swift.indexOf('private func discoverFreeChapterLinks()');
   const open=swift.indexOf('let js = #"""',start);
