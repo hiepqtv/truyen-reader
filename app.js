@@ -394,12 +394,8 @@ window.hbookOpenFirstDownloadedChapter = function(bookURL){
   entries.sort((a,b)=>number(a[1].chapter)-number(b[1].chapter));
   if(!entries.length)return {ok:false,reason:'No saved chapters'};
   const first=entries[0];
-  const activeNumber=number(b.chapter);
-  // A user who already has a chapter open must not be sent back to chapter 1.
-  if(activeNumber>0 && activeNumber!==number(first[1].chapter) && b.body?.length>=450){
-    openBook(b.id);
-    return {ok:true,preserved:true,chapter:b.chapter};
-  }
+  // This callback is only called after a fresh, completed batch requested
+  // by the user. Do not inherit the website's last viewed chapter.
   const [url,chapter]=first;
   b.url=url;b.chapter=chapter.chapter;b.body=chapter.body;b.position=0;
   b.nextUrl=chapter.nextUrl||null;b.prevUrl=chapter.prevUrl||null;
