@@ -423,7 +423,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         controller.add(self, name: "autoCover")
         controller.add(self, name: "chapterProbe")
         for host in trustedLacatruyenHosts {
-            guard let encoded = try? JSONSerialization.data(withJSONObject: host),
+            guard let encoded = try? JSONSerialization.data(withJSONObject: host, options: [.fragmentsAllowed]),
                   let literal = String(data: encoded, encoding: .utf8) else { continue }
             let source = "window.__hbookTrustedLacaHosts=window.__hbookTrustedLacaHosts||[];window.__hbookTrustedLacaHosts.push(" + literal + ");"
             controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -562,7 +562,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         UserDefaults.standard.stringArray(forKey: Self.trustedLacatruyenKey) ?? []
     }
     private func installLacatruyenTrustScript(_ host: String) {
-        guard let encoded = try? JSONSerialization.data(withJSONObject: host),
+        guard let encoded = try? JSONSerialization.data(withJSONObject: host, options: [.fragmentsAllowed]),
               let literal = String(data: encoded, encoding: .utf8) else { return }
         let source = "window.__hbookTrustedLacaHosts=window.__hbookTrustedLacaHosts||[];window.__hbookTrustedLacaHosts.push(" + literal + ");"
         chapterBrowser.configuration.userContentController.addUserScript(
