@@ -256,7 +256,7 @@ function novelNameFromURL(link){
   return p ? p.id.split('-').filter(Boolean).map(x=>x.charAt(0).toLocaleUpperCase('vi')+x.slice(1)).join(' ') : 'Truyện mới';
 }
 const LACATRUYEN_TRUSTED_HOSTS='hbook.lacatruyen.domains.v1';
-function approveLacatruyenDomain(link){
+function approveLacatruyenDomain(link, openInNative=false){
   if(!hbookPossibleLacatruyenLink(link))return true;
   const host=new URL(link).hostname;
   const known=hbookIsLacatruyenHost(host);
@@ -267,11 +267,12 @@ function approveLacatruyenDomain(link){
     trusted.push(host);
     localStorage.setItem(LACATRUYEN_TRUSTED_HOSTS,JSON.stringify([...new Set(trusted)].slice(-25)));
   }
-  // Hand the exact user-approved host to the native PWA browser. Other websites
-  // cannot self-approve merely by redirecting inside the browser.
-  window.webkit?.messageHandlers?.autoReaderUI?.postMessage({
-    action:'trustLacatruyenDomain',host,sourceURL:link
-  });
+  if(openInNative && window.webkit?.messageHandlers?.autoReaderUI){
+    window.webkit.messageHandlers.autoReaderUI.postMessage({
+      action:'trustLacatruyenDomain',host,sourceURL:link
+    });
+    return 'native';
+  }
   return true;
 }
 function persistForm(){
@@ -309,12 +310,13 @@ function persistForm(){
 }
 function openOriginal(url){
   if(!url){alert('Truyện này chưa có URL.');return}
-  // Never silently redirect a saved account to an unrelated host. A new
-  // Lacatruyen address is trusted only when the user pastes and approves it.
   try{
     const u=new URL(url);
     const p=sourceProfile(url);
-    if(p?.source==='lacatruyen'&&!approveLacatruyenDomain(url))return;
+    if(p?.source==='lacatruyen'){
+      const result=approveLacatruyenDomain(url,true);
+      if(!result || result==='native')return;
+    }
   }catch{return}
   window.open(url,'_blank','noopener,noreferrer');
 }
