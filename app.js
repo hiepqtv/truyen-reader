@@ -209,7 +209,7 @@ function sourceProfile(link){
         root:'https://'+u.hostname+'/'+seg[0],
         chapter:seg.length>=3&&/^chuong-\d+/i.test(seg[2])};
     }
-    if(['lacatruyen.email','www.lacatruyen.email','lacatruyen.com','www.lacatruyen.com'].includes(u.hostname)){
+    if(['lacatruyen.email','www.lacatruyen.email','lacatruyen.com','www.lacatruyen.com','lacatruyen.space','www.lacatruyen.space'].includes(u.hostname)){
       const validSlug=x=>/^[a-z0-9-]{3,180}$/i.test(x||'');
       // Lacatruyen is a PWA. Its reader can use a separate /read route
       // rather than nesting a chapter below /story.
@@ -254,11 +254,26 @@ function persistForm(){
   }else if(!b.url || !b.body?.trim()){
     b.url=url;
   }
+  // Update the website entry point without overwriting previously downloaded
+  // chapter text, cache, reader position, or dictionary on a domain migration.
+  if(sourceProfile(url)?.source==='lacatruyen' && !sourceProfile(url)?.chapter && b)
+    b.bookURL=url;
   save();renderBooks();show('library');
   if(sameCachedChapter)openBook(b.id);
   else openOriginal(url);
 }
-function openOriginal(url){if(!url){alert('Truyện này chưa có URL.');return}window.open(url,'_blank','noopener,noreferrer')}
+function openOriginal(url){
+  if(!url){alert('Truyện này chưa có URL.');return}
+  try{
+    const parsed=new URL(url);
+    // Lacatruyen changed its public domain. Preserve every path/query but
+    // launch old saved links on the currently supplied domain.
+    if(['lacatruyen.email','www.lacatruyen.email','lacatruyen.com','www.lacatruyen.com'].includes(parsed.hostname))
+      parsed.hostname='lacatruyen.space';
+    url=parsed.href;
+  }catch{}
+  window.open(url,'_blank','noopener,noreferrer');
+}
 
 function importFromClipboardText(value){
   // Local app only: accept a raw encoded import token, never navigate to GitHub Pages.
