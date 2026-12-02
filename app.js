@@ -298,6 +298,16 @@ window.hbookStoreChapterForBatch = function(p){
   // Preserve the active chapter and page; a corrected copy of the active
   // chapter may be stored in cache without touching the reader's position.
   const candidate={...b,chapterCache:{...cache,[p.url]:record}};
+  // A catalog-only library entry has no readable chapter yet. Give it a
+  // first offline chapter without altering any existing reading progress.
+  if(!candidate.body?.trim()){
+    candidate.url=p.url;
+    candidate.chapter=chapter;
+    candidate.body=cleaned;
+    candidate.position=0;
+    candidate.nextUrl=record.nextUrl;
+    candidate.prevUrl=record.prevUrl;
+  }
   const target=existed?books.map(x=>x===b?candidate:x):[candidate,...books];
   const serialized=JSON.stringify(target);
   if(new TextEncoder().encode(serialized).length>11_500_000)
