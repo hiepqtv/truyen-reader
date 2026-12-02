@@ -715,33 +715,67 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let attempt = batchDiscoveryAttempts
         let js = #"""
         (() => {
-          const origin=location.origin;
-          const normalized=new Map();
-          for(const a of document.querySelectorAll('a[href]')){
-            let u;try{u=new URL(a.href,location.href)}catch{continue}
-            if(u.origin!==origin)continue;
+          const origin=location.origin,normalized=new Map();
+          function toChapterURL(href) {
+            if(!href)return;
+            let u;try{u=new URL(href,location.href)}catch{return}
+            if(u.origin!==origin)return;
             const m=u.pathname.match(/^\/chapter\/chuong-(\d+)-[a-z0-9-]+\/?$/i);
-            if(!m)continue;
-            const num=Number(m[1]);
-            if(!Number.isSafeInteger(num)||num<1)continue;
-            normalized.set(u.href,{url:u.href,num});
+            if(!m)return;
+            const number=Number(m[1]);
+            if(!Number.isSafeInteger(number)||number<1)return;
+            normalized.set(u.href,{url:u.href,number});
           }
-          const entries=[...normalized.values()].sort((a,b)=>a.num-b.num);
-          if(entries.length<3 && !window.__hbookCatalogExpanded){
-            const control=[...document.querySelectorAll('a,button,[role="button"]')]
-              .find(el=>{
-                if(el.getClientRects().length===0)return false;
-                const label=[el.innerText,el.getAttribute('aria-label'),el.getAttribute('title')]
-                  .filter(Boolean).join(' ').trim();
-                return /(?:danh sách chương|xem danh sách|mục lục|toàn bộ chương|xem thêm chương|chapter list|chapters)/iu.test(label);
-              });
-            if(control){window.__hbookCatalogExpanded=true;control.click();return {links:[],expanded:true,at:location.href}}
+          // React/PWA menus can use data-url or data-href instead of <a href>.
+          for(const el of document.querySelectorAll('a[href],[data-href],[data-url],[data-to]')){
+            toChapterURL(el.getAttribute('href'));
+            toChapterURL(el.getAttribute('data-href'));
+            toChapterURL(el.getAttribute('data-url'));
+            toChapterURL(el.getAttribute('data-to'));
           }
-          if(entries.length>0 && !window.__hbookCatalogScrolled){
+          const entries=[...normalized.values()].sort((a,b)=>a.number-b.number);
+          const visible=el=>!!el.getClientRects().length &&
+            getComputedStyle(el).visibility!=='hidden';
+          if(entries.length<2 && !window.__hbookCatalogExpanded){
+            const candidates=[...document.querySelectorAll('a,button,[role="button"],[aria-label],[title]')];
+            const label=el=>[el.innerText,el.getAttribute('aria-label'),el.getAttribute('title')]
+              .filter(Boolean).join(' ').trim();
+            // Prefer an explicitly named table of contents control.
+            let control=candidates.find(el=>visible(el) &&
+              /(?:danh sách chương|xem danh sách|mục lục|toàn bộ chương|xem thêm chương|chapter list|chapters)/iu.test(label(el)) &&
+              label(el).length<120);
+            if(!control){
+              // Lacatruyen places an unlabeled "list" icon immediately LEFT
+              // of the "Đọc tiếp" button in the book action bar.
+              const read=candidates.find(el=>visible(el) &&
+                /^(?:đọc tiếp|đọc từ đầu|tiếp tục đọc)$/iu.test(label(el)));
+              if(read){
+                let row=read.parentElement;
+                for(let depth=0;depth<3 && row;depth++,row=row.parentElement){
+                  const siblings=[...row.querySelectorAll('button,a,[role="button"]')]
+                    .filter(el=>visible(el) && el!==read);
+                  const readBox=read.getBoundingClientRect();
+                  const left=siblings.filter(el=>{
+                    const r=el.getBoundingClientRect();
+                    return r.right<=readBox.left+12 &&
+                      Math.abs((r.top+r.bottom)/2-(readBox.top+readBox.bottom)/2)<55 &&
+                      r.width>=24 && r.width<130;
+                  }).sort((a,b)=>b.getBoundingClientRect().right-a.getBoundingClientRect().right);
+                  if(left.length){control=left[0];break}
+                }
+              }
+            }
+            if(control){
+              window.__hbookCatalogExpanded=true;
+              control.click();
+              return {links:[],expanded:true,at:location.href};
+            }
+          }
+          if(entries.length && !window.__hbookCatalogScrolled){
             window.__hbookCatalogScrolled=true;
             window.scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'});
           }
-          return {links:entries.map(e=>e.url),expanded:false,at:location.href};
+          return {links:entries.map(x=>x.url),expanded:false,at:location.href};
         })()
         """#
         chapterBrowser.evaluateJavaScript(js) { [weak self] result, error in
