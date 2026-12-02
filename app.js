@@ -214,7 +214,7 @@ function sourceProfile(link){
       // Lacatruyen is a PWA. Its reader can use a separate /read route
       // rather than nesting a chapter below /story.
       const isStory=seg[0]==='story'&&validSlug(seg[1]);
-      const isReader=['read','chapter','chapters','chuong'].includes(seg[0])&&validSlug(seg[1])&&seg.length>=3;
+      const isReader=['read','reader','chapter','chapters','chuong'].includes(seg[0])&&validSlug(seg[1])&&seg.length>=3;
       if(isStory||isReader){
         const id=seg[1],queryChapter=u.searchParams.has('chapter')||u.searchParams.has('chap');
         return {source:'lacatruyen',id,host:u.hostname,
