@@ -795,6 +795,25 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         return '';
       }
       function readBody(){
+        // For a paywalled provider, capture only paragraphs the signed-in
+        // browser visibly renders. Never inspect hidden/locked content.
+        if(laca){
+          const roots=document.querySelectorAll(
+            '.chapter-content,#chapter-content,[class*="chapterContent"],[class*="reading-content"],article,.prose,main'
+          );
+          let best='';
+          for(const root of roots){
+            const paragraphs=Array.from(root.querySelectorAll('p')).filter(p=>{
+              if(p.closest('nav,header,footer,aside,form,[hidden],[aria-hidden="true"]'))return false;
+              const css=getComputedStyle(p);
+              return css.display!=='none' && css.visibility!=='hidden' && p.getClientRects().length>0;
+            }).map(p=>(p.innerText||'').trim()).filter(t=>t.length>=10 &&
+              !/^(?:đăng ký|mua gói|nâng cấp|mở khóa|đăng nhập|vip)/iu.test(t));
+            const body=paragraphs.join('\n\n');
+            if(body.length>best.length && body.length<=200000)best=body;
+          }
+          return best;
+        }
         let best='';
         const selectors=ai ?
           ['.chapter-content','#chapter-content','[class*="chapterContent"]','[class*="reading-content"]','[class*="chapter-body"]','article','.prose','main'] :
@@ -819,7 +838,6 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         const heading=chapterTitle();
         if(!heading)return;
         const body=readBody();
-        if(laca && /(?:đăng ký|mua|nâng cấp)\s+(?:gói\s+)?vip\s+để\s+đọc|(?:mở khóa|unlock)\s+(?:toàn bộ|chương|nội dung)|chỉ\s+(?:đọc|xem)\s+được\s+40%/iu.test(body))return;
         if(body.length<450)return;
         const fingerprint=location.href+'|'+body.length+'|'+body.slice(-80);
         if(fingerprint===sent)return;
