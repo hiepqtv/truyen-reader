@@ -75,6 +75,15 @@ test('Batch chapter import bridge is present and preserves reader state',()=>{
   assert.match(swift,/batchChapterURLs/);
   assert.match(swift,/WKWebsiteDataStore\.default\(\)/);
 });
+test('Native catalog discovery script parses and includes unlabeled chapter list button support',()=>{
+  const start=swift.indexOf('private func discoverFreeChapterLinks()');
+  const open=swift.indexOf('let js = #"""',start);
+  const close=swift.indexOf('"""#',open);
+  assert(start>=0&&open>=0&&close>open);
+  new vm.Script(swift.slice(open+'let js = #"""'.length,close));
+  assert.match(swift.slice(open,close),/đọc tiếp/i);
+  assert.match(swift.slice(open,close),/data-href/);
+});
 test('Native capture JavaScript compiles and identifies both supported providers',()=>{
   const marker='private static let captureScript = #"""';
   const start=swift.indexOf(marker);
