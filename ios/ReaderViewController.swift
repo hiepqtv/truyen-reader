@@ -285,6 +285,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var sourceRetryButton: UIButton!
     private var sourceLoadGeneration = 0
     private var batchButton: UIButton!
+    private var batchStatusLabel: UILabel!
     private var batchChapterURLs: [URL] = []
     private var batchSourceBookURL: URL?
     private var batchIndex = 0
@@ -447,6 +448,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         title.textAlignment = .center
         sourceLabel = title
         toolbar.addSubview(title)
+        let batchStatus = UILabel()
+        batchStatus.textColor = .white
+        batchStatus.backgroundColor = UIColor.black.withAlphaComponent(0.90)
+        batchStatus.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+        batchStatus.textAlignment = .center
+        batchStatus.isHidden = true
+        batchStatus.translatesAutoresizingMaskIntoConstraints = false
+        batchStatusLabel = batchStatus
+        panel.addSubview(batchStatus)
         let retry = UIButton(type: .system)
         retry.setTitle("↻", for: .normal)
         retry.titleLabel?.font = .systemFont(ofSize: 23)
@@ -519,6 +529,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             close.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -12),
             close.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
             close.widthAnchor.constraint(equalToConstant: 54),
+            batchStatus.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+            batchStatus.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+            batchStatus.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
+            batchStatus.heightAnchor.constraint(equalToConstant: 30),
             web.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
             web.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
             web.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
@@ -704,7 +718,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             self.batchSkipped = 0
             self.batchActive = true
             self.batchGeneration += 1
-            self.batchButton.setTitle("Dừng tải", for: .normal)
+            self.batchButton.setTitle("Dừng", for: .normal)
+            self.batchStatusLabel.isHidden = false
             self.loadNextFreeChapter()
         }
     }
@@ -712,7 +727,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         batchActive = false
         batchGeneration += 1
         batchButton.setTitle("Tải miễn phí", for: .normal)
-        sourceLabel.text = "\(reason) · Đã lưu \(batchSaved), bỏ qua \(batchSkipped)"
+        batchStatusLabel.isHidden = false
+        batchStatusLabel.text = "\(reason) · Lưu \(batchSaved) · Bỏ qua \(batchSkipped)"
+        sourceLabel.text = "Xong"
         batchChapterURLs.removeAll()
         batchSourceBookURL = nil
         batchIndex = 0
@@ -725,7 +742,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         let target = batchChapterURLs[batchIndex]
         let generation = batchGeneration
-        sourceLabel.text = "Tải \(batchIndex + 1)/\(batchChapterURLs.count) · Đã lưu \(batchSaved)"
+        sourceLabel.text = "Đang tải"
+        batchStatusLabel.text = "Chương \(batchIndex + 1)/\(batchChapterURLs.count) · Lưu \(batchSaved) · Bỏ qua \(batchSkipped)"
         chapterBrowser.load(URLRequest(url: target))
         // If a free chapter has no readable text, stop at the first failure.
         // This avoids bulk downloading VIP placeholders or encrypted data.
@@ -784,6 +802,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
     @objc private func closeSource() {
         if batchActive { finishFreeChapterBatch("Đã dừng tải") }
+        batchStatusLabel.isHidden = true
         pendingSourceURL = nil
         browsingCatalog = false
         requestedChapterNumber = nil
