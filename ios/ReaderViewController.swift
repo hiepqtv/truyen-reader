@@ -971,7 +971,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if batchRowMode {
             guard batchIndex < batchChapterNumbers.count,
                   let title = packet["chapter"] as? String,
-                  let match = title.range(of: #"^Chươngs*d+"#, options: .regularExpression),
+                  let match = title.range(of: #"^Chương\s*\d+"#, options: .regularExpression),
                   Int(title[match].dropFirst("Chương".count).trimmingCharacters(in: .whitespaces)) == batchChapterNumbers[batchIndex],
                   isChapterURL(chapterURL) else { return }
         } else {
@@ -1115,7 +1115,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let expectedBatchChapter: Bool
         if batchActive && batchRowMode && batchIndex < batchChapterNumbers.count,
            let title = packet["chapter"] as? String,
-           let match = title.range(of: #"^Chươngs*d+"#, options: .regularExpression) {
+           let match = title.range(of: #"^Chương\s*\d+"#, options: .regularExpression) {
             let digits = title[match].dropFirst("Chương".count).trimmingCharacters(in: .whitespaces)
             expectedBatchChapter = Int(digits) == batchChapterNumbers[batchIndex] && isChapterURL(url)
         } else {
