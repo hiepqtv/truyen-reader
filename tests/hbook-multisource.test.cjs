@@ -84,6 +84,20 @@ test('Native catalog discovery script parses and includes unlabeled chapter list
   assert.match(swift.slice(open,close),/đọc tiếp/i);
   assert.match(swift.slice(open,close),/data-href/);
 });
+test('Lacatruyen row-mode batch uses actual chapter numbers and clickable items',()=>{
+  assert.match(swift,/batchFoundRows/);
+  assert.match(swift,/batchChapterNumbers/);
+  assert.match(swift,/batchRowMode/);
+  assert.match(swift,/clickBatchChapterRow\(\)/);
+  assert.match(swift,/#"\^Chương\\s\*\\d\+"#/);
+  const marker='private func clickBatchChapterRow()';
+  const start=swift.indexOf(marker);
+  const open=swift.indexOf('let js = #"""',start);
+  const close=swift.indexOf('"""#',open);
+  assert(start>=0&&open>=0&&close>open);
+  const expression=swift.slice(open+'let js = #"""'.length,close).replace('TARGET_NUMBER','7');
+  new vm.Script(expression);
+});
 test('Native capture JavaScript compiles and identifies both supported providers',()=>{
   const marker='private static let captureScript = #"""';
   const start=swift.indexOf(marker);
