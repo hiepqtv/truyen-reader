@@ -27,6 +27,19 @@ test('TruyenDichAI chapter and catalog URLs have distinct routing',()=>{
   assert.equal(catalog.chapter,false);
   assert.equal(chapter.root,'https://truyendichai.top/'+novel);
 });
+test('Lacatruyen story URL is accepted for persistent in-app browser',()=>{
+  const p=sourceProfile('https://www.lacatruyen.email/story/co-giap-vo-than-bat-dau-tu-hanh-tinh-mo');
+  assert.equal(p.source,'lacatruyen');
+  assert.equal(p.chapter,false);
+  assert.equal(p.root,'https://www.lacatruyen.email/story/co-giap-vo-than-bat-dau-tu-hanh-tinh-mo');
+  const ch=sourceProfile(p.root+'/chapter/1');
+  assert.equal(ch.chapter,true);
+});
+test('Lacatruyen URLs must stay on approved HTTPS origin',()=>{
+  assert.equal(sourceProfile('https://example.org/story/co-giap-vo-than'),null);
+  assert.equal(sourceProfile('http://lacatruyen.email/story/co-giap-vo-than'),null);
+  assert.equal(sourceProfile('https://lacatruyen.email/login'),null);
+});
 test('Site-specific library identity prevents cross-site book collisions',()=>{
   assert.notEqual(novelSlugFromURL('https://webtruyendich.com/truyen/same-name'),
                   novelSlugFromURL('https://truyendichai.top/same-name'));
