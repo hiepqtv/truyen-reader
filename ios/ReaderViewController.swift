@@ -819,6 +819,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           for(const el of document.querySelectorAll('a[href],[data-href],[data-url],[data-to]')){
             for(const attr of ['href','data-href','data-url','data-to'])toChapterURL(el.getAttribute(attr));
           }
+          // A virtualized React chapter list can render chapter 1 in a
+          // single scroll container, even when it has no link or own button.
+          // Inspect rendered lines within a modal with a chapter-range tab.
+          const visibleText=(document.body.innerText||'').split(/\n+/);
+          for(const line of visibleText){
+            const text=line.trim();
+            if(/^Chương\s*\d+(?:\s*[-–—:.]|\b)/iu.test(text)&&text.length<180)
+              addChapter(text);
+          }
           // Some PWA layouts split a chapter label over several text nodes.
           // Use only small visible element labels; never read whole page text.
           for(const el of document.querySelectorAll('li,button,a,[role="button"],[role="listitem"],div,span')){
@@ -857,20 +866,25 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             }
           }
           if(modalVisible && tabList.length>1){
-            // Before scanning, explicitly select 1-50 instead of inheriting
-            // the last tab from the user's previous session.
+            // Always establish the first chapter before visiting later tabs.
+            // Switching tabs mutates React DOM asynchronously, so return
+            // without counting rows rendered from the previous tab.
             const first=tabList.find(([range])=>Number(range.split('-')[0])===1);
             if(first && !window.__hbookFirstTabSelected){
               window.__hbookFirstTabSelected=true;
+              window.__hbookTabScanIndex=0;
               first[1].click();
-              return {links:entries.map(x=>x.url),rows:[],tabs:tabList.length,
-                tabScan:0,switchedFirst:true,textNodes,at:location.pathname};
+              return {links:[],rows:[],tabs:tabList.length,tabScan:0,
+                switchedFirst:true,textNodes,at:location.pathname};
+            }
+            if(!window.__hbookFirstChapterObserved){
+              if(rows.has(1))window.__hbookFirstChapterObserved=true;
+              else return {links:entries.map(x=>x.url),rows:[...rows],
+                tabs:tabList.length,tabScan:0,waitingFirst:true,textNodes};
             }
             const index=window.__hbookTabScanIndex||0;
             if(index<tabList.length){
               window.__hbookTabScanIndex=index+1;
-              // Preserve currently visible rows; move to the next tab only
-              // after recording the current tab's entries.
               if(index+1<tabList.length)tabList[index+1][1].click();
             }
           }
