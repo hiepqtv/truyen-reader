@@ -67,6 +67,14 @@ test('No unapproved or non-HTTPS domains are accepted',()=>{
                     'javascript:alert(1)'])
     assert.equal(sourceProfile(url),null,url);
 });
+test('Batch chapter import bridge is present and preserves reader state',()=>{
+  assert.match(app,/window\.hbookStoreChapterForBatch\s*=\s*function/);
+  assert.match(app,/chapterCache:\{\.\.\.cache,\[p\.url\]:record\}/);
+  assert.match(swift,/toggleFreeChapterBatch/);
+  assert.match(swift,/storeFreeChapter\(/);
+  assert.match(swift,/batchChapterURLs/);
+  assert.match(swift,/WKWebsiteDataStore\.default\(\)/);
+});
 test('Native capture JavaScript compiles and identifies both supported providers',()=>{
   const marker='private static let captureScript = #"""';
   const start=swift.indexOf(marker);
