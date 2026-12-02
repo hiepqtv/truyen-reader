@@ -918,7 +918,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             if (urls.count >= 2 || self.batchFoundRows.count >= 2) &&
                ((self.batchDiscoveryStableRounds >= 2 && completeScan) || attempt >= 8) {
                 self.batchAwaitingCatalog = false
-                self.batchRowMode = self.batchFoundRows.count > urls.count
+                // Lacatruyen exposes some chapter URLs outside the modal.
+                // If chapter 1 exists as a visible row but has no direct URL,
+                // prefer actual PWA row navigation instead of starting at a
+                // later URL such as chapter 11.
+                let firstURLNumber = Int(urls.first?.lastPathComponent.split(separator: "-").dropFirst().first ?? "") ?? 0
+                self.batchRowMode = (self.batchFoundRows.contains(1) && firstURLNumber != 1) ||
+                    self.batchFoundRows.count > urls.count
                 self.batchChapterNumbers = self.batchFoundRows.sorted()
                 self.batchChapterURLs = urls.sorted {
                     let n1 = Int($0.lastPathComponent.split(separator: "-").dropFirst().first ?? "") ?? Int.max
