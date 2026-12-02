@@ -749,7 +749,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                   self.batchDiscoveryAttempts == attempt else { return }
             let info = result as? [String: Any]
             let links = info?["links"] as? [String] ?? []
-            let urls = links.compactMap(URL.init(string:)).filter { self.isChapterURL($0) }
+            var urls = links.compactMap(URL.init(string:)).filter { self.isChapterURL($0) }
             let before = self.batchFoundLinks.count
             for url in urls { self.batchFoundLinks.insert(url.absoluteString) }
             self.batchDiscoveryStableRounds = self.batchFoundLinks.count == before
