@@ -193,6 +193,27 @@ function edit(id){
 }
 // Each supported site has its own URL profile. Never collapse books from
 // different hosts even if their novel slugs are identical.
+function hbookTrustedLacatruyenHosts(){
+  try{
+    const v=JSON.parse(localStorage.getItem('hbook.lacatruyen.domains.v1')||'[]');
+    return Array.isArray(v)?v.filter(h=>typeof h==='string'&&h.length<=253):[];
+  }catch{return []}
+}
+function hbookIsLacatruyenHost(host){
+  return /^(?:www\\.)?lacatruyen\\.[a-z]{2,15}$/i.test(host) ||
+    hbookTrustedLacatruyenHosts().includes(host);
+}
+function hbookPossibleLacatruyenLink(link){
+  try{
+    const u=new URL(link);
+    if(u.protocol!=='https:'||u.username||u.password||u.port)return false;
+    const host=u.hostname.toLowerCase();
+    if(!/^(?:[a-z0-9-]{1,63}\\.)+[a-z]{2,24}$/i.test(host)||host.endsWith('.local')||host==='localhost')return false;
+    const seg=u.pathname.split('/').filter(Boolean);
+    return (seg[0]==='story' && /^[a-z0-9-]{3,180}$/i.test(seg[1]||'')) ||
+      (seg[0]==='chapter' && /^chuong-\\d+-[a-z0-9-]+$/i.test(seg[1]||''));
+  }catch{return false}
+}
 function sourceProfile(link){
   try{
     const u=new URL(link);
@@ -209,7 +230,7 @@ function sourceProfile(link){
         root:'https://'+u.hostname+'/'+seg[0],
         chapter:seg.length>=3&&/^chuong-\d+/i.test(seg[2])};
     }
-    if(/^(?:www\.)?lacatruyen\.[a-z]{2,15}$/i.test(u.hostname)){
+    if(hbookIsLacatruyenHost(u.hostname)){
       const validSlug=x=>/^[a-z0-9-]{3,180}$/i.test(x||'');
       // Lacatruyen is a PWA. Its reader can use a separate /read route
       // rather than nesting a chapter below /story.
@@ -236,28 +257,31 @@ function novelNameFromURL(link){
 }
 const LACATRUYEN_TRUSTED_HOSTS='hbook.lacatruyen.domains.v1';
 function approveLacatruyenDomain(link){
-  const p=sourceProfile(link);
-  if(p?.source!=='lacatruyen')return true;
+  if(!hbookPossibleLacatruyenLink(link))return true;
   const host=new URL(link).hostname;
-  const defaults=['lacatruyen.email','www.lacatruyen.email','lacatruyen.com',
-    'www.lacatruyen.com','lacatruyen.space','www.lacatruyen.space'];
-  let trusted=[];try{trusted=JSON.parse(localStorage.getItem(LACATRUYEN_TRUSTED_HOSTS)||'[]')}catch{}
-  if(!defaults.includes(host)&&!trusted.includes(host)){
-    if(!window.confirm('Nguồn Lacatruyen mới: '+host+
-      '\\nChỉ tiếp tục nếu đây là tên miền chính thức mà bạn tin tưởng. Đăng nhập cũ có thể không dùng được.'))return false;
+  const known=hbookIsLacatruyenHost(host);
+  if(!known){
+    if(!window.confirm('Website mới: '+host+
+      '\\nChỉ chấp nhận nếu đây là nguồn Lacatruyen chính thức mà bạn tin tưởng. Một tên miền mới có thể yêu cầu đăng nhập lại.'))return false;
+    const trusted=hbookTrustedLacatruyenHosts();
     trusted.push(host);
-    localStorage.setItem(LACATRUYEN_TRUSTED_HOSTS,JSON.stringify(trusted.slice(-25)));
+    localStorage.setItem(LACATRUYEN_TRUSTED_HOSTS,JSON.stringify([...new Set(trusted)].slice(-25)));
   }
+  // Hand the exact user-approved host to the native PWA browser. Other websites
+  // cannot self-approve merely by redirecting inside the browser.
+  window.webkit?.messageHandlers?.autoReaderUI?.postMessage({
+    action:'trustLacatruyenDomain',host,sourceURL:link
+  });
   return true;
 }
 function persistForm(){
   const url=$('urlInput').value.trim();
+  if(!approveLacatruyenDomain(url))return;
   const slug=novelSlugFromURL(url);
   if(!slug){
     alert('Dán liên kết truyện hoặc chương từ một website được Hbook hỗ trợ.');
     return;
   }
-  if(!approveLacatruyenDomain(url))return;
   let b=books.find(x=>x.id===formId && x.type!=='epub');
   if(!b)b=books.find(x=>x.type!=='epub'&&novelSlugFromURL(x.url)===slug);
   // Preserve the current downloaded chapter and reading position until the
