@@ -157,3 +157,25 @@ jobs:
             --title "Hbook build ${GITHUB_RUN_NUMBER} (unsigned IPA)" \
             --notes "Unsigned Hbook IPA for ESign. Branch: ${GITHUB_REF_NAME}. Commit: ${GITHUB_SHA}. Keep the app bundle ID when signing to preserve data." \
             --prerelease
+
+      - name: Verify IPA release and record download link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="hbook-build-${GITHUB_RUN_NUMBER}-attempt-${GITHUB_RUN_ATTEMPT}"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fx 'Hbook-unsigned.ipa'
+          mkdir -p diagnostics
+          {
+            echo "# Latest verified Hbook IPA"
+            echo "Workflow run: ${GITHUB_RUN_ID}"
+            echo "Build commit: ${GITHUB_SHA}"
+            echo "Release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+            echo "Asset: https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/Hbook-unsigned.ipa"
+          } > diagnostics/latest-hbook-ipa.md
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add diagnostics/latest-hbook-ipa.md
+          git commit -m "Record verified Hbook IPA download" || exit 0
+          git push
+
