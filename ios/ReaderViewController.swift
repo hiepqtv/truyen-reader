@@ -421,6 +421,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let controller = WKUserContentController()
         controller.add(self, name: "autoChapter")
         controller.add(self, name: "autoCover")
+        controller.add(self, name: "chapterProbe")
         controller.addUserScript(WKUserScript(source: Self.captureScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let config = WKWebViewConfiguration()
         // Persistent site cookies retain the user's VIP login where supported.
@@ -898,9 +899,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         // If a free chapter has no readable text, stop at the first failure.
         // This avoids bulk downloading VIP placeholders or encrypted data.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 40) { [weak self] in
             guard let self = self, self.batchActive, self.batchGeneration == generation else { return }
-            self.finishFreeChapterBatch("Dừng tại chương không đọc được hoặc bị khóa")
+            let stage = self.batchStatusLabel.text ?? ""
+            self.finishFreeChapterBatch("Không lấy được nội dung · \(stage.prefix(85))")
         }
     }
     private func clickBatchChapterRow() {
@@ -1064,6 +1066,21 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if message.name == "hbookEpub" {
             guard message.webView === reader, let payload = message.body as? [String: Any] else { return }
             epubMessage(payload)
+            return
+        }
+        if message.name == "chapterProbe" {
+            guard message.webView === chapterBrowser, batchActive,
+                  let packet = message.body as? [String: Any],
+                  let host = chapterBrowser.url?.host,
+                  ["lacatruyen.email", "www.lacatruyen.email",
+                   "lacatruyen.com", "www.lacatruyen.com"].contains(host) else { return }
+            let number = batchRowMode && batchIndex < batchChapterNumbers.count ?
+                batchChapterNumbers[batchIndex] : batchIndex + 1
+            let count = packet["characters"] as? Int ?? 0
+            let title = packet["title"] as? String ?? "?"
+            let score = packet["score"] as? Double ?? 0
+            let kind = packet["path"] as? String ?? ""
+            batchStatusLabel.text = "Ch. \(number) · \(title.prefix(25)) · \(count) ký tự · \(Int(score * 100))% · \(kind.prefix(22))"
             return
         }
         if message.name == "autoCover" {
@@ -1465,6 +1482,18 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         window.webkit.messageHandlers.autoChapter.postMessage(packet);
         return '';
       };
+
+
+      function probeChapter(){
+        if(!laca||!window.webkit?.messageHandlers?.chapterProbe)return;
+        const title=chapterTitle();
+        const body=readBody();
+        window.webkit.messageHandlers.chapterProbe.postMessage({
+          title,characters:body.length,score:vietnameseScore(body),
+          path:location.pathname.slice(0,100)
+        });
+      }
+      if(laca)setInterval(probeChapter,3500);
 
       window.__hbookRecheck=()=>{last='';stable=0;sent='';check()};
       new MutationObserver(()=>{
