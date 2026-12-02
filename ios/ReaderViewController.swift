@@ -855,11 +855,21 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             }
           }
           if(modalVisible && tabList.length>1){
+            // Before scanning, explicitly select 1-50 instead of inheriting
+            // the last tab from the user's previous session.
+            const first=tabList.find(([range])=>Number(range.split('-')[0])===1);
+            if(first && !window.__hbookFirstTabSelected){
+              window.__hbookFirstTabSelected=true;
+              first[1].click();
+              return {links:entries.map(x=>x.url),rows:[],tabs:tabList.length,
+                tabScan:0,switchedFirst:true,textNodes,at:location.pathname};
+            }
             const index=window.__hbookTabScanIndex||0;
             if(index<tabList.length){
               window.__hbookTabScanIndex=index+1;
-              // Snapshot current tab BEFORE moving to next tab.
-              tabList[index][1].click();
+              // Preserve currently visible rows; move to the next tab only
+              // after recording the current tab's entries.
+              if(index+1<tabList.length)tabList[index+1][1].click();
             }
           }
           return {links:entries.map(x=>x.url),rows:modalVisible?[...rows]:[],tabs:tabList.length,
@@ -905,9 +915,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     (self.batchChapterNumbers.first ?? 0) :
                     (Int(self.batchChapterURLs.first?.lastPathComponent.split(separator: "-").dropFirst().first ?? "") ?? 0)
                 guard firstAvailable == 1 else {
+                    // The first tab may not yet have rendered. Do not begin
+                    // from a later chapter; let the user retry the catalog.
                     self.batchAwaitingCatalog = false
                     self.batchButton.setTitle("Tải miễn phí", for: .normal)
-                    self.batchStatusLabel.text = "Chưa tìm thấy chương 1 · Chưa tải"
+                    self.batchStatusLabel.text = "Chưa đọc được chương 1 trong nhóm 1–50 · Chưa tải"
                     return
                 }
                 self.batchIndex = 0
