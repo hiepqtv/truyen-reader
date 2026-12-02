@@ -379,6 +379,26 @@ window.hbookStoreChapterForBatch = function(p){
   return {ok:true,skipped:false};
 };
 
+// Open the last fully cached chapter only after the complete scan/import cycle.
+window.hbookOpenLastDownloadedChapter = function(bookURL){
+  const key=novelSlugFromURL(bookURL);
+  const b=books.find(x=>novelSlugFromURL(x.bookURL||x.url)===key);
+  if(!b)return {ok:false,reason:'Book missing'};
+  const entries=Object.entries(b.chapterCache||{}).filter(([url,c])=>
+    sourceProfile(url)?.chapter && c?.body?.length>=450 &&
+    /^Chương\s*\d+/iu.test(c.chapter||''));
+  if(b.body?.length>=450 && sourceProfile(b.url)?.chapter)
+    entries.push([b.url,{chapter:b.chapter,body:b.body,nextUrl:b.nextUrl,prevUrl:b.prevUrl}]);
+  const number=title=>Number(String(title||'').match(/^Chương\s*(\d+)/iu)?.[1]||0);
+  entries.sort((a,b)=>number(b[1].chapter)-number(a[1].chapter));
+  if(!entries.length)return {ok:false,reason:'No saved chapters'};
+  const [url,chapter]=entries[0];
+  b.url=url;b.chapter=chapter.chapter;b.body=chapter.body;b.position=0;
+  b.nextUrl=chapter.nextUrl||null;b.prevUrl=chapter.prevUrl||null;
+  save();renderBooks();openBook(b.id);
+  return {ok:true,chapter:b.chapter};
+};
+
 // Native Vibook receives chapter text directly through the local WKWebView.
 // Keep existing validation, caching, positions and dictionary behavior.
 window.vibookImportChapter = function(packet){ importChapterPacket(packet); return true; };
