@@ -1079,7 +1079,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             getComputedStyle(e).visibility!=='hidden';
           const nodes=[...document.querySelectorAll('button,a,[role="button"],div,li,span')];
           const labeled=nodes.filter(e=>visible(e)&&
-            new RegExp('^Chương\\s*'+target+'\\s*[-–:]','iu').test((e.innerText||'').trim()) &&
+            new RegExp('^Chương\\s*'+target+'(?:\\s*[-–—:.]|\\b)','iu').test((e.innerText||'').trim()) &&
             (e.innerText||'').trim().length<165);
           const row=labeled.sort((a,b)=>(a.innerText||'').length-(b.innerText||'').length)[0];
           if(row){
@@ -1096,7 +1096,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           const open=nodes.find(e=>visible(e)&&/danh sách chương|mục lục/iu.test(
             ((e.getAttribute('aria-label')||'')+' '+(e.getAttribute('title')||'')).trim()));
           if(open){open.click();return 'opened'}
-          const read=nodes.find(e=>visible(e)&&/^(?:đọc tiếp|đọc từ đầu|tiếp tục đọc)$/iu.test((e.innerText||'').trim()));
+          const read=nodes.find(e=>visible(e)&&/^(?:đọc tiếp|đọc từ đầu|tiếp tục đọc|đọc truyện)$/iu.test((e.innerText||'').trim()));
           if(read){
             const r=read.getBoundingClientRect();
             const left=nodes.filter(e=>visible(e)&&e!==read&&
