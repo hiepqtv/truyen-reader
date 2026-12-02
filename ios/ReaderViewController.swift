@@ -1019,8 +1019,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               let original = packet["url"] as? String,
               let text = packet["body"] as? String,
               text.count >= 100, text.count <= 200_000,
-              let source = URL(string: original),
-              isChapterURL(source) else { return }
+              let source = URL(string: original) else { return }
+        // PWA Lacatruyen may render the selected chapter directly on the
+        // /story/<slug> page. Accept only native-validated visible chapter packets.
+        let lacaPwa = ["lacatruyen.email", "www.lacatruyen.email"].contains(source.host ?? "") &&
+            (packet["readerVisible"] as? Bool == true) &&
+            (packet["chapter"] as? String)?.range(of: #"^Chương\s*\d+"#, options: .regularExpression) != nil &&
+            catalogRoot(from: source) != nil
+        guard isChapterURL(source) || lacaPwa else { return }
         // Base64-encode the JSON so chapter text cannot escape JavaScript source.
         guard let data = try? JSONSerialization.data(withJSONObject: packet),
               let key = packet["chapter"] as? String else { return }
