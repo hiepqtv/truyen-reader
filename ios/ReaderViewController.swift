@@ -295,6 +295,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var batchActive = false
     private var batchAwaitingCatalog = false
     private var batchDiscoveryAttempts = 0
+    private var batchDiscoveryStableRounds = 0
+    private var batchFoundLinks: Set<String> = []
     private func startSourceFeedback() {
         sourceLoadGeneration += 1
         let generation = sourceLoadGeneration
@@ -613,6 +615,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         batchAwaitingCatalog = ["lacatruyen.email", "www.lacatruyen.email",
             "lacatruyen.com", "www.lacatruyen.com"].contains(root.host ?? "")
         batchDiscoveryAttempts = 0
+        batchDiscoveryStableRounds = 0
+        batchFoundLinks.removeAll()
         if batchAwaitingCatalog {
             batchSourceBookURL = root
             batchButton.setTitle("Dừng tìm", for: .normal)
@@ -725,9 +729,17 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
           const entries=[...normalized.values()].sort((a,b)=>a.num-b.num);
           if(entries.length<3 && !window.__hbookCatalogExpanded){
             const control=[...document.querySelectorAll('a,button,[role="button"]')]
-              .find(el=>el.getClientRects().length>0&&
-                /^(?:xem tất cả|danh sách chương|xem danh sách|mục lục|toàn bộ chương|xem thêm)$/iu.test((el.innerText||'').trim()));
+              .find(el=>{
+                if(el.getClientRects().length===0)return false;
+                const label=[el.innerText,el.getAttribute('aria-label'),el.getAttribute('title')]
+                  .filter(Boolean).join(' ').trim();
+                return /(?:danh sách chương|xem danh sách|mục lục|toàn bộ chương|xem thêm chương|chapter list|chapters)/iu.test(label);
+              });
             if(control){window.__hbookCatalogExpanded=true;control.click();return {links:[],expanded:true,at:location.href}}
+          }
+          if(entries.length>0 && !window.__hbookCatalogScrolled){
+            window.__hbookCatalogScrolled=true;
+            window.scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'});
           }
           return {links:entries.map(e=>e.url),expanded:false,at:location.href};
         })()
@@ -738,7 +750,16 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             let info = result as? [String: Any]
             let links = info?["links"] as? [String] ?? []
             let urls = links.compactMap(URL.init(string:)).filter { self.isChapterURL($0) }
-            if urls.count >= 2 {
+            let before = self.batchFoundLinks.count
+            for url in urls { self.batchFoundLinks.insert(url.absoluteString) }
+            self.batchDiscoveryStableRounds = self.batchFoundLinks.count == before
+                ? self.batchDiscoveryStableRounds + 1 : 0
+            urls = self.batchFoundLinks.compactMap(URL.init(string:)).sorted {
+                let n1 = Int($0.lastPathComponent.split(separator: "-").dropFirst().first ?? "") ?? 0
+                let n2 = Int($1.lastPathComponent.split(separator: "-").dropFirst().first ?? "") ?? 0
+                return n1 < n2
+            }
+            if urls.count >= 2 && (self.batchDiscoveryStableRounds >= 2 || attempt >= 8) {
                 self.batchAwaitingCatalog = false
                 self.batchChapterURLs = urls
                 self.batchIndex = 0
