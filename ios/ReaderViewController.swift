@@ -689,10 +689,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
               let url = URL(string: urlText),
               let body = packet["body"] as? String,
               body.count >= 450, body.count <= 200_000,
-              pendingSourceURL != nil,
-              chapterBrowser.url == url,
-              isChapterURL(url),
               url.host == message.frameInfo.securityOrigin.host else { return }
+        let lacaHost = ["lacatruyen.email", "www.lacatruyen.email"].contains(url.host ?? "")
+        let visiblePwaChapter = lacaHost && (packet["readerVisible"] as? Bool == true) &&
+            (packet["chapter"] as? String)?.range(of: #"^Chương\s*\d+"#, options: .regularExpression) != nil &&
+            catalogRoot(from: url) != nil
+        guard isChapterURL(url) || visiblePwaChapter else { return }
+        guard (pendingSourceURL != nil || (lacaHost && browsingCatalog && visiblePwaChapter)),
+              chapterBrowser.url?.host == url.host,
+              (lacaHost || chapterBrowser.url == url) else { return }
         let fingerprint = urlText + "|" + String(body.count) + "|" + String(body.suffix(80))
         if lastCaptured == fingerprint { return }
         lastCaptured = fingerprint
@@ -713,7 +718,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
       if (!original&&!ai&&!laca) return;
       window.__trAutoCapture=true;
       const parts=location.pathname.split('/').filter(Boolean);
-      const novelSlug=original ? parts[1] : laca ? (parts[0]==='story'?parts[1]:null) : parts[0];
+      const novelSlug=original ? parts[1] : laca ?
+        (['story','read','reader','chapter','chapters','chuong'].includes(parts[0])?parts[1]:null) : parts[0];
       if (!novelSlug || (original&&parts[0]!=='truyen')) return;
       let last='',stable=0,sent='';
       function permitted(url) {
@@ -799,7 +805,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         return null;
       }
       function chapterTitle(){
-        const sources=[document.querySelector('h1')?.innerText||'',document.querySelector('h2')?.innerText||'',document.title];
+        const sources=[
+          document.querySelector('h1')?.innerText||'',
+          document.querySelector('h2')?.innerText||'',
+          document.querySelector('h3')?.innerText||'',
+          ...(laca?Array.from(document.querySelectorAll('[class*="chapter-title"],[class*="chapterTitle"],[class*="chapter-name"],[data-chapter-title]')).slice(0,12).map(n=>n.innerText||''):[]),
+          document.title||''
+        ];
         for(const source of sources){
           const match=source.match(/Chương\s*\d+[^\n|]*/i);
           if(match)return match[0].replace(/\s*[-–]\s*TruyenDichAI.*/i,'').trim().slice(0,180);
@@ -810,19 +822,38 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         // For a paywalled provider, capture only paragraphs the signed-in
         // browser visibly renders. Never inspect hidden/locked content.
         if(laca){
-          const roots=document.querySelectorAll(
-            '.chapter-content,#chapter-content,[class*="chapterContent"],[class*="reading-content"],article,.prose,main'
-          );
-          let best='';
-          for(const root of roots){
-            const paragraphs=Array.from(root.querySelectorAll('p')).filter(p=>{
-              if(p.closest('nav,header,footer,aside,form,[hidden],[aria-hidden="true"]'))return false;
-              const css=getComputedStyle(p);
-              return css.display!=='none' && css.visibility!=='hidden' && p.getClientRects().length>0;
-            }).map(p=>(p.innerText||'').trim()).filter(t=>t.length>=10 &&
-              !/^(?:đăng ký|mua gói|nâng cấp|mở khóa|đăng nhập|vip)/iu.test(t));
-            const body=paragraphs.join('\n\n');
-            if(body.length>best.length && body.length<=200000)best=body;
+          // PWA chapter text can live in divs/spans rather than <p> tags.
+          // Collect only text visible in the authenticated browser.
+          const selectors=[
+            '[data-chapter-content]','[class*="chapter-content"]',
+            '[class*="chapterContent"]','[class*="chapter-body"]',
+            '[class*="reader-content"]','[class*="readerContent"]',
+            '[class*="reading-content"]','[class*="readingContent"]',
+            '.prose','[role="article"]','article','main'
+          ];
+          let best='',bestScore=0;
+          for(const selector of selectors){
+            for(const root of document.querySelectorAll(selector)){
+              if(root.closest('[hidden],[aria-hidden="true"],nav,header,footer,aside,form'))continue;
+              if(!root.getClientRects().length)continue;
+              const css=getComputedStyle(root);
+              if(css.display==='none'||css.visibility==='hidden')continue;
+              const clone=root.cloneNode(true);
+              clone.querySelectorAll('nav,header,footer,aside,script,style,button,form,iframe,[hidden],[aria-hidden="true"],[class*="advert"],[class*="comment"]').forEach(n=>n.remove());
+              const paragraphs=Array.from(root.querySelectorAll('p,[data-paragraph]'))
+                .filter(p=>p.getClientRects().length&&
+                  getComputedStyle(p).visibility!=='hidden')
+                .map(p=>(p.innerText||'').trim()).filter(Boolean);
+              // innerText excludes CSS-hidden content; textContent may include locked paragraphs.
+              const candidate=(paragraphs.length>=3?paragraphs.join('\n\n'):(root.innerText||'')).trim();
+              if(candidate.length<450||candidate.length>200000)continue;
+              const navigationalLinks=root.querySelectorAll('a[href]').length;
+              const lines=candidate.split(/\n+/).map(t=>t.trim()).filter(Boolean);
+              const proseLines=lines.filter(t=>t.length>=35&&!/^(?:chương\s*\d+|đăng ký|nâng cấp|đọc tiếp|danh sách chương|vip)/iu.test(t));
+              if(proseLines.length<3||navigationalLinks>Math.max(20,proseLines.length*2))continue;
+              const score=proseLines.join('').length - navigationalLinks*60;
+              if(score>bestScore){bestScore=score;best=candidate}
+            }
           }
           return best;
         }
@@ -846,12 +877,18 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         return best;
       }
       function check(){
-        if(!chapterURL(location.href))return;
+        const urlIsChapter=chapterURL(location.href);
+        if(!laca&&!urlIsChapter)return;
         const heading=chapterTitle();
         if(!heading)return;
         const body=readBody();
         if(body.length<450)return;
-        const fingerprint=location.href+'|'+body.length+'|'+body.slice(-80);
+        // A Lacatruyen SPA can display a chapter without changing the
+        // /story/<slug> location. Signal this only with visible prose + title.
+        const pwaReader=laca&&!urlIsChapter&&
+          (location.pathname==='/story/'+novelSlug || location.pathname==='/story/'+novelSlug+'/');
+        if(!urlIsChapter&&!pwaReader)return;
+        const fingerprint=location.href+'|'+heading+'|'+body.length+'|'+body.slice(-80);
         if(fingerprint===sent)return;
         stable=fingerprint===last?stable+1:0;
         last=fingerprint;
@@ -862,7 +899,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         window.webkit.messageHandlers.autoChapter.postMessage({
           url:location.href,title:title.slice(0,180),
           bookTitle: ai?title.slice(0,180):'',
-          chapter:heading,body,
+          chapter:heading,body,readerVisible:laca,
           nextUrl:neighbor(1),prevUrl:neighbor(-1)
         });
       }
