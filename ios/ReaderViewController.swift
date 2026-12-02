@@ -921,6 +921,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
     }
     private func finishFreeChapterBatch(_ reason: String) {
+        // Only a completed batch should open the first successfully downloaded
+        // chapter; failures and user cancellations keep the current reader.
+        let completed = reason == "Hoàn tất các chương tìm thấy"
+        let bookToOpen = completed && batchSaved > 0 ? batchSourceBookURL : nil
         batchActive = false
         batchAwaitingCatalog = false
         batchGeneration += 1
@@ -934,6 +938,21 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         batchRowClicked = false
         batchSourceBookURL = nil
         batchIndex = 0
+        if let bookToOpen = bookToOpen {
+            guard let data = try? JSONSerialization.data(withJSONObject: bookToOpen.absoluteString,
+                                                          options: [.fragmentsAllowed]),
+                  let literal = String(data: data, encoding: .utf8) else { return }
+            reader.evaluateJavaScript("window.hbookOpenFirstDownloadedChapter?.(" + literal + ")") {
+                [weak self] result, error in
+                guard let self = self else { return }
+                if error == nil, let outcome = result as? [String: Any],
+                   outcome["ok"] as? Bool == true {
+                    self.sourcePanel.isHidden = true
+                } else {
+                    self.batchStatusLabel.text = "Đã lưu nhưng chưa mở được chương đầu"
+                }
+            }
+        }
     }
     private func loadNextFreeChapter() {
         guard batchActive else { return }
@@ -944,7 +963,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         let generation = batchGeneration
         sourceLabel.text = "Đang tải"
-        batchStatusLabel.text = "Chương \(batchIndex + 1)/\(total) · Lưu \(batchSaved) · Bỏ qua \(batchSkipped)"
+        let selectedNumber = batchRowMode ? batchChapterNumbers[batchIndex] :
+            (Int(batchChapterURLs[batchIndex].lastPathComponent.split(separator: "-").dropFirst().first ?? "") ?? batchIndex + 1)
+        batchStatusLabel.text = "Đang tải chương \(selectedNumber) (\(batchIndex + 1)/\(total)) · Lưu \(batchSaved)"
         if batchRowMode {
             batchRowClicked = false
             batchRowClickAttempts = 0
