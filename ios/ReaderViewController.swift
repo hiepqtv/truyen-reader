@@ -296,6 +296,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var batchAwaitingCatalog = false
     private var batchDiscoveryAttempts = 0
     private var batchDiscoveryStableRounds = 0
+    private var batchFirstChapterRetry = false
     private var batchFoundLinks: Set<String> = []
     private var batchFoundRows: Set<Int> = []
     private var batchChapterNumbers: [Int] = []
@@ -667,6 +668,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         batchAwaitingCatalog = isLacatruyenHost(root.host)
         batchDiscoveryAttempts = 0
         batchDiscoveryStableRounds = 0
+        batchFirstChapterRetry = false
         batchFoundLinks.removeAll()
         batchFoundRows.removeAll()
         batchRowMode = false
@@ -915,11 +917,34 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     (self.batchChapterNumbers.first ?? 0) :
                     (Int(self.batchChapterURLs.first?.lastPathComponent.split(separator: "-").dropFirst().first ?? "") ?? 0)
                 guard firstAvailable == 1 else {
-                    // The first tab may not yet have rendered. Do not begin
-                    // from a later chapter; let the user retry the catalog.
-                    self.batchAwaitingCatalog = false
-                    self.batchButton.setTitle("Tải miễn phí", for: .normal)
-                    self.batchStatusLabel.text = "Chưa đọc được chương 1 trong nhóm 1–50 · Chưa tải"
+                    // PWA may still be displaying its last-used chapter tab.
+                    // Explicitly return to 1-50 and retry discovery ONCE.
+                    if !self.batchFirstChapterRetry {
+                        self.batchFirstChapterRetry = true
+                        self.batchDiscoveryAttempts = 0
+                        self.batchDiscoveryStableRounds = 0
+                        self.batchStatusLabel.text = "Đang quay về nhóm 1–50 để tìm chương 1"
+                        let firstTabJS = #"""
+                        (() => {
+                          const tabs=[...document.querySelectorAll('button,a,[role="tab"],[role="button"],div,span')]
+                            .filter(e=>e.getClientRects().length>0&&e.childElementCount<3);
+                          const first=tabs.find(e=>/^1\\s*[-–]\\s*50$/.test((e.innerText||'').trim()));
+                          const el=first?.closest('button,a,[role="tab"],[role="button"]')||first;
+                          if(el){el.click();window.__hbookFirstTabSelected=true;return true}
+                          return false;
+                        })()
+                        """#
+                        self.chapterBrowser.evaluateJavaScript(firstTabJS) { [weak self] _, _ in
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                guard let self = self, self.batchAwaitingCatalog else { return }
+                                self.discoverFreeChapterLinks()
+                            }
+                        }
+                    } else {
+                        self.batchAwaitingCatalog = false
+                        self.batchButton.setTitle("Tải miễn phí", for: .normal)
+                        self.batchStatusLabel.text = "Chưa đọc được chương 1 trong nhóm 1–50 · Chưa tải"
+                    }
                     return
                 }
                 self.batchIndex = 0
