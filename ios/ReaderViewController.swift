@@ -886,60 +886,55 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         return words.filter(w=>common.has(w)).length/words.length;
       }
       function visibleVisualText(root){
-        // Some sites shuffle DOM character order while CSS restores what readers see.
-        // Reconstruct only the visible glyphs from their actual on-screen geometry.
+        // Reconstruct *rendered* grapheme order instead of DOM character order.
+        // The site can place text spans with CSS visual-order transforms.
         const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
-        const pieces=[];const range=document.createRange();
-        let node;
-        while((node=walker.nextNode())&&pieces.length<45000){
-          if(!node.textContent?.trim())continue;
+        const pieces=[],range=document.createRange();
+        const segmenter=typeof Intl.Segmenter==='function'?
+          new Intl.Segmenter('vi',{granularity:'grapheme'}):null;
+        let node,processed=0;
+        while((node=walker.nextNode()) && processed<22000){
+          const value=node.textContent||'';
+          if(!value.trim())continue;
           const parent=node.parentElement;
           if(!parent||parent.closest('script,style,nav,header,footer,aside,form,[hidden],[aria-hidden="true"]'))continue;
           const css=getComputedStyle(parent);
           if(css.display==='none'||css.visibility==='hidden'||Number(css.opacity)===0)continue;
-          range.selectNodeContents(node);
-          const rects=Array.from(range.getClientRects()).filter(r=>r.width>0.1&&r.height>0.1);
-          if(!rects.length)continue;
-          const value=node.textContent||'';
-          // Split visual line fragments at grapheme boundaries when necessary.
-          // Most shuffled chapters use one glyph per absolutely-positioned span.
-          if(rects.length===1){
-            const r=rects[0];pieces.push({top:r.top,left:r.left,right:r.right,txt:value,size:parseFloat(css.fontSize)||20});
-          }else if(value.length<=180 && pieces.length<40000){
-            const chars=typeof Intl?.Segmenter==='function'?
-              Array.from(new Intl.Segmenter('vi',{granularity:'grapheme'}).segment(value),x=>x.segment):
-              Array.from(value);
-            let offset=0;
-            for(const ch of chars){
-              range.setStart(node,offset);range.setEnd(node,offset+ch.length);
-              offset+=ch.length;
-              const r=range.getBoundingClientRect();
-              if(r.width>0.1&&r.height>0.1)pieces.push({top:r.top,left:r.left,right:r.right,txt:ch,size:parseFloat(css.fontSize)||20});
+          const chars=segmenter?
+            Array.from(segmenter.segment(value),x=>x.segment):Array.from(value);
+          let offset=0;
+          for(const ch of chars){
+            const start=offset;offset+=ch.length;
+            if(!ch.trim()){processed++;continue}
+            range.setStart(node,start);range.setEnd(node,offset);
+            const rect=range.getBoundingClientRect();
+            if(rect.width>0.1&&rect.height>0.1){
+              pieces.push({top:rect.top,left:rect.left,right:rect.right,
+                txt:ch,size:parseFloat(css.fontSize)||20});
             }
+            processed++;
+            if(processed>=22000)break;
           }
         }
         range.detach?.();
-        if(pieces.length<50||pieces.length>=45000)return '';
+        if(pieces.length<100 || processed>=22000)return '';
         pieces.sort((a,b)=>a.top-b.top||a.left-b.left);
         const lines=[];
-        for(const piece of pieces){
+        for(const glyph of pieces){
           const last=lines[lines.length-1];
-          const tol=Math.max(3,piece.size*.32);
-          if(last && Math.abs(piece.top-last.top)<=tol)last.items.push(piece);
-          else lines.push({top:piece.top,items:[piece]});
+          const tolerance=Math.max(3,glyph.size*.25);
+          if(last&&Math.abs(glyph.top-last.top)<=tolerance)last.items.push(glyph);
+          else lines.push({top:glyph.top,items:[glyph]});
         }
         const output=[];
         for(const line of lines){
-          const items=line.items.sort((a,b)=>a.left-b.left);
-          let text='',prev=null;
-          for(const p of items){
-            const gap=prev?p.left-prev.right:0;
-            if(prev && gap>Math.max(3.5,Math.min(prev.size,p.size)*.20) &&
-               !/\s$/.test(text) && !/^\s/.test(p.txt))text+=' ';
-            text+=p.txt;
-            prev=p;
+          const letters=line.items.sort((a,b)=>a.left-b.left);
+          let value='',prev=null;
+          for(const p of letters){
+            if(prev && p.left-prev.right>Math.max(3.5,Math.min(prev.size,p.size)*.22))value+=' ';
+            value+=p.txt;prev=p;
           }
-          if(text.trim())output.push(text.trim());
+          if(value.trim())output.push(value.trim());
         }
         return output.join('\n').trim();
       }
