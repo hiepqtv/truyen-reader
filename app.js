@@ -209,7 +209,7 @@ function sourceProfile(link){
         root:'https://'+u.hostname+'/'+seg[0],
         chapter:seg.length>=3&&/^chuong-\d+/i.test(seg[2])};
     }
-    if(['lacatruyen.email','www.lacatruyen.email'].includes(u.hostname)){
+    if(['lacatruyen.email','www.lacatruyen.email','lacatruyen.com','www.lacatruyen.com'].includes(u.hostname)){
       const validSlug=x=>/^[a-z0-9-]{3,180}$/i.test(x||'');
       // Lacatruyen is a PWA. Its reader can use a separate /read route
       // rather than nesting a chapter below /story.
