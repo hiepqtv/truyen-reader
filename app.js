@@ -256,7 +256,7 @@ function importFromClipboardText(value){
   receiveChapterFromHash();
 }
 function validChapterLink(link){try{const u=new URL(link);return sourceProfile(u.href)?.chapter?u.href:null}catch{return null}}
-function importChapterPacket(p){const u=new URL(p.url);if(!sourceProfile(p.url)?.chapter)throw Error('Nguồn truyện không được hỗ trợ');if(typeof p.body!=='string'||p.body.trim().length<100||p.body.length>200000)throw Error('Nội dung chương không hợp lệ');const key=u.pathname.replace(/\/$/,'').split('/').slice(0,-1).join('/');let b=books.find(x=>novelSlugFromURL(x.url)===novelSlugFromURL(p.url));if(!b){b={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),title:p.bookTitle||p.title||novelNameFromURL(p.url),url:p.url,chapter:p.chapter||'Chương mới',body:p.body,position:0,chapterCache:{},nextUrl:validChapterLink(p.nextUrl),prevUrl:validChapterLink(p.prevUrl),coverUrl:validCoverUrl(p.coverUrl)};books.unshift(b)}else{if(p.bookTitle&&(b.title==='Truyện mới'||b.title===novelNameFromURL(b.url)))b.title=p.bookTitle;b.chapterCache=b.chapterCache||{};if(b.body&&b.url&&b.url!==p.url)b.chapterCache[b.url]={chapter:b.chapter,body:b.body,nextUrl:b.nextUrl||null,prevUrl:b.prevUrl||null};b.url=p.url;b.chapter=p.chapter||'Chương mới';b.body=p.body;b.position=0;b.nextUrl=validChapterLink(p.nextUrl);b.prevUrl=validChapterLink(p.prevUrl);b.coverUrl=validCoverUrl(p.coverUrl)||b.coverUrl||null}save();renderBooks();openBook(b.id)}
+function importChapterPacket(p){const u=new URL(p.url);if(!sourceProfile(p.url)?.chapter)throw Error('Nguồn truyện không được hỗ trợ');if(typeof p.body!=='string'||p.body.trim().length<100||p.body.length>200000)throw Error('Nội dung chương không hợp lệ');const chapterBody=stripWebsiteFooter(p.body);let b=books.find(x=>novelSlugFromURL(x.url)===novelSlugFromURL(p.url));if(!b){b={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),title:p.bookTitle||p.title||novelNameFromURL(p.url),url:p.url,chapter:p.chapter||'Chương mới',body:chapterBody,position:0,chapterCache:{},nextUrl:validChapterLink(p.nextUrl),prevUrl:validChapterLink(p.prevUrl),coverUrl:validCoverUrl(p.coverUrl)};books.unshift(b)}else{if(p.bookTitle&&(b.title==='Truyện mới'||b.title===novelNameFromURL(b.url)))b.title=p.bookTitle;b.chapterCache=b.chapterCache||{};if(b.body&&b.url&&b.url!==p.url)b.chapterCache[b.url]={chapter:b.chapter,body:b.body,nextUrl:b.nextUrl||null,prevUrl:b.prevUrl||null};b.url=p.url;b.chapter=p.chapter||'Chương mới';b.body=chapterBody;b.position=0;b.nextUrl=validChapterLink(p.nextUrl);b.prevUrl=validChapterLink(p.prevUrl);b.coverUrl=validCoverUrl(p.coverUrl)||b.coverUrl||null}save();renderBooks();openBook(b.id)}
 // Native Vibook receives chapter text directly through the local WKWebView.
 // Keep existing validation, caching, positions and dictionary behavior.
 window.vibookImportChapter = function(packet){ importChapterPacket(packet); return true; };
@@ -265,6 +265,29 @@ window.addEventListener('message',event=>{if(event.source!==window||event.origin
 
 function openBook(id){const b=books.find(x=>x.id===id);if(!b)return;activeId=id;$('epubTocBtn').classList.toggle('hidden',b.type!=='epub');if(b.type==='epub'){HbookEpub.open(b).catch(hbookEpubNotice);return}if(!b.body.trim()){if(b.url){openOriginal(b.url)}else{edit(id)}return}show('reader');$('readerCaption').textContent=b.chapter||b.title;setAppearance();requestAnimationFrame(()=>{paginate();setPage(Math.min(b.position||0,pages-1));document.fonts?.ready.then(()=>{if(activeId===id&&!$('reader').classList.contains('hidden'))paginate()})})}
 function cleanText(s){return s.replace(/\r\n?/g,'\n').trim()}
+
+function stripWebsiteFooter(value){
+  const text=cleanText(String(value||''));
+  // Only remove a site notice at the very end; never cut ordinary story text.
+  const lines=text.split(/\n+/);
+  let cut=-1;
+  const notice=/^kh[oô]ng t[iì]m th[aấ]y ch[ươ]ơng n[aà]o kh[ơớ]p v[ơớ]i t[ừư] kh[oó]a[.!]?$/iu;
+  for(let i=Math.max(0,lines.length-9);i<lines.length;i++){
+    if(!notice.test(lines[i].trim()))continue;
+    const tail=lines.slice(i+1).join(' ').toLocaleLowerCase('vi');
+    if(/chưa có quy tắc đổi tên|tùy chỉnh bố cục|tải về ảnh chất lượng cao|đánh giá giúp cộng đồng|chọn truyện chất lượng/.test(tail)){
+      cut=i;break;
+    }
+  }
+  if(cut!==-1)return lines.slice(0,cut).join('\n').trim();
+  // Some chapters contain only the promotional block, without the search notice.
+  const promoStart=lines.findIndex((line,i)=>i>=lines.length-5 &&
+    /^tùy chỉnh bố cục và tải về ảnh chất lượng cao[.!]?$/iu.test(line.trim()));
+  if(promoStart!==-1 && /đánh giá giúp cộng đồng|chọn truyện chất lượng/i.test(lines.slice(promoStart+1).join(' ')))
+    return lines.slice(0,promoStart).join('\n').trim();
+  return text;
+}
+
 const DICTIONARY_STORE='truyen-reader-global-dictionary-v1';
 const DICTIONARY_DEFAULT={enabled:false,rules:[]};
 let dictionary=load(DICTIONARY_STORE,DICTIONARY_DEFAULT);
@@ -448,7 +471,7 @@ function saveDictionary(){
   // The saved page fraction is restored only after the iOS keyboard/viewport settles.
   setTimeout(()=>{if(!$('reader').classList.contains('hidden')){paginate();setPage(Math.round(fraction*(pages-1)))}} ,160);
 }
-function renderContent(){const b=active();if(!b)return;const host=$('readerText');host.replaceChildren();let chunks=replaceForDisplay(cleanText(b.body)).split(/\n\s*\n/).filter(Boolean);if(chunks.length===1)chunks=replaceForDisplay(cleanText(b.body)).split('\n').filter(Boolean);for(const t of chunks){const p=document.createElement('p');p.textContent=t.replace(/\n/g,' ');host.append(p)}}
+function renderContent(){const b=active();if(!b)return;const host=$('readerText');host.replaceChildren();let chunks=replaceForDisplay(stripWebsiteFooter(b.body)).split(/\n\s*\n/).filter(Boolean);if(chunks.length===1)chunks=replaceForDisplay(stripWebsiteFooter(b.body)).split('\n').filter(Boolean);for(const t of chunks){const p=document.createElement('p');p.textContent=t.replace(/\n/g,' ');host.append(p)}}
 function paginate(){if($('reader').classList.contains('hidden'))return;syncReaderViewport();renderContent();const area=$('readArea'),host=$('readerText');const areaW=area.getBoundingClientRect().width;const inset=areaW<=360?20:25;const innerW=Math.max(1,areaW-inset*2);const stride=innerW+inset*2;host.style.columnWidth=innerW+'px';host.style.columnGap=(inset*2)+'px';host.scrollLeft=0; // Nội dung nhiều cột được cuộn ngang theo từng trang.
 // scrollWidth is computed for all horizontally flowed columns in the fixed-height container.
 const fullWidth=host.scrollWidth;pages=Math.max(1,Math.ceil((fullWidth+1)/stride));setPage(Math.min(page,pages-1),false)}
