@@ -1,0 +1,47 @@
+name: Inspect Lacatruyen public routes
+on:
+  push:
+    branches: [experiment/hbook-truyendichai-cover-fix]
+    paths: ['.github/workflows/probe-lacatruyen.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect publicly reachable story page without authentication
+        run: |
+          python3 - <<'PY'
+          import urllib.request,urllib.parse,re,html,pathlib,datetime
+          base='https://www.lacatruyen.email/story/co-giap-vo-than-bat-dau-tu-hanh-tinh-mo'
+          lines=['# Lacatruyen public route probe',datetime.datetime.now(datetime.timezone.utc).isoformat(),'']
+          for url in [base,'https://www.lacatruyen.email/']:
+            lines.append('## '+url)
+            try:
+              req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0 Hbook public URL probe'})
+              with urllib.request.urlopen(req,timeout=18) as r:
+                data=r.read(500000).decode('utf-8','replace')
+                lines.extend(['Status: '+str(r.status),'Final URL: '+r.url,'Content type: '+str(r.headers.get('content-type'))])
+                urls=re.findall(r'(?:href|content)\s*=\s*["\']([^"\']+)["\']',data,re.I)
+                matches=[]
+                for item in urls:
+                  item=html.unescape(item)
+                  if any(x in item.lower() for x in ['/chapter','/chuong','/read','/story','login','dang-nhap']):
+                    path=urllib.parse.urljoin(r.url,item)
+                    if path not in matches: matches.append(path)
+                lines.extend(['Discovered link paths (public HTML):']+['- '+v for v in matches[:40]])
+                if not matches: lines.append('- None visible in static HTML; site may use client rendering')
+            except Exception as e:lines.append('Error: '+type(e).__name__+' '+str(e)[:180])
+            lines.append('')
+          p=pathlib.Path('diagnostics/lacatruyen-public-routes.md');p.parent.mkdir(exist_ok=True);p.write_text('\n'.join(lines),encoding='utf-8')
+          print('\n'.join(lines))
+          PY
+      - name: Save public route diagnostics
+        run: |
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add diagnostics/lacatruyen-public-routes.md
+          git commit -m "Record Lacatruyen public chapter routes" || exit 0
+          git push
