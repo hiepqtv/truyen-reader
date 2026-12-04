@@ -424,7 +424,7 @@ function aiBeginAuto(){
 }
 function aiAutoSaveResult(value){
   const original=aiOriginal,book=aiBook,index=aiIndex;
-  const text=aiStripRepeatedHeadings(aiNormalizeMechaCounters(value),book?.chapter);
+  const text=aiStripRepeatedHeadings(aiNormalizeMechaCounters(aiRepairSpeakerLabels(original,value)),book?.chapter);
   if(!book||index<0||text.length<Math.max(300,original.length*0.55)||text.length>original.length*2.2){
     aiBanner('Bản AI khác độ dài bản gốc quá nhiều; không tự lưu để tránh mất nội dung.','error');
     aiStatus('Bản AI có dấu hiệu thiếu hoặc dư nội dung; chưa tự lưu.');return;
@@ -492,6 +492,8 @@ function aiLaunchChunks(){
     const index=job.next++;
     const requestId=aiRequest+'-p'+index;
     const text=job.parts[index];
+    const masked=aiMaskProperNames(text,job.names);
+    job.nameMasks[index]=masked.tokens;
     // Each part needs only relevant glossary entries, reducing duplicated
     // input tokens and keeping terminology instructions easy to follow.
     const lower=text.toLocaleLowerCase('vi');
@@ -505,7 +507,8 @@ function aiLaunchChunks(){
       following?'ĐOẠN LIỀN SAU (CHỈ THAM KHẢO, KHÔNG XUẤT):\n'+following:''].filter(Boolean).join('\n\n');
     const prompt=[job.instructions,aiMechaPrompt,localTerms?'TỪ ĐIỂN ƯU TIÊN:\n'+localTerms:'',
       'Đây là phần '+(index+1)+'/'+job.parts.length+' của một chương. Chỉ xuất bản biên tập của phần VĂN BẢN CHÍNH; các đoạn liền kề chỉ để hiểu tình huống, tuyệt đối không lặp lại trong kết quả. Giữ đủ lời thoại, đoạn văn và chi tiết. Tự đọc lại câu chữ lần cuối, khắc phục câu gượng và nghĩa sai rõ ràng.',
-      'TÊN CHƯƠNG: '+job.title,context,'VĂN BẢN CHÍNH CẦN BIÊN TẬP:\n'+text].filter(Boolean).join('\n\n');
+      'QUY TẮC TÊN RIÊNG: ZXQNAME...ZXQ là mã đại diện tên nhân vật; giữ NGUYÊN TỪNG MÃ trong bản trả về, không phiên dịch, không xóa, không đổi số.',
+      'TÊN CHƯƠNG: '+job.title,context,'VĂN BẢN CHÍNH CẦN BIÊN TẬP:\n'+masked.text].filter(Boolean).join('\n\n');
     job.pending.set(requestId,index);
     if(!aiPost({action:'edit',requestId,model:job.model,prompt})){
       aiCancel();aiStatus('Không kết nối được Gemini trên iPhone.');return;
@@ -559,7 +562,7 @@ function aiRun(shortTest=false,auto=false){
   const parts=aiSplitParagraphs(aiOriginal);
   if(!parts.length||parts.length>80){aiFinish();aiStatus('Độ dài chương không phù hợp để xử lý.');return;}
   aiChunkJob={parts,results:Array(parts.length).fill(null),pending:new Map(),completed:0,next:0,
-    instructions,terms,model,title:aiBook.chapter};
+    instructions,terms,model,title:aiBook.chapter,names:aiSpeakerNames(aiOriginal),nameMasks:Array(parts.length)};
   aiEl('epubAIPreview').value='';
   aiStatus('Đã chia chương thành '+parts.length+' phần, xử lý tối đa 3 phần song song...');
   aiLaunchChunks();
@@ -610,7 +613,16 @@ function aiReceive(base64){
       aiStatus('Không biên tập được phần '+(index+1)+'/'+job.parts.length+': '+d.error+'. Không lưu nội dung thiếu.');
       return;
     }
-    const text=String(d.text||'').trim();
+    let text;
+    try{
+      text=aiUnmaskProperNames(String(d.text||'').trim(),job.nameMasks[index]);
+    }catch(error){
+      const pendingIDs=[...job.pending.keys()];
+      for(const requestId of pendingIDs)aiPost({action:'cancel',requestId});
+      const wasAuto=aiAutoJob;aiFinish();
+      const message='Tên riêng bị AI thay đổi ở đoạn '+(index+1)+': '+error.message+' Giữ bản cũ và EPUB gốc.';
+      aiStatus(message);if(wasAuto)aiBanner(message,'error');return;
+    }
     if(text.length<Math.max(120,job.parts[index].length*0.4)){
       const pendingIDs=[...job.pending.keys()];
       aiRequest='incomplete-'+Date.now();
@@ -647,7 +659,7 @@ function aiReceive(base64){
 function aiSave(){
   if(!aiBook||aiBusy||aiIndex!==aiBook.epubIndex)return;
   if(aiPreviewIsSample){aiStatus('Đây chỉ là đoạn biên tập thử, không được lưu thành cả chương. Hãy chạy Biên tập chương đang mở.');return;}
-  const text=aiStripRepeatedHeadings(aiNormalizeMechaCounters(aiEl('epubAIPreview').value.trim()),aiBook.chapter);
+  const text=aiStripRepeatedHeadings(aiNormalizeMechaCounters(aiRepairSpeakerLabels(aiOriginal,aiEl('epubAIPreview').value.trim())),aiBook.chapter);
   if(text.length<300){aiStatus('Bản biên tập quá ngắn.');return;}
   if((text.length<aiOriginal.length*0.55||text.length>aiOriginal.length*2.2)&&!confirm('Độ dài khác bản convert. Bạn đã kiểm tra nội dung đầy đủ?'))return;
   aiBook.epubEdits ||= {};
