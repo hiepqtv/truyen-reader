@@ -226,7 +226,14 @@ function nativeFailureBase64(encoded){
   }catch{window.hbookNativeEpubFailure?.('Không đọc được tệp từ ứng dụng Tệp.')}
 }
 function nativeSelectionCancelled(){window.hbookNativeEpubCancelled?.()}
-function chosenBody(book,body,index){return book.epubEditedMode&&book.epubEdits?.[index]?.body||body;}
+// Context-sensitive cleanup for counter "đài" used for mecha units.
+// Never rewrite ordinary uses such as "đài truyền hình", "đài quan sát".
+function aiNormalizeMechaCounters(value){
+  const machines='cơ giáp|đào sọ|hổ răng kiếm|thương binh|thiên cơ|bàn thạch|cỗ máy|robot|máy chiến đấu';
+  const pattern=new RegExp('(^|[^\\p{L}\\p{M}])([Đđ])ài(?=\\s+(?:'+machines+')(?![\\p{L}\\p{M}]))','gimu');
+  return String(value||'').replace(pattern,(whole,prefix,letter)=>prefix+(letter==='Đ'?'Cỗ':'cỗ'));
+}
+function chosenBody(book,body,index){const edited=book.epubEdits?.[index]?.body;return book.epubEditedMode&&edited?aiNormalizeMechaCounters(edited):body;}
 async function originalChapter(book,index=book.epubIndex||0){const zip=await getZip(book);return readableChapter(zip,book,index,1);}
 async function firstChapterOne(book){const index=book.epubChapters.findIndex(c=>/(?:^|\/)chapter_1\.(?:xhtml|html)$/i.test(c.path));if(index<0)throw Error('Không tìm thấy chapter_1 trong EPUB.');return jump(book,index);}
 async function showEdition(book,edited){
@@ -350,7 +357,7 @@ function aiLaunchChunks(){
     const index=job.next++;
     const requestId=aiRequest+'-p'+index;
     const text=job.parts[index];
-    const prompt=[job.instructions,job.terms?'TỪ ĐIỂN ƯU TIÊN:\n'+job.terms:'',
+    const prompt=[job.instructions,aiMechaPrompt,job.terms?'TỪ ĐIỂN ƯU TIÊN:\n'+job.terms:'',
       'Đây là phần '+(index+1)+'/'+job.parts.length+' của một chương. Biên tập CHÍNH XÁC phần này, giữ đủ các đoạn và liên kết ngữ nghĩa; không tự viết phần khác.',
       'TÊN CHƯƠNG: '+job.title,'VĂN BẢN CONVERT:\n'+text].filter(Boolean).join('\n\n');
     job.pending.set(requestId,index);
@@ -360,11 +367,12 @@ function aiLaunchChunks(){
   }
 }
 const aiDefaultPrompt='Bạn là biên tập viên chuyên nghiệp truyện khoa huyễn và cơ giáp Trung Quốc. Biên tập bản convert tiếng Việt thô thành văn xuôi tự nhiên, mạch lạc, giữ nguyên tất cả sự kiện, thứ tự, lời thoại, tên nhân vật và thuật ngữ. Không thêm, bớt, tóm tắt hay suy diễn. Tuân thủ từ điển ưu tiên, giữ nhất quán đại từ nhân xưng theo ngữ cảnh. Chỉ trả về TOÀN BỘ nội dung chương đã biên tập bằng tiếng Việt, không giải thích, không Markdown.';
+const aiMechaPrompt='QUY TẮC BIÊN TẬP BẮT BUỘC: Trong ngữ cảnh đếm cơ giáp, robot hay các loại cơ giáp Đào Sọ, Hổ Răng Kiếm, Thương Binh, Thiên Cơ, từ convert "đài" phải biên tập thành "cỗ". Ví dụ: "ba đài đào sọ" → "ba cỗ Đào Sọ"; "hai đài hổ răng kiếm" → "hai cỗ Hổ Răng Kiếm"; "22 đài cơ giáp" → "22 cỗ cơ giáp". Tuyệt đối không đổi "đài" trong "đài truyền hình", "đài quan sát", "đài chỉ huy". Sau khi viết xong, đọc soát và sửa cách dùng từ máy móc, câu sai chủ vị, cụm Hán-Việt không tự nhiên; không làm mất nội dung.';
 const aiStatus=s=>{aiEl('epubAIStatus').textContent=s;};
 function aiPost(value){const h=window.webkit?.messageHandlers?.hbookGemini;if(!h){aiStatus('Chỉ hoạt động trong ứng dụng iPhone Hbook.');return false;}h.postMessage(value);return true;}
 async function aiRefresh(){
   if(!aiBook)return;
-  try{const d=await originalChapter(aiBook);aiIndex=d.index;aiOriginal=d.body;aiEl('epubAIOriginal').value=d.body;aiEl('epubAIPreview').value=aiBook.epubEdits?.[aiIndex]?.body||'';aiStatus('Đã đọc '+d.chapter+' ('+d.body.length+' ký tự).');}
+  try{const d=await originalChapter(aiBook);aiIndex=d.index;aiOriginal=d.body;aiEl('epubAIOriginal').value=d.body;aiEl('epubAIPreview').value=aiNormalizeMechaCounters(aiBook.epubEdits?.[aiIndex]?.body||'');aiPreviewIsSample=!aiBook.epubEdits?.[aiIndex]?.body;aiStatus('Đã đọc '+d.chapter+' ('+d.body.length+' ký tự).');}
   catch(e){aiStatus(e.message);}
 }
 async function aiOpen(){
@@ -395,7 +403,7 @@ function aiRun(shortTest=false){
   aiEl('epubAIRun').disabled=true;aiEl('epubAITrial').disabled=true;aiEl('epubAICancel').classList.remove('hidden');
   aiTicker=setInterval(aiTick,1000);
   if(shortTest){
-    const prompt=[instructions,terms?'TỪ ĐIỂN ƯU TIÊN:\n'+terms:'',
+    const prompt=[instructions,aiMechaPrompt,terms?'TỪ ĐIỂN ƯU TIÊN:\n'+terms:'',
       'CHỈ BIÊN TẬP ĐOẠN THỬ SAU, KHÔNG PHẢI CẢ CHƯƠNG.',
       'CONVERT GỐC:\n'+aiOriginal.slice(0,1250)].filter(Boolean).join('\n\n');
     aiStatus('Đang biên tập 1.250 ký tự mẫu...');
@@ -448,7 +456,8 @@ function aiReceive(base64){
         aiFinish();aiStatus('Phản hồi chưa đủ toàn chương; không cho lưu.');return;
       }
       aiFinish();aiPreviewIsSample=false;
-      aiEl('epubAIPreview').value=combined;
+      const normalized=aiNormalizeMechaCounters(combined);
+      aiEl('epubAIPreview').value=normalized;
       aiStatus('Đã biên tập đủ '+job.parts.length+' phần ('+combined.length+' ký tự). Hãy đối chiếu trước khi lưu.');
       return;
     }
@@ -460,14 +469,14 @@ function aiReceive(base64){
   if(d.error){aiStatus('Gemini: '+d.error);return;}
   const text=String(d.text||'').trim();
   if(text.length<120){aiStatus('Đoạn thử trả về quá ngắn; không lưu.');return;}
-  aiEl('epubAIPreview').value=text;
+  aiEl('epubAIPreview').value=aiNormalizeMechaCounters(text);
   aiPreviewIsSample=true;
   aiStatus('Đã biên tập đoạn mẫu ('+text.length+' ký tự) bằng '+(d.modelUsed||'Gemini')+'. Không lưu như toàn chương.');
 }
 function aiSave(){
   if(!aiBook||aiBusy||aiIndex!==aiBook.epubIndex)return;
   if(aiPreviewIsSample){aiStatus('Đây chỉ là đoạn biên tập thử, không được lưu thành cả chương. Hãy chạy Biên tập chương đang mở.');return;}
-  const text=aiEl('epubAIPreview').value.trim();
+  const text=aiNormalizeMechaCounters(aiEl('epubAIPreview').value.trim());
   if(text.length<300){aiStatus('Bản biên tập quá ngắn.');return;}
   if((text.length<aiOriginal.length*0.55||text.length>aiOriginal.length*2.2)&&!confirm('Độ dài khác bản convert. Bạn đã kiểm tra nội dung đầy đủ?'))return;
   aiBook.epubEdits ||= {};
@@ -490,6 +499,13 @@ function setupAi(){
   aiEl('epubAIRun').onclick=()=>aiRun(false);
   aiEl('epubAITrial').onclick=()=>aiRun(true);
   aiEl('epubAICancel').onclick=aiCancel;
+  aiEl('epubAIReviewTerms').onclick=()=>{
+    if(aiBusy){aiStatus('Đang biên tập, hãy đợi kết quả.');return;}
+    const before=aiEl('epubAIPreview').value,after=aiNormalizeMechaCounters(before);
+    aiEl('epubAIPreview').value=after;
+    const count=(before.match(/\bđài\b/giu)||[]).length;
+    aiStatus(before===after?'Không thấy mẫu “đài” chỉ cơ giáp cần sửa tự động. Hãy kiểm tra thủ công các cụm khác.':'Đã rà soát và sửa các cụm “đài” chỉ cơ giáp. Kiểm tra bản AI rồi bấm Lưu bản biên tập. (Tổng “đài” phát hiện: '+count+')');
+  };
   aiEl('epubAISaveDraft').onclick=aiSave;
   aiEl('epubAIShowOriginal').onclick=()=>aiShow(false);
   aiEl('epubAIShowEdited').onclick=()=>aiShow(true);
