@@ -324,11 +324,23 @@ const aiEl=id=>document.getElementById(id);
 let aiBook=null,aiIndex=-1,aiOriginal='',aiRequest='',aiBusy=false,aiTicker=null,aiStartedAt=0,aiShortTest=false,aiPreviewIsSample=false,aiChunkJob=null;
 
 let aiHasKey=null,aiAutoJob=false,aiPendingAuto=null,aiAuthIssue='';
+let aiBannerTimer=null;
 function aiBanner(message,kind='info'){
   const el=aiEl('epubAIReaderStatus');if(!el)return;
+  if(aiBannerTimer!==null){clearTimeout(aiBannerTimer);aiBannerTimer=null;}
   el.textContent=message||'';
   el.dataset.kind=kind;
   el.classList.toggle('hidden',!message);
+  if(!message)return;
+  // A running progress indicator may stay, but it never obscures reader text.
+  // Completed notices vanish automatically, including when returning to a
+  // chapter with a previously saved AI version.
+  const duration=kind==='success'?2300:kind==='error'?6500:3500;
+  const persistent=kind==='progress';
+  if(!persistent)aiBannerTimer=setTimeout(()=>{
+    if(el.textContent===message){el.classList.add('hidden');el.textContent='';}
+    aiBannerTimer=null;
+  },duration);
 }
 function aiAutoEnabled(){return window.hbookAIGetPrefs?.().auto!==false;}
 function aiOnChapterOpened(book,data){
@@ -395,7 +407,7 @@ function aiTick(){
   const elapsed=Math.max(0,Math.floor((Date.now()-aiStartedAt)/1000));
   const progress=aiChunkJob?' · Đã xong '+aiChunkJob.completed+'/'+aiChunkJob.parts.length+' đoạn':'';
   aiStatus('Gemini đang biên tập'+progress+' · '+Math.floor(elapsed/60)+' phút '+String(elapsed%60).padStart(2,'0')+' giây.');
-  if(aiAutoJob)aiBanner('Đang biên tập EPUB'+progress+' · '+elapsed+'s (vẫn đọc bản gốc được)');
+  if(aiAutoJob)aiBanner('Đang biên tập EPUB'+progress+' · '+elapsed+'s','progress');
   if(elapsed>=85){aiCancel();aiStatus('Đã dừng sau 85 giây. Chương gốc vẫn nguyên vẹn; hãy thử lại hoặc chọn đoạn ngắn.');}
 }
 function aiSplitParagraphs(text, limit=1500){
