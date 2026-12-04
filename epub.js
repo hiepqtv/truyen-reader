@@ -298,10 +298,67 @@ function receiveSave(id,ok){const p=saved.get(id);if(!p)return;saved.delete(id);
 function remove(book){missingCovers.delete(book.id);coverJobs.delete(book.id);zips.delete(book.id);bridge()?.postMessage({action:'delete',id:book.id});}
 
 const aiEl=id=>document.getElementById(id);
-let aiBook=null,aiIndex=-1,aiOriginal='',aiRequest='',aiBusy=false,aiTicker=null,aiStartedAt=0,aiShortTest=false,aiPreviewIsSample=false;
-function aiFinish(){aiBusy=false;aiEl('epubAIRun').disabled=false;aiEl('epubAITrial').disabled=false;aiEl('epubAICancel').classList.add('hidden');if(aiTicker!==null){clearInterval(aiTicker);aiTicker=null;}}
-function aiCancel(){if(!aiBusy)return;const requestId=aiRequest;aiRequest='cancelled-'+Date.now();aiFinish();aiPost({action:'cancel',requestId});aiStatus('Đã hủy biên tập. Không có nội dung nào được lưu.');}
-function aiTick(){if(!aiBusy)return;const elapsed=Math.max(0,Math.floor((Date.now()-aiStartedAt)/1000));aiStatus('Gemini đang biên tập · '+Math.floor(elapsed/60)+' phút '+String(elapsed%60).padStart(2,'0')+' giây. Nếu quá lâu, hãy bấm Hủy yêu cầu.');if(elapsed>=70){aiCancel();aiStatus('Hết thời gian phản hồi. Đã hủy yêu cầu; hãy kiểm tra kết nối hoặc chọn mô hình khác.');}}
+let aiBook=null,aiIndex=-1,aiOriginal='',aiRequest='',aiBusy=false,aiTicker=null,aiStartedAt=0,aiShortTest=false,aiPreviewIsSample=false,aiChunkJob=null;
+function aiFinish(){
+  aiBusy=false;aiChunkJob=null;
+  aiEl('epubAIRun').disabled=false;aiEl('epubAITrial').disabled=false;
+  aiEl('epubAICancel').classList.add('hidden');
+  if(aiTicker!==null){clearInterval(aiTicker);aiTicker=null;}
+}
+function aiCancel(){
+  if(!aiBusy)return;
+  const ids=aiChunkJob?[...aiChunkJob.pending.keys()]:[aiRequest];
+  aiRequest='cancelled-'+Date.now();
+  for(const requestId of ids)aiPost({action:'cancel',requestId});
+  aiFinish();aiStatus('Đã hủy. Không lưu chương chưa biên tập xong.');
+}
+function aiTick(){
+  if(!aiBusy)return;
+  const elapsed=Math.max(0,Math.floor((Date.now()-aiStartedAt)/1000));
+  const progress=aiChunkJob?' · Đã xong '+aiChunkJob.completed+'/'+aiChunkJob.parts.length+' đoạn':'';
+  aiStatus('Gemini đang biên tập'+progress+' · '+Math.floor(elapsed/60)+' phút '+String(elapsed%60).padStart(2,'0')+' giây.');
+  if(elapsed>=85){aiCancel();aiStatus('Đã dừng sau 85 giây. Chương gốc vẫn nguyên vẹn; hãy thử lại hoặc chọn đoạn ngắn.');}
+}
+function aiSplitParagraphs(text, limit=1500){
+  const blocks=String(text).split(/\n\s*\n/).map(x=>x.trim()).filter(Boolean),parts=[];
+  let current='';
+  const flush=()=>{if(current){parts.push(current);current='';}};
+  for(const block of blocks){
+    if(block.length>limit){
+      flush();
+      let remaining=block;
+      while(remaining.length>limit){
+        let cut=remaining.lastIndexOf('. ',limit);
+        if(cut<limit*0.5)cut=remaining.lastIndexOf(' ',limit);
+        if(cut<limit*0.5)cut=limit;
+        else cut+=1;
+        parts.push(remaining.slice(0,cut).trim());
+        remaining=remaining.slice(cut).trim();
+      }
+      if(remaining)current=remaining;
+    }else if(current && current.length+block.length+2>limit){
+      flush();current=block;
+    }else current+=(current?'\n\n':'')+block;
+  }
+  flush();
+  return parts;
+}
+function aiLaunchChunks(){
+  const job=aiChunkJob;
+  if(!job||!aiBusy)return;
+  while(job.pending.size<2 && job.next<job.parts.length){
+    const index=job.next++;
+    const requestId=aiRequest+'-p'+index;
+    const text=job.parts[index];
+    const prompt=[job.instructions,job.terms?'TỪ ĐIỂN ƯU TIÊN:\n'+job.terms:'',
+      'Đây là phần '+(index+1)+'/'+job.parts.length+' của một chương. Biên tập CHÍNH XÁC phần này, giữ đủ các đoạn và liên kết ngữ nghĩa; không tự viết phần khác.',
+      'TÊN CHƯƠNG: '+job.title,'VĂN BẢN CONVERT:\n'+text].filter(Boolean).join('\n\n');
+    job.pending.set(requestId,index);
+    if(!aiPost({action:'edit',requestId,model:job.model,prompt})){
+      aiCancel();aiStatus('Không kết nối được Gemini trên iPhone.');return;
+    }
+  }
+}
 const aiDefaultPrompt='Bạn là biên tập viên chuyên nghiệp truyện khoa huyễn và cơ giáp Trung Quốc. Biên tập bản convert tiếng Việt thô thành văn xuôi tự nhiên, mạch lạc, giữ nguyên tất cả sự kiện, thứ tự, lời thoại, tên nhân vật và thuật ngữ. Không thêm, bớt, tóm tắt hay suy diễn. Tuân thủ từ điển ưu tiên, giữ nhất quán đại từ nhân xưng theo ngữ cảnh. Chỉ trả về TOÀN BỘ nội dung chương đã biên tập bằng tiếng Việt, không giải thích, không Markdown.';
 const aiStatus=s=>{aiEl('epubAIStatus').textContent=s;};
 function aiPost(value){const h=window.webkit?.messageHandlers?.hbookGemini;if(!h){aiStatus('Chỉ hoạt động trong ứng dụng iPhone Hbook.');return false;}h.postMessage(value);return true;}
@@ -325,16 +382,33 @@ async function aiFirst(){
 }
 function aiRun(shortTest=false){
   if(aiBusy||!aiBook||!aiOriginal)return;
-  if(window.hbookAIGetActive?.()?.id!==aiBook.id||aiBook.epubIndex!==aiIndex){aiStatus('Vui lòng mở lại chương để biên tập.');return;}
+  if(window.hbookAIGetActive?.()?.id!==aiBook.id||aiBook.epubIndex!==aiIndex){
+    aiStatus('Vui lòng mở lại chương để biên tập.');return;
+  }
   const rules=aiEl('epubAIUseGlossary').checked?window.hbookAIGetGlossary?.():[];
-  const terms=(Array.isArray(rules)?rules:[]).slice(0,200).filter(r=>r?.from&&r?.to).map(r=>String(r.from).slice(0,120)+' -> '+String(r.to).slice(0,120)).join('\n');
-  const excerpt=shortTest?aiOriginal.slice(0,1250):aiOriginal;
-  const prompt=[aiEl('epubAIPrompt').value||aiDefaultPrompt,terms?'TỪ ĐIỂN ƯU TIÊN:\n'+terms:'',shortTest?'CHỈ BIÊN TẬP ĐOẠN MẪU SAU; KHÔNG PHẢI TOÀN CHƯƠNG.':'','TÊN CHƯƠNG: '+aiBook.chapter,'CONVERT GỐC:\n'+excerpt].filter(Boolean).join('\n\n');
-  aiBusy=true;aiShortTest=shortTest;aiPreviewIsSample=false;aiRequest='r'+Date.now();aiStartedAt=Date.now();
+  const terms=(Array.isArray(rules)?rules:[]).slice(0,200).filter(r=>r?.from&&r?.to)
+    .map(r=>String(r.from).slice(0,120)+' -> '+String(r.to).slice(0,120)).join('\n');
+  const instructions=aiEl('epubAIPrompt').value||aiDefaultPrompt;
+  const model=aiEl('epubAIModel').value;
+  aiBusy=true;aiShortTest=shortTest;aiPreviewIsSample=true;
+  aiRequest='r'+Date.now()+Math.random().toString(36).slice(2,6);aiStartedAt=Date.now();
   aiEl('epubAIRun').disabled=true;aiEl('epubAITrial').disabled=true;aiEl('epubAICancel').classList.remove('hidden');
-  aiStatus(shortTest?'Đang thử biên tập 1.250 ký tự để đo tốc độ...':'Đang gửi toàn bộ chương tới Gemini...');
   aiTicker=setInterval(aiTick,1000);
-  if(!aiPost({action:'edit',requestId:aiRequest,model:aiEl('epubAIModel').value,prompt}))aiFinish();
+  if(shortTest){
+    const prompt=[instructions,terms?'TỪ ĐIỂN ƯU TIÊN:\n'+terms:'',
+      'CHỈ BIÊN TẬP ĐOẠN THỬ SAU, KHÔNG PHẢI CẢ CHƯƠNG.',
+      'CONVERT GỐC:\n'+aiOriginal.slice(0,1250)].filter(Boolean).join('\n\n');
+    aiStatus('Đang biên tập 1.250 ký tự mẫu...');
+    if(!aiPost({action:'edit',requestId:aiRequest,model,prompt}))aiFinish();
+    return;
+  }
+  const parts=aiSplitParagraphs(aiOriginal);
+  if(!parts.length||parts.length>80){aiFinish();aiStatus('Độ dài chương không phù hợp để xử lý.');return;}
+  aiChunkJob={parts,results:Array(parts.length).fill(null),pending:new Map(),completed:0,next:0,
+    instructions,terms,model,title:aiBook.chapter};
+  aiEl('epubAIPreview').value='';
+  aiStatus('Đã chia chương thành '+parts.length+' phần. Đang biên tập song song 2 phần...');
+  aiLaunchChunks();
 }
 function aiReceive(base64){
   let d;try{d=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(base64),c=>c.charCodeAt(0))))}catch{aiStatus('Không đọc được phản hồi.');return;}
@@ -347,14 +421,48 @@ function aiReceive(base64){
     aiStatus('Kết nối Gemini thành công. Mô hình có thể dùng: '+(d.models||[]).slice(0,6).join(', '));
     return;
   }
-  if(d.action!=='edited'||d.requestId!==aiRequest)return;
+  if(d.action!=='edited')return;
+  if(aiChunkJob){
+    const job=aiChunkJob;
+    if(!job.pending.has(d.requestId))return;
+    const index=job.pending.get(d.requestId);job.pending.delete(d.requestId);
+    if(d.error){
+      const pendingIDs=[...job.pending.keys()];
+      aiRequest='failed-'+Date.now();
+      for(const requestId of pendingIDs)aiPost({action:'cancel',requestId});
+      aiFinish();
+      aiStatus('Không biên tập được phần '+(index+1)+'/'+job.parts.length+': '+d.error+'. Không lưu nội dung thiếu.');
+      return;
+    }
+    const text=String(d.text||'').trim();
+    if(text.length<Math.max(120,job.parts[index].length*0.4)){
+      const pendingIDs=[...job.pending.keys()];
+      aiRequest='incomplete-'+Date.now();
+      for(const requestId of pendingIDs)aiPost({action:'cancel',requestId});
+      aiFinish();aiStatus('Phần '+(index+1)+' trả về quá ngắn. Đã dừng để tránh mất nội dung.');return;
+    }
+    job.results[index]=text;job.completed++;
+    if(job.completed===job.parts.length){
+      const combined=job.results.join('\n\n').trim();
+      if(job.results.some(x=>!x)||combined.length<aiOriginal.length*0.5){
+        aiFinish();aiStatus('Phản hồi chưa đủ toàn chương; không cho lưu.');return;
+      }
+      aiFinish();aiPreviewIsSample=false;
+      aiEl('epubAIPreview').value=combined;
+      aiStatus('Đã biên tập đủ '+job.parts.length+' phần ('+combined.length+' ký tự). Hãy đối chiếu trước khi lưu.');
+      return;
+    }
+    aiStatus('Đã biên tập '+job.completed+'/'+job.parts.length+' phần. Đang ghép theo thứ tự...');
+    aiLaunchChunks();return;
+  }
+  if(d.requestId!==aiRequest)return;
   aiFinish();
   if(d.error){aiStatus('Gemini: '+d.error);return;}
   const text=String(d.text||'').trim();
-  if(text.length<300){aiStatus('Phản hồi quá ngắn; chưa lưu.');return;}
+  if(text.length<120){aiStatus('Đoạn thử trả về quá ngắn; không lưu.');return;}
   aiEl('epubAIPreview').value=text;
-  aiPreviewIsSample=aiShortTest;
-  aiStatus((aiShortTest?'Đoạn thử, KHÔNG được lưu như cả chương. ':'')+'Đã có bản AI ('+text.length+' ký tự) từ '+(d.modelUsed||'Gemini')+'. Hãy đối chiếu và lưu thủ công.');
+  aiPreviewIsSample=true;
+  aiStatus('Đã biên tập đoạn mẫu ('+text.length+' ký tự) bằng '+(d.modelUsed||'Gemini')+'. Không lưu như toàn chương.');
 }
 function aiSave(){
   if(!aiBook||aiBusy||aiIndex!==aiBook.epubIndex)return;
