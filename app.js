@@ -21,6 +21,7 @@ function save(){const value=JSON.stringify(books);vibookBackup(STORE,value);writ
 function saveSettings(){const value=JSON.stringify(settings);vibookBackup(SETTINGS,value);writeLocal(SETTINGS,value)}
 // Share the canonical in-memory books with the native chapter-list button.
 window.hbookGetBooks=()=>books;
+window.hbookAISaveBooks=()=>save();
 function active(){return books.find(b=>b.id===activeId)}
 function hbookBrightnessMessage(action,value){
   try{
