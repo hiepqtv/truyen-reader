@@ -433,8 +433,16 @@ function isProtectedAnhCompound(input,pos,length){
       (two[1]+' '+two[2]).normalize('NFC').toLocaleLowerCase('vi')))return true;
   }
   const prior=/([\p{L}\p{M}]+)\s+$/u.exec(input.slice(0,pos));
-  return !!prior&&HBOOK_ANH_PRECEDING_COMPOUNDS.has(
-    prior[1].normalize('NFC').toLocaleLowerCase('vi'));
+  if(!prior)return false;
+  const preceding=prior[1].normalize('NFC').toLocaleLowerCase('vi');
+  if(HBOOK_ANH_PRECEDING_COMPOUNDS.has(preceding))return true;
+  // Vietnamese personal names: surname/given-name sequence such as
+  // "Dương Anh", "Nguyễn Văn Anh", "Trần Anh". This is not a pronoun.
+  // Require the original 'Anh' AND preceding name component to be uppercase.
+  // Avoid rewriting "Dương Anh" into "Dương hắn" in the reader display.
+  const current=input.slice(pos,pos+length);
+  if(current==='Anh'&&/^\p{Lu}/u.test(prior[1]))return true;
+  return false;
 }
 function replaceForDisplay(text){
   // Narrator pronouns are built into Hbook; manually entered terminology is
