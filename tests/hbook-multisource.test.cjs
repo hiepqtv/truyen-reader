@@ -155,3 +155,24 @@ test('Fast EPUB editing uses fewer chunks, limited concurrency and more natural 
   assert.match(top,/font-size:10px/);
   assert.match(top,/max-width:min\(50vw,240px\)/);
 });
+
+test('Built-in narrator pronoun never corrupts Vietnamese names ending in Anh',()=>{
+  const source=fs.readFileSync('app.js','utf8');
+  const first=source.indexOf('const HBOOK_NARRATION_PRONOUNS=');
+  const last=source.indexOf('\nfunction dictionaryRow(',first);
+  assert.ok(first>=0&&last>first);
+  const sandbox={dictionary:{enabled:false,protectDialogue:true,rules:[]},Uint8Array};
+  const chunk=source.slice(first,last);
+  // Avoid running persistence migration when constructing the standalone test.
+  const from=chunk.indexOf('function escapeRule(');
+  assert.ok(from>0);
+  const pronouns=source.slice(first,source.indexOf('const HBOOK_PRONOUN_KEYS=',first));
+  const js=pronouns+chunk.slice(from)+'\nreplaceForDisplay';
+  const convert=vm.runInNewContext(js,sandbox);
+  assert.equal(convert('Dương Anh nhìn Tần Tranh.'),'Dương Anh nhìn Tần Tranh.');
+  assert.equal(convert('Nguyễn Văn Anh bước vào.'),'Nguyễn Văn Anh bước vào.');
+  assert.equal(convert('Trần Anh ở lại.'),'Trần Anh ở lại.');
+  assert.equal(convert('Anh quay người rời đi.'),'Hắn quay người rời đi.');
+  assert.equal(convert('Tần Tranh nhìn anh.'),'Tần Tranh nhìn hắn.');
+  assert.equal(convert('“Anh có biết không?”'),'“Anh có biết không?”');
+});
