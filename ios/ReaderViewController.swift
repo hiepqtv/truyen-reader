@@ -748,56 +748,79 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                "error": "Chưa có Gemini API key."])
                 return
             }
-            guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else { return }
             let body: [String: Any] = [
                 "contents": [["role": "user", "parts": [["text": prompt]]]],
                 "generationConfig": ["temperature": 0.35, "maxOutputTokens": 16384]
             ]
             guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else { return }
-            var req = URLRequest(url: url)
-            req.httpMethod = "POST"
-            req.httpBody = bodyData
-            req.timeoutInterval = 110
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
-            URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
-                func fail(_ message: String) {
+            // 503 means a temporary server overload, not an invalid API key.
+            // Retry once after 2 seconds, then switch only to another supported
+            // Flash model. Keep the request ID and never save incomplete text.
+            func requestGemini(_ modelName: String, _ attempt: Int) {
+                guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(modelName):generateContent") else { return }
+                var req = URLRequest(url: url)
+                req.httpMethod = "POST"
+                req.httpBody = bodyData
+                req.timeoutInterval = 110
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+                URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
+                    func fail(_ message: String) {
+                        self?.geminiRespond(["action": "edited", "requestId": requestID,
+                                             "error": String(message.prefix(350))])
+                    }
+                    if let error = error {
+                        fail("Kết nối Gemini thất bại: \(error.localizedDescription)")
+                        return
+                    }
+                    guard let data = data, data.count < 1_500_000,
+                          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                        fail("Gemini trả về dữ liệu không hợp lệ.")
+                        return
+                    }
+                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    if status == 503 {
+                        if attempt == 0 {
+                            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+                                requestGemini(modelName, 1)
+                            }
+                            return
+                        }
+                        if attempt == 1 && modelName != "gemini-3.5-flash-lite" {
+                            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
+                                requestGemini("gemini-3.5-flash-lite", 2)
+                            }
+                            return
+                        }
+                        fail("Gemini đang quá tải (HTTP 503). Đã thử lại và chuyển sang Flash-Lite nếu có thể. Hãy thử sau.")
+                        return
+                    }
+                    if !(200...299).contains(status) {
+                        let apiError = (json["error"] as? [String: Any])?["message"] as? String ?? "Lỗi API"
+                        fail("HTTP \(status): \(apiError)")
+                        return
+                    }
+                    guard let candidate = (json["candidates"] as? [[String: Any]])?.first else {
+                        fail("Gemini không trả về bản biên tập.")
+                        return
+                    }
+                    let reason = candidate["finishReason"] as? String ?? ""
+                    if reason == "MAX_TOKENS" {
+                        fail("Phản hồi vượt giới hạn token, chưa lưu để tránh mất đoạn.")
+                        return
+                    }
+                    let content = candidate["content"] as? [String: Any] ?? [:]
+                    let parts = content["parts"] as? [[String: Any]] ?? []
+                    let result = parts.compactMap { $0["text"] as? String }.joined()
+                    guard result.count >= 300 && result.count <= 150_000 else {
+                        fail("Văn bản trả về trống hoặc thiếu nội dung.")
+                        return
+                    }
                     self?.geminiRespond(["action": "edited", "requestId": requestID,
-                                         "error": String(message.prefix(350))])
-                }
-                if let error = error {
-                    fail("Kết nối Gemini thất bại: \(error.localizedDescription)")
-                    return
-                }
-                guard let data = data, data.count < 1_500_000,
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    fail("Gemini trả về dữ liệu không hợp lệ.")
-                    return
-                }
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                if !(200...299).contains(status) {
-                    let apiError = (json["error"] as? [String: Any])?["message"] as? String ?? "Lỗi API"
-                    fail("HTTP \(status): \(apiError)")
-                    return
-                }
-                guard let candidate = (json["candidates"] as? [[String: Any]])?.first else {
-                    fail("Gemini không trả về bản biên tập.")
-                    return
-                }
-                let reason = candidate["finishReason"] as? String ?? ""
-                if reason == "MAX_TOKENS" {
-                    fail("Phản hồi vượt giới hạn token, chưa lưu để tránh mất đoạn.")
-                    return
-                }
-                let content = candidate["content"] as? [String: Any] ?? [:]
-                let parts = content["parts"] as? [[String: Any]] ?? []
-                let result = parts.compactMap { $0["text"] as? String }.joined()
-                guard result.count >= 300 && result.count <= 150_000 else {
-                    fail("Văn bản trả về trống hoặc thiếu nội dung.")
-                    return
-                }
-                self?.geminiRespond(["action": "edited", "requestId": requestID, "text": result])
-            }.resume()
+                                         "modelUsed": modelName, "text": result])
+                }.resume()
+            }
+            requestGemini(model, 0)
         default: break
         }
     }
