@@ -302,3 +302,19 @@ test('Structured editing uses Gemini JSON schema, resumable native storage and r
   assert.match(swift,/responseMimeType/);
   assert.match(swift,/structured \? 30 : 120/);
 });
+
+test('EPUB styles persist two editorial examples and reuse analyzed references without Gemini calls',()=>{
+  const epub=fs.readFileSync('epub.js','utf8');
+  const html=fs.readFileSync('index.html','utf8');
+  assert.match(epub,/function aiStyleState\(\)/);
+  assert.match(epub,/styleProfiles/);
+  assert.match(epub,/activeStyles/);
+  assert.match(epub,/\.slice\(-2\)/);
+  assert.match(epub,/if\(stored&&!force\)/);
+  assert.match(epub,/aiActivateStyle\(stored\)/);
+  assert.match(epub,/aiCombinedStyles\(\)/);
+  assert.match(epub,/const style=aiCombinedStyles\(\)/);
+  assert.match(epub,/styleProfiles:list,activeStyles:chosen/);
+  assert.match(html,/id="epubAISavedStyles"/);
+  assert.match(html,/id="epubAIReanalyzeStyle"/);
+});
