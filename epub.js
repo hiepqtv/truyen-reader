@@ -241,6 +241,50 @@ function aiNormalizeMechaCounters(value){
   return String(value||'').replace(pattern,(whole,prefix,letter)=>prefix+(letter==='Đ'?'Cỗ':'cỗ'));
 }
 
+
+function aiSpeakerNames(original){
+  const names=new Set(['Dương Anh','Binh Phong','Viên Đinh']);
+  const source=String(original||'');
+  const re=/(?:^|\n)\s*([\p{Lu}][\p{L}\p{M}]*(?:\s+[\p{Lu}][\p{L}\p{M}]*){1,3})\s+[A-Z]{1,5}\d?-\d{1,3}\s*:/gmu;
+  for(const hit of source.matchAll(re))names.add(hit[1].trim());
+  return [...names].sort((a,b)=>b.length-a.length).slice(0,60);
+}
+function aiEscapeRegExp(value){return String(value).replace(/[-/\\^$*+?.()|[\]{}]/g,'\\function aiStripRepeatedHeadings(value,chapterTitle){');}
+function aiMaskProperNames(text,names){
+  let masked=String(text||'');
+  const tokens=[];
+  for(const name of names){
+    const re=new RegExp('(^|[^\\p{L}\\p{M}])('+aiEscapeRegExp(name)+')(?=$|[^\\p{L}\\p{M}])','gimu');
+    const token='ZXQNAME'+String(tokens.length+1).padStart(3,'0')+'ZXQ';
+    let count=0;
+    masked=masked.replace(re,(whole,prefix)=>{count++;return prefix+token;});
+    if(count)tokens.push({token,name,count});
+  }
+  return {text:masked,tokens};
+}
+function aiUnmaskProperNames(text,tokens){
+  let result=String(text||'');
+  for(const {token,name,count} of tokens||[]){
+    const n=result.split(token).length-1;
+    if(n!==count)throw Error('Gemini làm mất hoặc thay đổi mã tên riêng '+name+' ('+n+'/'+count+').');
+    result=result.split(token).join(name);
+  }
+  if(/ZXQNAME\d{3}ZXQ/u.test(result))throw Error('Còn mã tên riêng không xác định trong bản dịch.');
+  return result;
+}
+// Old edited drafts may have a corrupted speaker label. Restore labels only
+// when the same call sign has a trustworthy counterpart in the original EPUB.
+function aiRepairSpeakerLabels(original,edited){
+  const sourceNames=new Map();
+  const line=/^([^\n:]{2,70}?)\s+([A-Z]{1,5}\d?-\d{1,3})\s*:/gmu;
+  for(const hit of String(original||'').matchAll(line)){
+    const name=hit[1].trim();
+    if(/[\p{L}]/u.test(name))sourceNames.set(hit[2],name);
+  }
+  return String(edited||'').replace(/^([^\n:]{2,75}?)\s+([A-Z]{1,5}\d?-\d{1,3})\s*:/gmu,
+    (full,current,code)=>sourceNames.has(code)?sourceNames.get(code)+' '+code+':':full);
+}
+
 function aiStripRepeatedHeadings(value,chapterTitle){
   const title=String(chapterTitle||'').trim();
   if(!title)return String(value||'');
@@ -253,7 +297,7 @@ function aiStripRepeatedHeadings(value,chapterTitle){
     .replace(/\n{3,}/g,'\n\n').trim();
 }
 
-function chosenBody(book,body,index){const edited=book.epubEdits?.[index]?.body;if(edited&&window.hbookAIGetPrefs?.().auto!==false)book.epubEditedMode=true;return book.epubEditedMode&&edited?aiStripRepeatedHeadings(aiNormalizeMechaCounters(edited),book.chapter):body;}
+function chosenBody(book,body,index){const edited=book.epubEdits?.[index]?.body;if(edited&&window.hbookAIGetPrefs?.().auto!==false)book.epubEditedMode=true;return book.epubEditedMode&&edited?aiStripRepeatedHeadings(aiNormalizeMechaCounters(aiRepairSpeakerLabels(body,edited)),book.chapter):body;}
 async function originalChapter(book,index=book.epubIndex||0){const zip=await getZip(book);return readableChapter(zip,book,index,1);}
 async function firstChapterOne(book){const index=book.epubChapters.findIndex(c=>/(?:^|\/)chapter_1\.(?:xhtml|html)$/i.test(c.path));if(index<0)throw Error('Không tìm thấy chapter_1 trong EPUB.');return jump(book,index);}
 async function showEdition(book,edited){
