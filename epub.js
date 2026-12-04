@@ -298,10 +298,10 @@ function receiveSave(id,ok){const p=saved.get(id);if(!p)return;saved.delete(id);
 function remove(book){missingCovers.delete(book.id);coverJobs.delete(book.id);zips.delete(book.id);bridge()?.postMessage({action:'delete',id:book.id});}
 
 const aiEl=id=>document.getElementById(id);
-let aiBook=null,aiIndex=-1,aiOriginal='',aiRequest='',aiBusy=false,aiTicker=null,aiStartedAt=0;
-function aiFinish(){aiBusy=false;aiEl('epubAIRun').disabled=false;aiEl('epubAICancel').classList.add('hidden');if(aiTicker!==null){clearInterval(aiTicker);aiTicker=null;}}
+let aiBook=null,aiIndex=-1,aiOriginal='',aiRequest='',aiBusy=false,aiTicker=null,aiStartedAt=0,aiShortTest=false,aiPreviewIsSample=false;
+function aiFinish(){aiBusy=false;aiEl('epubAIRun').disabled=false;aiEl('epubAITrial').disabled=false;aiEl('epubAICancel').classList.add('hidden');if(aiTicker!==null){clearInterval(aiTicker);aiTicker=null;}}
 function aiCancel(){if(!aiBusy)return;const requestId=aiRequest;aiRequest='cancelled-'+Date.now();aiFinish();aiPost({action:'cancel',requestId});aiStatus('Đã hủy biên tập. Không có nội dung nào được lưu.');}
-function aiTick(){if(!aiBusy)return;const elapsed=Math.max(0,Math.floor((Date.now()-aiStartedAt)/1000));aiStatus('Gemini đang biên tập · '+Math.floor(elapsed/60)+' phút '+String(elapsed%60).padStart(2,'0')+' giây. Nếu quá lâu, hãy bấm Hủy yêu cầu.');if(elapsed>=360){aiCancel();aiStatus('Hết thời gian phản hồi. Đã hủy yêu cầu; hãy kiểm tra kết nối hoặc chọn mô hình khác.');}}
+function aiTick(){if(!aiBusy)return;const elapsed=Math.max(0,Math.floor((Date.now()-aiStartedAt)/1000));aiStatus('Gemini đang biên tập · '+Math.floor(elapsed/60)+' phút '+String(elapsed%60).padStart(2,'0')+' giây. Nếu quá lâu, hãy bấm Hủy yêu cầu.');if(elapsed>=70){aiCancel();aiStatus('Hết thời gian phản hồi. Đã hủy yêu cầu; hãy kiểm tra kết nối hoặc chọn mô hình khác.');}}
 const aiDefaultPrompt='Bạn là biên tập viên chuyên nghiệp truyện khoa huyễn và cơ giáp Trung Quốc. Biên tập bản convert tiếng Việt thô thành văn xuôi tự nhiên, mạch lạc, giữ nguyên tất cả sự kiện, thứ tự, lời thoại, tên nhân vật và thuật ngữ. Không thêm, bớt, tóm tắt hay suy diễn. Tuân thủ từ điển ưu tiên, giữ nhất quán đại từ nhân xưng theo ngữ cảnh. Chỉ trả về TOÀN BỘ nội dung chương đã biên tập bằng tiếng Việt, không giải thích, không Markdown.';
 const aiStatus=s=>{aiEl('epubAIStatus').textContent=s;};
 function aiPost(value){const h=window.webkit?.messageHandlers?.hbookGemini;if(!h){aiStatus('Chỉ hoạt động trong ứng dụng iPhone Hbook.');return false;}h.postMessage(value);return true;}
@@ -323,15 +323,16 @@ async function aiFirst(){
   try{await firstChapterOne(aiBook);await aiRefresh();}
   catch(e){aiStatus(e.message);}
 }
-function aiRun(){
+function aiRun(shortTest=false){
   if(aiBusy||!aiBook||!aiOriginal)return;
   if(window.hbookAIGetActive?.()?.id!==aiBook.id||aiBook.epubIndex!==aiIndex){aiStatus('Vui lòng mở lại chương để biên tập.');return;}
   const rules=aiEl('epubAIUseGlossary').checked?window.hbookAIGetGlossary?.():[];
   const terms=(Array.isArray(rules)?rules:[]).slice(0,200).filter(r=>r?.from&&r?.to).map(r=>String(r.from).slice(0,120)+' -> '+String(r.to).slice(0,120)).join('\n');
-  const prompt=[aiEl('epubAIPrompt').value||aiDefaultPrompt,terms?'TỪ ĐIỂN ƯU TIÊN:\n'+terms:'','TÊN CHƯƠNG: '+aiBook.chapter,'CONVERT GỐC:\n'+aiOriginal].filter(Boolean).join('\n\n');
-  aiBusy=true;aiRequest='r'+Date.now();aiStartedAt=Date.now();
-  aiEl('epubAIRun').disabled=true;aiEl('epubAICancel').classList.remove('hidden');
-  aiStatus('Đang gửi yêu cầu đến Gemini...');
+  const excerpt=shortTest?aiOriginal.slice(0,1250):aiOriginal;
+  const prompt=[aiEl('epubAIPrompt').value||aiDefaultPrompt,terms?'TỪ ĐIỂN ƯU TIÊN:\n'+terms:'',shortTest?'CHỈ BIÊN TẬP ĐOẠN MẪU SAU; KHÔNG PHẢI TOÀN CHƯƠNG.':'','TÊN CHƯƠNG: '+aiBook.chapter,'CONVERT GỐC:\n'+excerpt].filter(Boolean).join('\n\n');
+  aiBusy=true;aiShortTest=shortTest;aiPreviewIsSample=false;aiRequest='r'+Date.now();aiStartedAt=Date.now();
+  aiEl('epubAIRun').disabled=true;aiEl('epubAITrial').disabled=true;aiEl('epubAICancel').classList.remove('hidden');
+  aiStatus(shortTest?'Đang thử biên tập 1.250 ký tự để đo tốc độ...':'Đang gửi toàn bộ chương tới Gemini...');
   aiTicker=setInterval(aiTick,1000);
   if(!aiPost({action:'edit',requestId:aiRequest,model:aiEl('epubAIModel').value,prompt}))aiFinish();
 }
@@ -352,10 +353,12 @@ function aiReceive(base64){
   const text=String(d.text||'').trim();
   if(text.length<300){aiStatus('Phản hồi quá ngắn; chưa lưu.');return;}
   aiEl('epubAIPreview').value=text;
-  aiStatus('Đã có bản AI ('+text.length+' ký tự) từ '+(d.modelUsed||'Gemini')+'. Hãy đối chiếu và lưu thủ công.');
+  aiPreviewIsSample=aiShortTest;
+  aiStatus((aiShortTest?'Đoạn thử, KHÔNG được lưu như cả chương. ':'')+'Đã có bản AI ('+text.length+' ký tự) từ '+(d.modelUsed||'Gemini')+'. Hãy đối chiếu và lưu thủ công.');
 }
 function aiSave(){
   if(!aiBook||aiBusy||aiIndex!==aiBook.epubIndex)return;
+  if(aiPreviewIsSample){aiStatus('Đây chỉ là đoạn biên tập thử, không được lưu thành cả chương. Hãy chạy Biên tập chương đang mở.');return;}
   const text=aiEl('epubAIPreview').value.trim();
   if(text.length<300){aiStatus('Bản biên tập quá ngắn.');return;}
   if((text.length<aiOriginal.length*0.55||text.length>aiOriginal.length*2.2)&&!confirm('Độ dài khác bản convert. Bạn đã kiểm tra nội dung đầy đủ?'))return;
@@ -376,7 +379,8 @@ function setupAi(){
     if(!aiPost({action:'test',requestId:'probe'+Date.now()}))aiEl('epubAITest').disabled=false;
   };
   aiEl('epubAIChapterOne').onclick=aiFirst;
-  aiEl('epubAIRun').onclick=aiRun;
+  aiEl('epubAIRun').onclick=()=>aiRun(false);
+  aiEl('epubAITrial').onclick=()=>aiRun(true);
   aiEl('epubAICancel').onclick=aiCancel;
   aiEl('epubAISaveDraft').onclick=aiSave;
   aiEl('epubAIShowOriginal').onclick=()=>aiShow(false);
