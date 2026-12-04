@@ -3,7 +3,7 @@ name: Build Hbook standalone IPA
 on:
   workflow_dispatch:
   push:
-    branches: [experiment/hbook-multi-source, experiment/hbook-truyendichai-cover-fix, experiment/hbook-build105-brightness]
+    branches: [experiment/hbook-multi-source, experiment/hbook-truyendichai-cover-fix, experiment/hbook-build105-brightness, experiment/hbook-build180-epub-gemini]
     paths:
       - 'safari-extension/**'
       - 'ios/**'
@@ -31,6 +31,7 @@ jobs:
           node --check app.js
           node --test tests/hbook-multisource.test.cjs tests/hbook-footer-cleanup.test.cjs
           node --check epub.js
+          node --test tests/hbook-epub-ai.test.cjs
           node -e "const fs=require('fs'); for(const p of ['index.html','style.css','manifest.webmanifest','icon.png','icon-512.png']) if(!fs.statSync(p).size) throw Error('Empty Vibook asset: '+p)"
           node --check safari-extension/pronouns.js
           node --check safari-extension/settings.js
