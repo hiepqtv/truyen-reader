@@ -85,3 +85,18 @@ test('Gemini key stays in native Keychain and API calls use authenticated HTTPS'
   assert.match(epub,/action:'saveKey'/);
   assert.match(epub,/action:'edit'/);
 });
+
+test('Mecha classifier fixes unit đài only in named mecha contexts',()=>{
+  const source=fs.readFileSync('epub.js','utf8');
+  const start=source.indexOf('function aiNormalizeMechaCounters(');
+  const end=source.indexOf('\nfunction chosenBody(',start);
+  assert.ok(start>=0&&end>start);
+  const clean=vm.runInNewContext(source.slice(start,end)+'\naiNormalizeMechaCounters');
+  assert.equal(clean('Ba đài đào sọ'), 'Ba cỗ đào sọ');
+  assert.equal(clean('hai đài Hổ Răng Kiếm'), 'hai cỗ Hổ Răng Kiếm');
+  assert.equal(clean('22 đài cơ giáp'), '22 cỗ cơ giáp');
+  assert.equal(clean('hai đài Thương Binh'), 'hai cỗ Thương Binh');
+  assert.equal(clean('đài truyền hình, đài quan sát, đài chỉ huy'), 'đài truyền hình, đài quan sát, đài chỉ huy');
+  assert.match(source,/aiMechaPrompt/);
+  assert.match(source,/aiEl\('epubAIReviewTerms'\)\.onclick/);
+});
