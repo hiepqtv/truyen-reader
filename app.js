@@ -96,6 +96,9 @@ window.hbookApplyWebCoverBase64=encoded=>{
     }
   }catch(error){console.warn('Hbook cover import:',error)}
 };
+window.hbookAIGetActive=()=>active();
+window.hbookAIGetGlossary=()=>dictionary?.enabled&&Array.isArray(dictionary.rules)?dictionary.rules:[];
+window.hbookAICloseReaderMenu=()=>{$('readerMenu').classList.add('hidden');};
 function hbookEpubNotice(err){alert('EPUB: '+(err?.message||String(err)));}
 window.hbookAddEpub=(book,openAfter=true)=>{
   books.unshift(book);
