@@ -246,7 +246,7 @@ function aiStripRepeatedHeadings(value,chapterTitle){
     .replace(/\n{3,}/g,'\n\n').trim();
 }
 
-function chosenBody(book,body,index){const edited=book.epubEdits?.[index]?.body;return book.epubEditedMode&&edited?aiStripRepeatedHeadings(aiNormalizeMechaCounters(edited),book.chapter):body;}
+function chosenBody(book,body,index){const edited=book.epubEdits?.[index]?.body;if(edited&&window.hbookAIGetPrefs?.().auto!==false)book.epubEditedMode=true;return book.epubEditedMode&&edited?aiStripRepeatedHeadings(aiNormalizeMechaCounters(edited),book.chapter):body;}
 async function originalChapter(book,index=book.epubIndex||0){const zip=await getZip(book);return readableChapter(zip,book,index,1);}
 async function firstChapterOne(book){const index=book.epubChapters.findIndex(c=>/(?:^|\/)chapter_1\.(?:xhtml|html)$/i.test(c.path));if(index<0)throw Error('Không tìm thấy chapter_1 trong EPUB.');return jump(book,index);}
 async function showEdition(book,edited){
@@ -262,6 +262,7 @@ async function open(book){
   book.epubIndex=data.index;
   book.chapter=data.chapter;book.body=chosenBody(book,data.body,data.index);
   window.hbookRenderEpub(book,false,true);
+  aiOnChapterOpened(book,data);
 }
 async function change(book,delta){
   const index=(book.epubIndex||0)+delta;
@@ -275,6 +276,7 @@ async function change(book,delta){
   }
   book.epubIndex=data.index;book.chapter=data.chapter;book.body=chosenBody(book,data.body,data.index);book.position=0;
   window.hbookRenderEpub(book,delta<0,false);
+  aiOnChapterOpened(book,data);
   return true;
 }
 async function jump(book,index){
@@ -282,6 +284,7 @@ async function jump(book,index){
   const zip=await getZip(book),data=await readableChapter(zip,book,index,1);
   book.epubIndex=data.index;book.chapter=data.chapter;book.body=chosenBody(book,data.body,data.index);book.position=0;
   window.hbookRenderEpub(book,false,false);
+  aiOnChapterOpened(book,data);
 }
 // Older EPUB library entries are upgraded lazily; no re-import required.
 const coverJobs=new Map(),missingCovers=new Set();
