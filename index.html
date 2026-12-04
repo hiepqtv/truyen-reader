@@ -55,15 +55,16 @@
   <p class="hint">Thử chương 1 trước. Chỉ gửi nội dung chương đang biên tập và thuật ngữ tới Gemini khi bạn nhấn nút. EPUB gốc luôn được giữ nguyên.</p>
   <label class="ai-field">Gemini API key <input id="epubAIKey" type="password" autocomplete="off" placeholder="Dán API key (lưu trong Keychain iPhone)"></label>
   <div class="controls"><button id="epubAISaveKey" type="button">Lưu khóa API an toàn</button><button id="epubAIDeleteKey" type="button">Xóa khóa</button></div>
-  <label class="ai-field">Mô hình <select id="epubAIModel"><option value="gemini-3.5-flash">Gemini 3.5 Flash</option><option value="gemini-3-flash">Gemini 3 Flash</option><option value="gemini-2.5-flash">Gemini 2.5 Flash (cũ)</option></select></label>
+  <label class="ai-field">Mô hình <select id="epubAIModel"><option value="gemini-3.8-flash">Gemini 3.8 Flash (khuyên dùng)</option><option value="gemini-3.5-flash">Gemini 3.5 Flash (cũ)</option><option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite</option></select></label>
   <label class="ai-field">Yêu cầu biên tập <textarea id="epubAIPrompt" rows="5" spellcheck="true"></textarea></label>
   <label class="dictionary-switch"><input id="epubAIUseGlossary" type="checkbox" checked> Áp dụng thuật ngữ từ từ điển Hbook vào hướng dẫn AI</label>
+  <div class="controls"><button id="epubAITest" type="button">Kiểm tra kết nối Gemini</button></div>
   <div class="controls"><button id="epubAIChapterOne" type="button">Mở chương 1 để thử</button><button id="epubAIRun" type="button">Biên tập chương đang mở</button></div>
   <p id="epubAIStatus" role="status" aria-live="polite">Chưa kết nối Gemini.</p>
   <label class="ai-field">Bản convert gốc (chỉ xem) <textarea id="epubAIOriginal" rows="7" readonly></textarea></label>
   <label class="ai-field">Bản biên tập (có thể sửa trước khi lưu) <textarea id="epubAIPreview" rows="11" spellcheck="true"></textarea></label>
   <div class="controls"><button id="epubAISaveDraft" type="button">Lưu bản biên tập</button><button id="epubAIShowOriginal" type="button">Đọc bản gốc</button><button id="epubAIShowEdited" type="button">Đọc bản biên tập</button></div>
   <p class="hint">Chỉ lưu khi đã kiểm tra đủ nội dung. Bản AI lưu riêng theo chương; không sửa file EPUB, tiến độ đọc hoặc từ điển cũ.</p>
-</section></section>
+</section>
 <section id="epubToc" class="epub-toc hidden" aria-label="Mục lục EPUB"><header><strong>Mục lục EPUB</strong><button id="epubTocClose">Đóng</button></header><div id="epubTocList"></div></section>
 <script src="jszip.min.js" defer></script><script src="epub.js" defer></script><script src="app.js?v=180ai" defer></script></body></html>
