@@ -149,7 +149,7 @@ test('Fast EPUB editing uses fewer chunks, limited concurrency and more natural 
   assert.match(epub,/function aiSplitParagraphs\(text, limit=2400\)/);
   assert.match(epub,/job\.pending\.size<3/);
   assert.match(epub,/localTerms/);
-  assert.match(epub,/văn xuôi tiếng Việt tự nhiên/);
+  assert.match(epub,/văn xuôi tiếng Việt trong sáng/);
   assert.match(epub,/Tôn trọng số đoạn và nội dung/);
   const top=css.slice(css.indexOf('#epubAIReaderStatus {'),css.indexOf('#epubAIReaderStatus.hidden'));
   assert.match(top,/font-size:10px/);
@@ -175,4 +175,15 @@ test('Built-in narrator pronoun never corrupts Vietnamese names ending in Anh',(
   assert.equal(convert('Anh quay người rời đi.'),'Hắn quay người rời đi.');
   assert.equal(convert('Tần Tranh nhìn anh.'),'Tần Tranh nhìn hắn.');
   assert.equal(convert('“Anh có biết không?”'),'“Anh có biết không?”');
+});
+
+test('Quality revision keeps original EPUB and uses adjacent chunk context',()=>{
+  const epub=fs.readFileSync('epub.js','utf8');
+  const html=fs.readFileSync('index.html','utf8');
+  assert.match(epub,/const previous=index>0\?job\.parts\[index-1\]/);
+  assert.match(epub,/const following=index<job\.parts\.length-1\?job\.parts\[index\+1\]/);
+  assert.match(epub,/CHỈ THAM KHẢO, KHÔNG XUẤT/);
+  assert.match(epub,/function aiAutoSaveResult\(value\)/);
+  assert.match(epub,/aiEl\('epubAIReedit'\)\.onclick/);
+  assert.match(html,/id="epubAIReedit"/);
 });
