@@ -244,3 +244,23 @@ test('AI EPUB keeps quoted speech but does not quote narrative or system panels'
   assert.match(source,/aiDialoguePrompt/);
   assert.match(source,/const prompt=\[job.instructions,aiMechaPrompt,aiDialoguePrompt/);
 });
+
+test('EPUB terminology keeps sci-fi proper nouns and mecha counters contextually',()=>{
+  const src=fs.readFileSync('epub.js','utf8');
+  const a=src.indexOf('function aiNormalizeMechaCounters(');
+  const b=src.indexOf('function aiEscapeRegExp(',a);
+  const counter=vm.runInNewContext(src.slice(a,src.indexOf('function aiSpeakerNames(',a))+'\naiNormalizeMechaCounters');
+  assert.equal(counter('ba đài Sơn Miêu, hai đài Trùng Răng Cưa'),'ba cỗ Sơn Miêu, hai cỗ Trùng Răng Cưa');
+  assert.equal(counter('đài truyền hình, đài quan sát'),'đài truyền hình, đài quan sát');
+  const c=src.indexOf('function aiRestoreKnownTerms(');
+  const d=src.indexOf('function aiUnmaskProperNames(',c);
+  assert.ok(a>=0&&b>a&&c>b&&d>c);
+  const restore=vm.runInNewContext(src.slice(c,d)+'\naiRestoreKnownTerms');
+  assert.equal(restore('Sơn Miêu phóng tới.\n\nTrùng Răng Cưa quay đầu.',
+    'Mèo rừng phóng tới.\n\nSâu răng cưa quay đầu.'),'Sơn Miêu phóng tới.\n\nTrùng Răng Cưa quay đầu.');
+  assert.equal(restore('Một con mèo rừng chạy qua.','Một con Mèo rừng chạy qua.'),'Một con Mèo rừng chạy qua.');
+  assert.equal(restore('Sơn Miêu ở đoạn trước.\n\nCon mèo rừng xuất hiện.',
+    'Mèo rừng ở đoạn trước.\n\nCon mèo rừng xuất hiện.'),'Sơn Miêu ở đoạn trước.\n\nCon mèo rừng xuất hiện.');
+  assert.match(src,/aiTerminologyPrompt/);
+  assert.match(src,/Trùng Răng Cưa/);
+});
