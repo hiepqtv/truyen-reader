@@ -61,7 +61,7 @@ test('EPUB AI editor leaves original ZIP untouched and stores only reviewed chap
   const from=epub.indexOf('function aiNormalizeMechaCounters(');
   const to=epub.indexOf('async function originalChapter(',from);
   assert.ok(from>=0&&to>from,'EPUB version selection exists');
-  const chosen=vm.runInNewContext(epub.slice(from,to)+'\nchosenBody');
+  const chosen=vm.runInNewContext(epub.slice(from,to)+'\nchosenBody',{window:{hbookAIGetPrefs:()=>({auto:false})}});
   const book={epubEditedMode:true,epubEdits:{2:{body:'Bản biên tập'}}};
   assert.equal(chosen(book,'Convert gốc',2),'Bản biên tập');
   assert.equal(chosen(book,'Chương khác',3),'Chương khác');
@@ -99,4 +99,35 @@ test('Mecha classifier fixes unit đài only in named mecha contexts',()=>{
   assert.equal(clean('đài truyền hình, đài quan sát, đài chỉ huy'), 'đài truyền hình, đài quan sát, đài chỉ huy');
   assert.match(source,/aiMechaPrompt/);
   assert.match(source,/aiEl\('epubAIReviewTerms'\)\.onclick/);
+});
+
+test('Auto EPUB opens start Gemini only for an eligible unsaved chapter',()=>{
+  const epub=fs.readFileSync('epub.js','utf8'), app=fs.readFileSync('app.js','utf8');
+  const html=fs.readFileSync('index.html','utf8');
+  assert.match(epub,/function aiOnChapterOpened\(/);
+  assert.match(epub,/function aiBeginAuto\(/);
+  assert.match(epub,/aiRun\(false,true\)/);
+  assert.match(epub,/aiAutoSaveResult\(/);
+  assert.match(epub,/aiOnChapterOpened\(book,data\)/);
+  assert.match(app,/window\.hbookAIGetPrefs/);
+  assert.match(app,/window\.hbookAISetPrefs/);
+  assert.match(html,/id="epubAIAuto"/);
+  assert.match(html,/id="epubAIReaderStatus"/);
+});
+test('Auto EPUB cleaner drops identical chapter headers, not narrative paragraphs',()=>{
+  const epub=fs.readFileSync('epub.js','utf8');
+  const start=epub.indexOf('function aiStripRepeatedHeadings(');
+  const end=epub.indexOf('\nfunction chosenBody(',start);
+  const clean=vm.runInNewContext(epub.slice(start,end)+'\naiStripRepeatedHeadings');
+  assert.equal(
+    clean('Câu đầu.\n\nThứ 35 chương Hải tặc đột kích\n\nNội dung tiếp.\n\nChương 35: Hải tặc đột kích','Thứ 35 chương Hải tặc đột kích'),
+    'Câu đầu.\n\nNội dung tiếp.');
+  assert.equal(clean('Một nhân vật nhắc tới chương 35 trong lời thoại.','Thứ 35 chương Hải tặc đột kích'),
+    'Một nhân vật nhắc tới chương 35 trong lời thoại.');
+});
+test('API quota and key errors use different actionable messages',()=>{
+  assert.match(swift,/case 401:/);
+  assert.match(swift,/case 403:/);
+  assert.match(swift,/case 429:/);
+  assert.match(swift,/"errorCode": code/);
 });
