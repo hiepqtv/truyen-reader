@@ -59,7 +59,8 @@
   <label class="ai-field">Yêu cầu biên tập <textarea id="epubAIPrompt" rows="5" spellcheck="true"></textarea></label>
   <label class="ai-field">EPUB tham khảo văn phong (đã nhập vào Thư viện)
     <select id="epubAIReference"><option value="">Không chọn</option></select></label>
-  <div class="controls"><button id="epubAIAnalyzeStyle" type="button">Phân tích văn phong EPUB</button></div>
+  <div class="controls"><button id="epubAIAnalyzeStyle" type="button">Lưu hoặc dùng văn phong mẫu</button><button id="epubAIReanalyzeStyle" type="button">Phân tích lại</button></div>
+  <div id="epubAISavedStyles" class="hint" aria-live="polite"></div>
   <p id="epubAIStyleStatus" class="hint">Hbook trích vài đoạn tiêu biểu, dùng Gemini rút 5–8 nguyên tắc văn phong và lưu lại để dùng khi biên tập. Không sao chép nguyên văn.</p>
   <label class="dictionary-switch"><input id="epubAIAuto" type="checkbox" checked> Tự động biên tập mỗi khi mở chương EPUB</label>
   <label class="dictionary-switch"><input id="epubAIUseGlossary" type="checkbox" checked> Áp dụng thuật ngữ từ từ điển Hbook vào hướng dẫn AI</label>
