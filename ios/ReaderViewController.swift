@@ -763,7 +763,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             geminiActiveID = requestID
             let body: [String: Any] = [
                 "contents": [["role": "user", "parts": [["text": prompt]]]],
-                "generationConfig": ["temperature": 0.35, "maxOutputTokens": 16384]
+                "generationConfig": ["temperature": 0.35, "maxOutputTokens": 8192]
             ]
             guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else { return }
             // 503 means a temporary server overload, not an invalid API key.
@@ -774,7 +774,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 var req = URLRequest(url: url)
                 req.httpMethod = "POST"
                 req.httpBody = bodyData
-                req.timeoutInterval = 110
+                req.timeoutInterval = 28
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
                 let task = URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
@@ -792,22 +792,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         return
                     }
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    if status == 503 {
-                        if attempt == 0 {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                    if status == 503 || status == 504 {
+                        if attempt == 0 && modelName != "gemini-3.5-flash-lite" {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                                 guard self?.geminiActiveID == requestID else { return }
-                                requestGemini(modelName, 1)
+                                requestGemini("gemini-3.5-flash-lite", 1)
                             }
                             return
                         }
-                        if attempt == 1 && modelName != "gemini-3.5-flash-lite" {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                                guard self?.geminiActiveID == requestID else { return }
-                                requestGemini("gemini-3.5-flash-lite", 2)
-                            }
-                            return
-                        }
-                        fail("Gemini đang quá tải (HTTP 503). Đã thử lại và chuyển sang Flash-Lite nếu có thể. Hãy thử sau.")
+                        fail("Gemini quá tải (HTTP \(status)). Đã dừng để không phải chờ nhiều phút.")
                         return
                     }
                     if !(200...299).contains(status) {
