@@ -754,17 +754,41 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                "error": "Chưa có Gemini API key."])
                 return
             }
-            // Each chapter section has its own request ID; permit up to
-            // two parallel requests, while cancellation targets only its ID.
-            guard geminiActiveIDs.count < 3 else {
+            // Three concurrent section requests; keep IDs isolated.
+            guard geminiActiveIDs.count < 4 else {
                 geminiRespond(["action":"edited","requestId":requestID,
                                "error":"Có quá nhiều yêu cầu Gemini cùng lúc."])
                 return
             }
             geminiActiveIDs.insert(requestID)
+            let structured = packet["structured"] as? Bool ?? false
+            let editSchema: [String: Any] = [
+                "type": "object",
+                "properties": [
+                    "edits": [
+                        "type": "array",
+                        "items": [
+                            "type": "object",
+                            "properties": [
+                                "id": ["type": "integer"],
+                                "text": ["type": "string"]
+                            ],
+                            "required": ["id", "text"]
+                        ]
+                    ]
+                ],
+                "required": ["edits"]
+            ]
+            var generation: [String: Any] = [
+                "temperature": 0.25, "maxOutputTokens": 8192
+            ]
+            if structured {
+                generation["responseMimeType"] = "application/json"
+                generation["responseJsonSchema"] = editSchema
+            }
             let body: [String: Any] = [
                 "contents": [["role": "user", "parts": [["text": prompt]]]],
-                "generationConfig": ["temperature": 0.35, "maxOutputTokens": 8192]
+                "generationConfig": generation
             ]
             guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else { return }
             // 503 means a temporary server overload, not an invalid API key.
@@ -833,20 +857,21 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         return
                     }
                     let reason = candidate["finishReason"] as? String ?? ""
-                    if reason == "MAX_TOKENS" {
-                        fail("Phản hồi vượt giới hạn token, chưa lưu để tránh mất đoạn.")
+                    if reason != "STOP" && !reason.isEmpty {
+                        fail("Gemini chưa hoàn thành nội dung (\(reason)). Không lưu đoạn chưa đủ.")
                         return
                     }
                     let content = candidate["content"] as? [String: Any] ?? [:]
                     let parts = content["parts"] as? [[String: Any]] ?? []
                     let result = parts.compactMap { $0["text"] as? String }.joined()
-                    guard result.count >= 300 && result.count <= 150_000 else {
+                    guard result.count >= (structured ? 30 : 120) && result.count <= 150_000 else {
                         fail("Văn bản trả về trống hoặc thiếu nội dung.")
                         return
                     }
                     clearTask()
                     self?.geminiRespond(["action": "edited", "requestId": requestID,
-                                         "modelUsed": modelName, "text": result])
+                                         "modelUsed": modelName, "text": result,
+                                         "structured": structured])
                 }
                 guard geminiActiveIDs.contains(requestID) else { return }
                 geminiActiveTasks[requestID] = task
