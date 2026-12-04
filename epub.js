@@ -120,7 +120,14 @@ async function chapter(zip,book,index){
   if(source.length>1000000)throw Error('Một chương EPUB quá lớn.');
   const data=extractText(source);
   if(!data.body.trim())throw Error('Chương EPUB không có nội dung văn bản.');
-  if(!target.title&&data.title)target.title=data.title;
+  // Navigation labels are sometimes generated from a different revision
+  // of an EPUB. The heading inside this exact XHTML is authoritative.
+  // Never mix the navigation label of another chapter with this chapter body.
+  const lead=data.body.split(/\n\s*\n/u).slice(0,3).map(t=>t.trim());
+  const internalTitle=lead.find(t=>t.length<=160&&/^(?:thứ\s*\d+\s*chương|chương\s*\d+)\b/iu.test(t));
+  const heading=/^(?:thứ\s*\d+\s*chương|chương\s*\d+)\b/iu.test(data.title)?data.title:'';
+  if(internalTitle||heading)target.title=(internalTitle||heading).replace(/^thứ\s*(\d+)\s*chương\s*[:.\-–]?\s*/iu,'Chương $1: ').trim();
+  else if(!target.title&&data.title)target.title=data.title;
   return {body:data.body,chapter:target.title||'Phần '+(index+1)};
 }
 // EPUB spine often begins with a cover, title sheet, empty advertisement or
