@@ -30,6 +30,23 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "VibookWeb")
     }
     private var reader: WKWebView!
+    private var brightnessBeforeReading: CGFloat?
+    private var brightnessReaderVisible = false
+    private func brightnessToReader() {
+        let percent = Double(UIScreen.main.brightness)
+        reader?.evaluateJavaScript("window.hbookBrightnessSync?.(\(percent))", completionHandler: nil)
+    }
+    private func updateReaderBrightness(_ value: CGFloat) {
+        guard brightnessReaderVisible else { return }
+        UIScreen.main.brightness = min(1, max(0.05, value))
+    }
+    private func leaveBrightnessReading() {
+        if let previous = brightnessBeforeReading {
+            UIScreen.main.brightness = previous
+        }
+        brightnessBeforeReading = nil
+        brightnessReaderVisible = false
+    }
     private var lastImported = ""
     private var ready = false
     // Version-stable native backup: file:// origins can change between IPA updates.
@@ -367,6 +384,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
 
     @objc private func enteredForeground() {
+        if brightnessReaderVisible {
+            // The screen brightness can change from Control Center while
+            // Hbook is inactive; display the actual value when returning.
+            brightnessToReader()
+        }
         // Refresh after returning to the app rather than repeatedly reloading
         // while the user is actively reading. Import still occurs afterward.
         importPending()
@@ -651,6 +673,29 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             guard message.webView === reader, let payload = message.body as? [String: Any] else { return }
             persistReaderValue(payload)
             return
+        }
+        if message.name == "autoReaderUI",
+           message.webView === reader,
+           let info = message.body as? [String: Any],
+           let action = info["action"] as? String {
+            if action == "readerVisibility", let reading = info["value"] as? Bool {
+                if reading {
+                    if !brightnessReaderVisible {
+                        brightnessBeforeReading = UIScreen.main.brightness
+                        brightnessReaderVisible = true
+                    }
+                    brightnessToReader()
+                } else {
+                    leaveBrightnessReading()
+                }
+                return
+            }
+            if action == "setBrightness", let value = info["value"] as? Double,
+               value.isFinite {
+                updateReaderBrightness(CGFloat(value))
+                brightnessToReader()
+                return
+            }
         }
         if message.name == "autoReaderUI" {
             guard message.webView === reader,
