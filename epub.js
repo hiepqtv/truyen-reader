@@ -440,6 +440,55 @@ let aiBook=null,aiIndex=-1,aiOriginal='',aiRequest='',aiBusy=false,aiTicker=null
 let aiHasKey=null,aiAutoJob=false,aiPendingAuto=null,aiAuthIssue='';
 
 let aiStyleRequest=null;
+function aiStyleState(){
+  const prefs=window.hbookAIGetPrefs?.()||{};
+  let profiles=Array.isArray(prefs.styleProfiles)?prefs.styleProfiles.filter(p=>p&&p.id&&p.rules):[];
+  let active=Array.isArray(prefs.activeStyles)?prefs.activeStyles.filter(id=>profiles.some(p=>p.id===id)).slice(0,2):[];
+  if(!profiles.length&&prefs.styleRules){
+    profiles=[{id:String(prefs.styleBook||'legacy'),title:'Văn phong đã lưu trước đây',rules:prefs.styleRules,savedAt:''}];
+    active=[profiles[0].id];
+    window.hbookAISetPrefs?.({styleProfiles:profiles,activeStyles:active});
+  }
+  return {profiles,active};
+}
+function aiCombinedStyles(){
+  const {profiles,active}=aiStyleState();
+  return active.map(id=>profiles.find(p=>p.id===id)).filter(Boolean)
+    .map((p,i)=>'Mẫu '+(i+1)+': '+p.title+'\n'+p.rules).join('\n\n').slice(0,4500);
+}
+function aiRenderSavedStyles(){
+  const area=aiEl('epubAISavedStyles');if(!area)return;
+  area.textContent='';
+  const {profiles,active}=aiStyleState();
+  const intro=document.createElement('p');
+  intro.textContent=active.length?'Đang áp dụng '+active.length+'/2 mẫu. Hồ sơ được giữ sau khi đóng và cập nhật ứng dụng.':'Chưa chọn mẫu. Phân tích EPUB một lần, Hbook sẽ lưu để dùng lâu dài.';
+  area.appendChild(intro);
+  for(const id of active){
+    const p=profiles.find(x=>x.id===id);if(!p)continue;
+    const button=document.createElement('button');
+    button.type='button';button.textContent='✓ '+p.title+' · Bỏ áp dụng';
+    button.onclick=()=>{
+      const next=active.filter(x=>x!==id);
+      window.hbookAISetPrefs?.({activeStyles:next,styleRules:aiLegacyRules(profiles,next)});
+      aiRenderSavedStyles();
+    };
+    area.appendChild(button);
+  }
+}
+function aiLegacyRules(profiles,active){
+  return active.map(id=>profiles.find(p=>p.id===id)?.rules||'').filter(Boolean).join('\n\n').slice(0,4500);
+}
+function aiActivateStyle(profile){
+  const {profiles,active}=aiStyleState();
+  let list=profiles.filter(p=>p.id!==profile.id);
+  list.push(profile);
+  const chosen=[...active.filter(id=>id!==profile.id),profile.id].slice(-2);
+  window.hbookAISetPrefs?.({
+    styleProfiles:list,activeStyles:chosen,
+    styleRules:aiLegacyRules(list,chosen),styleBook:profile.id
+  });
+  aiRenderSavedStyles();
+}
 function aiPopulateReferenceBooks(){
   const select=aiEl('epubAIReference');
   if(!select)return;
@@ -454,12 +503,19 @@ function aiPopulateReferenceBooks(){
   }
   select.value=books.some(x=>String(x.id)===preferred)?preferred:'';
 }
-async function aiAnalyzeReferenceStyle(){
+async function aiAnalyzeReferenceStyle(force=false){
   if(aiBusy||aiStyleRequest){aiStatus('Đang xử lý yêu cầu trước đó.');return;}
   const id=aiEl('epubAIReference')?.value;
   const book=(window.hbookGetBooks?.()||[]).find(x=>String(x.id)===id&&x.type==='epub');
   if(!book){aiStatus('Hãy thêm EPUB tham khảo vào Thư viện và chọn sách.');return;}
+  const stored=aiStyleState().profiles.find(p=>p.id===String(book.id));
+  if(stored&&!force){
+    aiActivateStyle(stored);
+    aiEl('epubAIStyleStatus').textContent='Đã dùng lại văn phong của '+stored.title+'; không gọi Gemini phân tích lần nữa.';
+    return;
+  }
   const button=aiEl('epubAIAnalyzeStyle');button.disabled=true;
+  aiEl('epubAIReanalyzeStyle').disabled=true;
   aiEl('epubAIStyleStatus').textContent='Đang lấy trích đoạn văn phong từ EPUB tham khảo...';
   try{
     const zip=await getZip(book);
@@ -481,14 +537,14 @@ async function aiAnalyzeReferenceStyle(){
       'TRÍCH ĐOẠN:\n'+excerpts.join('\n\n---\n\n')
     ].join('\n\n');
     const requestId='style-'+Date.now().toString(36);
-    aiStyleRequest={requestId,bookId:String(book.id)};
+    aiStyleRequest={requestId,bookId:String(book.id),title:String(book.title||'EPUB tham khảo')};
     aiEl('epubAIStyleStatus').textContent='Gemini đang rút quy tắc văn phong từ '+excerpts.length+' trích đoạn...';
     if(!aiPost({action:'edit',requestId,model:aiEl('epubAIModel').value,prompt})){
-      aiStyleRequest=null;button.disabled=false;
+      aiStyleRequest=null;button.disabled=false;aiEl('epubAIReanalyzeStyle').disabled=false;
     }
   }catch(err){
     aiEl('epubAIStyleStatus').textContent='Không phân tích được EPUB: '+err.message;
-    button.disabled=false;
+    button.disabled=false;aiEl('epubAIReanalyzeStyle').disabled=false;
   }
 }
 
@@ -725,7 +781,7 @@ function aiRun(shortTest=false,auto=false){
   }
   const parts=aiBuildStructuredParts(aiOriginal);
   if(!parts.length||parts.length>100){aiFinish();aiStatus('Độ dài chương không phù hợp để xử lý.');return;}
-  const style=window.hbookAIGetPrefs?.().styleRules||'';
+  const style=aiCombinedStyles();
   const signature=aiFingerprint(JSON.stringify({source:aiOriginal,model,instructions,terms,style,version:4}));
   const work=aiBook.epubAIWork;
   const results=work?.index===aiIndex&&work.signature===signature&&
@@ -785,6 +841,7 @@ function aiReceive(base64){
   if(d.action==='edited' && aiStyleRequest?.requestId===d.requestId){
     const ref=aiStyleRequest;aiStyleRequest=null;
     aiEl('epubAIAnalyzeStyle').disabled=false;
+    aiEl('epubAIReanalyzeStyle').disabled=false;
     if(d.error){
       aiEl('epubAIStyleStatus').textContent='Phân tích văn phong thất bại: '+d.error;
       return;
@@ -794,8 +851,8 @@ function aiReceive(base64){
       aiEl('epubAIStyleStatus').textContent='Gemini chưa trả đủ quy tắc văn phong. Hãy thử lại.';
       return;
     }
-    window.hbookAISetPrefs?.({styleRules:rules,styleBook:ref.bookId});
-    aiEl('epubAIStyleStatus').textContent='Đã lưu hồ sơ văn phong tham khảo ('+rules.length+' ký tự). Áp dụng cho các chương biên tập tiếp theo.';
+    aiActivateStyle({id:ref.bookId,title:ref.title,rules,savedAt:new Date().toISOString()});
+    aiEl('epubAIStyleStatus').textContent='Đã lưu vĩnh viễn văn phong của '+ref.title+' ('+rules.length+' ký tự). Lần sau chỉ cần chọn để dùng lại.';
     return;
   }
   if(d.action!=='edited')return;
@@ -875,12 +932,14 @@ function setupAi(){
   if(pref.model && [...aiEl('epubAIModel').options].some(o=>o.value===pref.model))aiEl('epubAIModel').value=pref.model;
   aiEl('epubAIUseGlossary').checked=pref.glossary!==false;
   aiPopulateReferenceBooks();
-  aiEl('epubAIAnalyzeStyle').onclick=aiAnalyzeReferenceStyle;
+  aiRenderSavedStyles();
+  aiEl('epubAIAnalyzeStyle').onclick=()=>aiAnalyzeReferenceStyle(false);
+  aiEl('epubAIReanalyzeStyle').onclick=()=>aiAnalyzeReferenceStyle(true);
   aiEl('epubAIReference').onchange=()=>{
     const id=aiEl('epubAIReference').value;
     aiEl('epubAIStyleStatus').textContent=id?'Nhấn Phân tích văn phong để rút quy tắc từ sách được chọn.':'Chưa chọn EPUB tham khảo.';
   };
-  if(pref.styleRules)aiEl('epubAIStyleStatus').textContent='Đã có hồ sơ văn phong ('+pref.styleRules.length+' ký tự). Có thể phân tích lại từ EPUB khác.';
+  if(aiStyleState().active.length)aiEl('epubAIStyleStatus').textContent='Văn phong đã được lưu và tự áp dụng. Có thể chọn tối đa hai mẫu, không cần phân tích lại.';
   aiEl('epubAIAuto').onchange=()=>{
     window.hbookAISetPrefs?.({auto:aiEl('epubAIAuto').checked});
     if(!aiEl('epubAIAuto').checked){aiPendingAuto=null;if(aiBusy&&aiAutoJob)aiCancel();aiBanner('Tự biên tập EPUB đã tắt.');}
