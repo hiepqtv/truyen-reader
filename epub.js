@@ -226,12 +226,21 @@ function nativeFailureBase64(encoded){
   }catch{window.hbookNativeEpubFailure?.('Không đọc được tệp từ ứng dụng Tệp.')}
 }
 function nativeSelectionCancelled(){window.hbookNativeEpubCancelled?.()}
+function chosenBody(book,body,index){return book.epubEditedMode&&book.epubEdits?.[index]?.body||body;}
+async function originalChapter(book,index=book.epubIndex||0){const zip=await getZip(book);return readableChapter(zip,book,index,1);}
+async function firstChapterOne(book){const index=book.epubChapters.findIndex(c=>/(?:^|\/)chapter_1\.(?:xhtml|html)$/i.test(c.path));if(index<0)throw Error('Không tìm thấy chapter_1 trong EPUB.');return jump(book,index);}
+async function showEdition(book,edited){
+  const data=await originalChapter(book);
+  if(edited&&!book.epubEdits?.[data.index]?.body)throw Error('Chưa lưu bản AI cho chương này.');
+  book.epubEditedMode=!!edited;book.body=chosenBody(book,data.body,data.index);book.position=0;
+  window.hbookRenderEpub(book,false,false);
+}
 async function open(book){
   const zip=await getZip(book),index=book.epubIndex||0;
   const data=await readableChapter(zip,book,index,1);
   if(data.index!==index)book.position=0;
   book.epubIndex=data.index;
-  book.chapter=data.chapter;book.body=data.body;
+  book.chapter=data.chapter;book.body=chosenBody(book,data.body,data.index);
   window.hbookRenderEpub(book,false,true);
 }
 async function change(book,delta){
@@ -244,14 +253,14 @@ async function change(book,delta){
     if(/EPUB không có chương văn bản ở vị trí này/.test(String(error.message)))return false;
     throw error;
   }
-  book.epubIndex=data.index;book.chapter=data.chapter;book.body=data.body;book.position=0;
+  book.epubIndex=data.index;book.chapter=data.chapter;book.body=chosenBody(book,data.body,data.index);book.position=0;
   window.hbookRenderEpub(book,delta<0,false);
   return true;
 }
 async function jump(book,index){
   if(index<0||index>=book.epubChapters.length)return;
   const zip=await getZip(book),data=await readableChapter(zip,book,index,1);
-  book.epubIndex=data.index;book.chapter=data.chapter;book.body=data.body;book.position=0;
+  book.epubIndex=data.index;book.chapter=data.chapter;book.body=chosenBody(book,data.body,data.index);book.position=0;
   window.hbookRenderEpub(book,false,false);
 }
 // Older EPUB library entries are upgraded lazily; no re-import required.
@@ -287,5 +296,83 @@ function receiveFinish(id,missing){
 }
 function receiveSave(id,ok){const p=saved.get(id);if(!p)return;saved.delete(id);ok?p.resolve():p.reject();}
 function remove(book){missingCovers.delete(book.id);coverJobs.delete(book.id);zips.delete(book.id);bridge()?.postMessage({action:'delete',id:book.id});}
-window.HbookEpub={importFile,importNative,ensureCover,selectNative,nativeSelectedBase64,nativeFailureBase64,nativeSelectionCancelled,open,change,jump,remove,receiveChunk,receiveFinish,receiveSave};
+
+const aiEl=id=>document.getElementById(id);
+let aiBook=null,aiIndex=-1,aiOriginal='',aiRequest='',aiBusy=false;
+const aiDefaultPrompt='Bạn là biên tập viên chuyên nghiệp truyện khoa huyễn và cơ giáp Trung Quốc. Biên tập bản convert tiếng Việt thô thành văn xuôi tự nhiên, mạch lạc, giữ nguyên tất cả sự kiện, thứ tự, lời thoại, tên nhân vật và thuật ngữ. Không thêm, bớt, tóm tắt hay suy diễn. Tuân thủ từ điển ưu tiên, giữ nhất quán đại từ nhân xưng theo ngữ cảnh. Chỉ trả về TOÀN BỘ nội dung chương đã biên tập bằng tiếng Việt, không giải thích, không Markdown.';
+const aiStatus=s=>{aiEl('epubAIStatus').textContent=s;};
+function aiPost(value){const h=window.webkit?.messageHandlers?.hbookGemini;if(!h){aiStatus('Chỉ hoạt động trong ứng dụng iPhone Hbook.');return false;}h.postMessage(value);return true;}
+async function aiRefresh(){
+  if(!aiBook)return;
+  try{const d=await originalChapter(aiBook);aiIndex=d.index;aiOriginal=d.body;aiEl('epubAIOriginal').value=d.body;aiEl('epubAIPreview').value=aiBook.epubEdits?.[aiIndex]?.body||'';aiStatus('Đã đọc '+d.chapter+' ('+d.body.length+' ký tự).');}
+  catch(e){aiStatus(e.message);}
+}
+async function aiOpen(){
+  const book=window.hbookAIGetActive?.();
+  if(book?.type!=='epub'){alert('Chọn một sách EPUB trong thư viện trước.');return;}
+  aiBook=book;window.hbookAICloseReaderMenu?.();
+  aiEl('epubAIScreen').classList.remove('hidden');
+  if(!aiEl('epubAIPrompt').value)aiEl('epubAIPrompt').value=aiDefaultPrompt;
+  await aiRefresh();aiPost({action:'keyStatus'});
+}
+async function aiFirst(){
+  if(!aiBook||aiBusy)return;
+  try{await firstChapterOne(aiBook);await aiRefresh();}
+  catch(e){aiStatus(e.message);}
+}
+function aiRun(){
+  if(aiBusy||!aiBook||!aiOriginal)return;
+  if(window.hbookAIGetActive?.()?.id!==aiBook.id||aiBook.epubIndex!==aiIndex){aiStatus('Vui lòng mở lại chương để biên tập.');return;}
+  const rules=aiEl('epubAIUseGlossary').checked?window.hbookAIGetGlossary?.():[];
+  const terms=(Array.isArray(rules)?rules:[]).slice(0,200).filter(r=>r?.from&&r?.to).map(r=>String(r.from).slice(0,120)+' -> '+String(r.to).slice(0,120)).join('\n');
+  const prompt=[aiEl('epubAIPrompt').value||aiDefaultPrompt,terms?'TỪ ĐIỂN ƯU TIÊN:\n'+terms:'','TÊN CHƯƠNG: '+aiBook.chapter,'CONVERT GỐC:\n'+aiOriginal].filter(Boolean).join('\n\n');
+  aiBusy=true;aiRequest='r'+Date.now();aiEl('epubAIRun').disabled=true;aiStatus('Đang biên tập một chương bằng Gemini. Có thể tính phí API.');
+  if(!aiPost({action:'edit',requestId:aiRequest,model:aiEl('epubAIModel').value,prompt})){aiBusy=false;aiEl('epubAIRun').disabled=false;}
+}
+function aiReceive(base64){
+  let d;try{d=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(base64),c=>c.charCodeAt(0))))}catch{aiStatus('Không đọc được phản hồi.');return;}
+  if(d.action==='keyStatus'){aiStatus(d.hasKey?'Đã có Gemini API key trong Keychain.':'Chưa lưu API key.');return;}
+  if(d.action==='savedKey'){aiEl('epubAIKey').value='';aiStatus(d.ok?'Đã lưu khóa vào Keychain.':d.error||'Không lưu được khóa.');return;}
+  if(d.action==='deletedKey'){aiStatus(d.ok?'Đã xóa khóa.':d.error||'Không thể xóa khóa.');return;}
+  if(d.action!=='edited'||d.requestId!==aiRequest)return;
+  aiBusy=false;aiEl('epubAIRun').disabled=false;
+  if(d.error){aiStatus('Gemini: '+d.error);return;}
+  const text=String(d.text||'').trim();
+  if(text.length<300){aiStatus('Phản hồi quá ngắn; chưa lưu.');return;}
+  aiEl('epubAIPreview').value=text;
+  aiStatus('Đã có bản AI ('+text.length+' ký tự). Hãy đối chiếu và lưu thủ công.');
+}
+function aiSave(){
+  if(!aiBook||aiBusy||aiIndex!==aiBook.epubIndex)return;
+  const text=aiEl('epubAIPreview').value.trim();
+  if(text.length<300){aiStatus('Bản biên tập quá ngắn.');return;}
+  if((text.length<aiOriginal.length*0.55||text.length>aiOriginal.length*2.2)&&!confirm('Độ dài khác bản convert. Bạn đã kiểm tra nội dung đầy đủ?'))return;
+  aiBook.epubEdits ||= {};
+  aiBook.epubEdits[aiIndex]={body:text,sourceLength:aiOriginal.length,savedAt:new Date().toISOString()};
+  aiBook.epubEditedMode=true;aiBook.body=text;aiBook.position=0;
+  window.hbookRenderEpub(aiBook,false,false);
+  aiStatus('Đã lưu bản biên tập riêng. EPUB gốc không đổi.');
+}
+async function aiShow(edited){if(!aiBook||aiBusy)return;try{await showEdition(aiBook,edited);aiStatus(edited?'Đang đọc bản biên tập.':'Đang đọc bản gốc.');}catch(e){aiStatus(e.message);}}
+function setupAi(){
+  if(!aiEl('epubAIOpen'))return;
+  aiEl('epubAIOpen').onclick=aiOpen;
+  aiEl('epubAIClose').onclick=()=>{if(!aiBusy)aiEl('epubAIScreen').classList.add('hidden');};
+  aiEl('epubAIChapterOne').onclick=aiFirst;
+  aiEl('epubAIRun').onclick=aiRun;
+  aiEl('epubAISaveDraft').onclick=aiSave;
+  aiEl('epubAIShowOriginal').onclick=()=>aiShow(false);
+  aiEl('epubAIShowEdited').onclick=()=>aiShow(true);
+  aiEl('epubAISaveKey').onclick=()=>{
+    const key=aiEl('epubAIKey').value.trim();
+    if(key.length<15){aiStatus('Nhập API key hợp lệ.');return;}
+    aiPost({action:'saveKey',key});
+  };
+  aiEl('epubAIDeleteKey').onclick=()=>aiPost({action:'deleteKey'});
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',setupAi);
+else setupAi();
+window.HbookGemini={receive:aiReceive};
+
+window.HbookEpub={importFile,importNative,ensureCover,selectNative,nativeSelectedBase64,nativeFailureBase64,nativeSelectionCancelled,open,change,jump,originalChapter,firstChapterOne,showEdition,remove,receiveChunk,receiveFinish,receiveSave};
 })();
