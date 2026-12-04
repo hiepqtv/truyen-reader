@@ -146,8 +146,8 @@ test('Reader AI notifications auto-dismiss and never cover the bottom of text',(
 test('Fast EPUB editing uses fewer chunks, limited concurrency and more natural literary instructions',()=>{
   const epub=fs.readFileSync('epub.js','utf8');
   const css=fs.readFileSync('style.css','utf8');
-  assert.match(epub,/function aiSplitParagraphs\(text, limit=2400\)/);
-  assert.match(epub,/job\.pending\.size<3/);
+  assert.match(epub,/function aiBuildStructuredParts\(text,limit=5200,maxItems=32\)/);
+  assert.match(epub,/job\.pending\.size<2/);
   assert.match(epub,/localTerms/);
   assert.match(epub,/văn xuôi tự nhiên, sáng rõ/);
   assert.match(epub,/không thêm lược chi tiết/);
@@ -180,9 +180,9 @@ test('Built-in narrator pronoun never corrupts Vietnamese names ending in Anh',(
 test('Quality revision keeps original EPUB and uses adjacent chunk context',()=>{
   const epub=fs.readFileSync('epub.js','utf8');
   const html=fs.readFileSync('index.html','utf8');
-  assert.match(epub,/const previous=index>0\?job\.parts\[index-1\]/);
-  assert.match(epub,/const following=index<job\.parts\.length-1\?job\.parts\[index\+1\]/);
-  assert.match(epub,/CHỈ THAM KHẢO, KHÔNG XUẤT/);
+  assert.match(epub,/const previous=index>0\?job\.parts\[index-1\]\.source/);
+  assert.match(epub,/const following=index<job\.parts\.length-1\?job\.parts\[index\+1\]\.source/);
+  assert.match(epub,/previous,following,glossary:localTerms,style/);
   assert.match(epub,/function aiAutoSaveResult\(value\)/);
   assert.match(epub,/aiEl\('epubAIReedit'\)\.onclick/);
   assert.match(html,/id="epubAIReedit"/);
@@ -242,7 +242,7 @@ test('AI EPUB keeps quoted speech but does not quote narrative or system panels'
   assert.equal(fixed,'“Rút lui ngay!”\n\nGiọng Đỗ Băng vang lên trong kênh liên lạc.\n\n[Hệ thống: Đếm ngược 10 giây]');
   assert.equal(fn('Câu tường thuật.\n\nNội dung khác.', 'Câu tường thuật.\n\nNội dung khác.'),'Câu tường thuật.\n\nNội dung khác.');
   assert.match(source,/aiDialoguePrompt/);
-  assert.match(source,/const prompt=\[job.instructions,aiMechaPrompt,aiDialoguePrompt/);
+  assert.match(source,/job.instructions,aiMechaPrompt,aiDialoguePrompt,aiTerminologyPrompt/);
 });
 
 test('EPUB terminology keeps sci-fi proper nouns and mecha counters contextually',()=>{
@@ -263,4 +263,42 @@ test('EPUB terminology keeps sci-fi proper nouns and mecha counters contextually
     'Mèo rừng ở đoạn trước.\n\nCon mèo rừng xuất hiện.'),'Sơn Miêu ở đoạn trước.\n\nCon mèo rừng xuất hiện.');
   assert.match(src,/aiTerminologyPrompt/);
   assert.match(src,/Trùng Răng Cưa/);
+});
+
+test('Python-style editing batches preserve original paragraph IDs and order',()=>{
+  const epub=fs.readFileSync('epub.js','utf8');
+  const a=epub.indexOf('function aiBuildStructuredParts('),b=epub.indexOf('function aiLaunchChunks(',a);
+  assert.ok(a>0&&b>a);
+  const functions=vm.runInNewContext(epub.slice(a,b)+'\n({aiBuildStructuredParts,aiDecodeStructuredBatch})',
+    {aiUnmaskProperNames:(text)=>text});
+  const source='Dương Anh bước vào.\n\n“Chuyện gì xảy ra?”\n\nSơn Miêu xuất hiện.';
+  const parts=functions.aiBuildStructuredParts(source,36,5);
+  assert.ok(parts.length>1);
+  const ids=parts.flatMap(x=>x.entries.map(y=>y.id));
+  assert.deepEqual([...ids],[0,1,2]);
+  const output=parts.map(p=>functions.aiDecodeStructuredBatch(
+    JSON.stringify({edits:p.entries.map(item=>({id:item.id,text:item.text}))}),p,[])).join('');
+  assert.equal(output,source);
+  const wrong=parts[0].entries.map((e)=>({id:e.id,text:e.text}));
+  wrong[0].id=99;
+  assert.throws(()=>functions.aiDecodeStructuredBatch(JSON.stringify({edits:wrong}),parts[0],[]));
+  assert.throws(()=>functions.aiDecodeStructuredBatch('{"edits":[]}',parts[0],[]));
+  assert.throws(()=>functions.aiDecodeStructuredBatch('No JSON',parts[0],[]));
+});
+test('Structured editing uses Gemini JSON schema, resumable native storage and reference EPUB style',()=>{
+  const epub=fs.readFileSync('epub.js','utf8');
+  const html=fs.readFileSync('index.html','utf8');
+  const app=fs.readFileSync('app.js','utf8');
+  const swift=fs.readFileSync('ios/ReaderViewController.swift','utf8');
+  assert.match(epub,/structured:true/);
+  assert.match(epub,/epubAIWork/);
+  assert.match(epub,/window\.hbookAISaveBooks\?\.\(\)/);
+  assert.match(epub,/aiAnalyzeReferenceStyle/);
+  assert.match(epub,/styleRules/);
+  assert.match(html,/id="epubAIReference"/);
+  assert.match(html,/id="epubAIAnalyzeStyle"/);
+  assert.match(app,/window\.hbookAISaveBooks/);
+  assert.match(swift,/responseJsonSchema/);
+  assert.match(swift,/responseMimeType/);
+  assert.match(swift,/structured \? 30 : 120/);
 });
