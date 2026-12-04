@@ -702,13 +702,43 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         case "deleteKey":
             let code = SecItemDelete(geminiKeyQuery() as CFDictionary)
             geminiRespond(["action": "deletedKey", "ok": code == errSecSuccess || code == errSecItemNotFound])
+        case "test":
+            let requestID = packet["requestId"] as? String ?? ""
+            guard let key = geminiStoredKey() else {
+                geminiRespond(["action":"test", "requestId":requestID,
+                               "error":"Chưa lưu Gemini API key trong Keychain."])
+                return
+            }
+            guard let url = URL(string:"https://generativelanguage.googleapis.com/v1beta/models") else { return }
+            var req = URLRequest(url:url)
+            req.httpMethod = "GET"
+            req.timeoutInterval = 20
+            req.setValue(key, forHTTPHeaderField:"x-goog-api-key")
+            URLSession.shared.dataTask(with:req) { [weak self] data, response, error in
+                if let error = error {
+                    self?.geminiRespond(["action":"test","requestId":requestID,
+                                         "error":error.localizedDescription])
+                    return
+                }
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                let json = data.flatMap { try? JSONSerialization.jsonObject(with:$0) as? [String:Any] } ?? [:]
+                if !(200...299).contains(code) {
+                    let errorText = (json["error"] as? [String:Any])?["message"] as? String ?? "Lỗi không xác định"
+                    self?.geminiRespond(["action":"test","requestId":requestID,
+                                         "error":"HTTP \(code): \(String(errorText.prefix(280)))"])
+                    return
+                }
+                let names = (json["models"] as? [[String:Any]] ?? []).compactMap { $0["name"] as? String }
+                self?.geminiRespond(["action":"test","requestId":requestID,
+                                      "ok":true,"models":names.filter {$0.contains("flash")}.prefix(12).map{$0}])
+            }.resume()
         case "edit":
             let requestID = packet["requestId"] as? String ?? ""
             guard requestID.count < 100,
                   let prompt = packet["prompt"] as? String,
                   (300...80_000).contains(prompt.count),
                   let model = packet["model"] as? String,
-                  ["gemini-3.5-flash", "gemini-3-flash", "gemini-2.5-flash"].contains(model) else {
+                  ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"].contains(model) else {
                 geminiRespond(["action": "edited", "requestId": requestID,
                                "error": "Thông tin chương hoặc mô hình không hợp lệ."])
                 return
