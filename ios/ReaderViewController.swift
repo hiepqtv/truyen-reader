@@ -656,6 +656,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     // Gemini keys remain in iOS Keychain, never the EPUB, website JS storage
     // or version-stable Hbook reader backup.
+    private var geminiActiveTask: URLSessionDataTask?
+    private var geminiActiveID: String?
     private let geminiService = "com.hiepqtv.vibook.gemini-api"
     private let geminiAccount = "personal-key"
     private func geminiKeyQuery() -> [String: Any] {
@@ -732,6 +734,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 self?.geminiRespond(["action":"test","requestId":requestID,
                                       "ok":true,"models":names.filter {$0.contains("flash")}.prefix(12).map{$0}])
             }.resume()
+        case "cancel":
+            let requestID = packet["requestId"] as? String ?? ""
+            if geminiActiveID == requestID {
+                geminiActiveTask?.cancel()
+                geminiActiveTask = nil
+                geminiActiveID = nil
+            }
         case "edit":
             let requestID = packet["requestId"] as? String ?? ""
             guard requestID.count < 100,
@@ -748,6 +757,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                "error": "Chưa có Gemini API key."])
                 return
             }
+            // A newer request supersedes any earlier request, avoiding stale
+            // replies and unnecessary pending network work.
+            geminiActiveTask?.cancel()
+            geminiActiveID = requestID
             let body: [String: Any] = [
                 "contents": [["role": "user", "parts": [["text": prompt]]]],
                 "generationConfig": ["temperature": 0.35, "maxOutputTokens": 16384]
@@ -764,7 +777,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 req.timeoutInterval = 110
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
-                URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
+                let task = URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
                     func fail(_ message: String) {
                         self?.geminiRespond(["action": "edited", "requestId": requestID,
                                              "error": String(message.prefix(350))])
@@ -781,13 +794,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                     if status == 503 {
                         if attempt == 0 {
-                            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                                guard self?.geminiActiveID == requestID else { return }
                                 requestGemini(modelName, 1)
                             }
                             return
                         }
                         if attempt == 1 && modelName != "gemini-3.5-flash-lite" {
-                            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                                guard self?.geminiActiveID == requestID else { return }
                                 requestGemini("gemini-3.5-flash-lite", 2)
                             }
                             return
@@ -818,7 +833,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     }
                     self?.geminiRespond(["action": "edited", "requestId": requestID,
                                          "modelUsed": modelName, "text": result])
-                }.resume()
+                }
+                guard geminiActiveID == requestID else { return }
+                geminiActiveTask = task
+                task.resume()
             }
             requestGemini(model, 0)
         default: break
