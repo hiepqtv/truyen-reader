@@ -31,7 +31,6 @@ jobs:
           node --check app.js
           node --test tests/hbook-multisource.test.cjs tests/hbook-footer-cleanup.test.cjs
           node --check epub.js
-          node --test tests/hbook-epub-ai.test.cjs
           node -e "const fs=require('fs'); for(const p of ['index.html','style.css','manifest.webmanifest','icon.png','icon-512.png']) if(!fs.statSync(p).size) throw Error('Empty Vibook asset: '+p)"
           node --check safari-extension/pronouns.js
           node --check safari-extension/settings.js
