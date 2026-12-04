@@ -346,7 +346,7 @@ function aiReceive(base64){
   const text=String(d.text||'').trim();
   if(text.length<300){aiStatus('Phản hồi quá ngắn; chưa lưu.');return;}
   aiEl('epubAIPreview').value=text;
-  aiStatus('Đã có bản AI ('+text.length+' ký tự). Hãy đối chiếu và lưu thủ công.');
+  aiStatus('Đã có bản AI ('+text.length+' ký tự) từ '+(d.modelUsed||'Gemini')+'. Hãy đối chiếu và lưu thủ công.');
 }
 function aiSave(){
   if(!aiBook||aiBusy||aiIndex!==aiBook.epubIndex)return;
