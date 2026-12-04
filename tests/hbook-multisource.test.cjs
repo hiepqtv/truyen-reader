@@ -196,3 +196,37 @@ test('EPUB prose prompt applies editor-level sci-fi dialogue and action polish',
   assert.match(epub,/TIÊU CHUẨN BIÊN TẬP BẮT BUỘC/);
   assert.match(epub,/Đọc soát lần cuối/);
 });
+
+test('EPUB current XHTML heading overrides stale TOC chapter caption',async()=>{
+  const source=fs.readFileSync('epub.js','utf8');
+  const begin=source.indexOf('async function chapter('),end=source.indexOf('// EPUB spine often',begin);
+  assert.ok(begin>0&&end>begin);
+  const book={epubChapters:[{path:'chapter_37.xhtml',title:'Chương 37: Lục sắc khoáng thạch'}]};
+  const extractText=()=>({
+    body:'Thứ 37 chương Màu xanh lục của quặng thạch\n\nDương Anh KU-01: “Có một cỗ máy.”',
+    title:'Thứ 37 chương Màu xanh lục của quặng thạch'
+  });
+  const read=vm.runInNewContext(source.slice(begin,end)+'\nchapter',{extractText});
+  const data=await read({file:()=>({async:async()=>'<html></html>'})},book,0);
+  assert.equal(data.chapter,'Chương 37: Màu xanh lục của quặng thạch');
+  assert.equal(book.epubChapters[0].title,data.chapter);
+});
+test('Gemini EPUB protects Vietnamese names and rejects removed markers',()=>{
+  const source=fs.readFileSync('epub.js','utf8');
+  const begin=source.indexOf('function aiSpeakerNames('),end=source.indexOf('function aiStripRepeatedHeadings(',begin);
+  assert.ok(begin>0&&end>begin);
+  const funcs=vm.runInNewContext(source.slice(begin,end)+
+    '\n({aiSpeakerNames,aiMaskProperNames,aiUnmaskProperNames,aiRepairSpeakerLabels})');
+  const sourceText='Dương Anh KU-01: “Viên Đinh tới rồi.”\n\nBinh Phong QQ2-02: “Tôi ổn.”\n\nViên Đinh GR2-02: “Chân trái bị hỏng.”';
+  const names=funcs.aiSpeakerNames(sourceText);
+  for(const n of ['Dương Anh','Binh Phong','Viên Đinh'])assert.ok(names.includes(n));
+  const masked=funcs.aiMaskProperNames(sourceText,names);
+  assert.ok(!masked.text.includes('Viên Đinh'));
+  assert.ok(masked.tokens.length>=3);
+  assert.equal(funcs.aiUnmaskProperNames(masked.text,masked.tokens),sourceText);
+  assert.throws(()=>funcs.aiUnmaskProperNames(masked.text.replace(/ZXQNAME\d{3}ZXQ/,'đại từ sai'),masked.tokens));
+  const bad='Dương Anh KU-01: “Có.”\n\nBinh ong QQ2-02: “Ổn.”\n\nNgười Làm Vườn GR2-02: “Chân bị hỏng.”';
+  const fixed=funcs.aiRepairSpeakerLabels(sourceText,bad);
+  assert.ok(fixed.includes('Binh Phong QQ2-02:'));
+  assert.ok(fixed.includes('Viên Đinh GR2-02:'));
+});
