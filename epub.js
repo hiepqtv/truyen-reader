@@ -448,16 +448,20 @@ function aiLaunchChunks(){
       const key=line.split(' -> ')[0]?.trim();
       return key && lower.includes(key.toLocaleLowerCase('vi'));
     }).slice(0,40).join('\n');
+    const previous=index>0?job.parts[index-1].slice(-480):'';
+    const following=index<job.parts.length-1?job.parts[index+1].slice(0,480):'';
+    const context=[previous?'ĐOẠN LIỀN TRƯỚC (CHỈ THAM KHẢO, KHÔNG XUẤT):\n'+previous:'',
+      following?'ĐOẠN LIỀN SAU (CHỈ THAM KHẢO, KHÔNG XUẤT):\n'+following:''].filter(Boolean).join('\n\n');
     const prompt=[job.instructions,aiMechaPrompt,localTerms?'TỪ ĐIỂN ƯU TIÊN:\n'+localTerms:'',
-      'Đây là phần '+(index+1)+'/'+job.parts.length+' của một chương. Biên tập toàn bộ phần này thành văn xuôi liền mạch, đúng ngữ cảnh. Mỗi đoạn nguồn phải có nội dung tương ứng trong kết quả. Không tạo tiêu đề và không dịch sang phần khác.',
-      'TÊN CHƯƠNG: '+job.title,'VĂN BẢN CONVERT:\n'+text].filter(Boolean).join('\n\n');
+      'Đây là phần '+(index+1)+'/'+job.parts.length+' của một chương. Chỉ xuất bản biên tập của phần VĂN BẢN CHÍNH; các đoạn liền kề chỉ để hiểu tình huống, tuyệt đối không lặp lại trong kết quả. Giữ đủ lời thoại, đoạn văn và chi tiết. Tự đọc lại câu chữ lần cuối, khắc phục câu gượng và nghĩa sai rõ ràng.',
+      'TÊN CHƯƠNG: '+job.title,context,'VĂN BẢN CHÍNH CẦN BIÊN TẬP:\n'+text].filter(Boolean).join('\n\n');
     job.pending.set(requestId,index);
     if(!aiPost({action:'edit',requestId,model:job.model,prompt})){
       aiCancel();aiStatus('Không kết nối được Gemini trên iPhone.');return;
     }
   }
 }
-const aiDefaultPrompt='Biên tập bản convert thành văn xuôi tiếng Việt tự nhiên, trong sáng, giàu nhịp điệu như tiểu thuyết khoa huyễn được xuất bản. Giữ nguyên trọn vẹn sự kiện, mạch truyện, lời thoại, số liệu, tên nhân vật và trình tự các đoạn. Viết lại cấu trúc câu máy móc, xóa từ đệm dư, xử lý từ Hán-Việt tối nghĩa thành từ ngữ đúng hoàn cảnh; lời thoại phải sống động, xưng hô theo quan hệ nhân vật. Không suy diễn, thêm, cắt hoặc tóm tắt nội dung. Không lặp tiêu đề chương, không chú thích, không Markdown. Chỉ xuất văn bản đã biên tập.';
+const aiDefaultPrompt='Bạn là biên tập viên tiểu thuyết khoa huyễn chuyên nghiệp. Nhiệm vụ là BIÊN TẬP văn bản convert thô thành văn xuôi tiếng Việt trong sáng, giàu nhịp điệu, dễ hiểu khi đọc thành tiếng. Giữ đầy đủ hành động, nguyên nhân–kết quả, lời thoại, tên nhân vật, thiết bị, con số và trình tự. Viết lại toàn bộ những câu dịch theo trật tự Hán ngữ thay vì chỉ thay từng từ; chia câu quá dài thành các câu rõ chủ ngữ và vị ngữ, thêm dấu câu hợp lý. Chỉ chọn nghĩa phù hợp ngữ cảnh, không đoán bừa từ khó. Ví dụ phong cách: “Người đánh bậy đánh bạ phát hiện ra bí mật của hải tặc” → “Ngươi tình cờ phát hiện ra bí mật của bọn hải tặc”; “người bây giờ chỉ có thể tự cứu lấy chính mình” → “Giờ ngươi chỉ còn cách tự cứu mình”; “Độ khó nhiệm vụ” giữ nguyên là nhãn giao diện. Phân biệt lời kể, thoại và dòng hiển thị hệ thống. Trong lời thoại, giữ đúng đại từ xưng hô, không biến tên riêng thành đại từ. Đọc lại từng câu trong đầu: nếu còn gượng, hãy viết lại theo lối người Việt thực sự kể chuyện, không làm thay đổi ý. Tuyệt đối không thêm hoặc lược bỏ chi tiết. Chỉ trả về bản biên tập đầy đủ, không ghi tiêu đề, không chú giải, không Markdown.';
 const aiMechaPrompt='BIÊN TẬP LẦN CUỐI: Chỉ dùng "cỗ" để đếm cơ giáp và robot, ví dụ "ba đài Độc Hạt" → "ba cỗ Độc Hạt"; không sửa đài truyền hình, đài quan sát. Dịch "đầu mục hải tặc" theo ngữ cảnh thành "tên cầm đầu bọn hải tặc"; tránh "đệ nhất, đệ nhị, đệ tam" trong lời kể thông thường, ưu tiên "thứ nhất, thứ hai, thứ ba"; viết câu chủ-vị rõ, không giữ trật tự từ kiểu tiếng Trung, không giữ câu thô vô nghĩa. Tên riêng, công nghệ, tên cơ giáp, số liệu phải nhất quán. Tôn trọng số đoạn và nội dung, không rút gọn dù văn bản khó. KHÔNG chèn hoặc nhắc lại tên chương ở bất kỳ vị trí nào của kết quả.';
 const aiStatus=s=>{aiEl('epubAIStatus').textContent=s;};
 function aiPost(value){const h=window.webkit?.messageHandlers?.hbookGemini;if(!h){aiStatus('Chỉ hoạt động trong ứng dụng iPhone Hbook.');return false;}h.postMessage(value);return true;}
@@ -616,6 +620,21 @@ function setupAi(){
     else {const b=window.hbookAIGetActive?.();if(b?.type==='epub')originalChapter(b).then(d=>aiOnChapterOpened(b,d)).catch(()=>{});}
   };
   aiEl('epubAIPrompt').onchange=()=>window.hbookAISetPrefs?.({prompt:aiEl('epubAIPrompt').value});
+
+  aiEl('epubAIReedit').onclick=async()=>{
+    if(aiBusy){aiStatus('Đang có yêu cầu Gemini.');return;}
+    const b=window.hbookAIGetActive?.();
+    if(b?.type!=='epub'){aiStatus('Hãy mở một chương EPUB trước.');return;}
+    try{
+      const d=await originalChapter(b);
+      aiBook=b;aiIndex=d.index;aiOriginal=d.body;
+      aiEl('epubAIOriginal').value=d.body;
+      aiEl('epubAIPreview').value=b.epubEdits?.[d.index]?.body||'';
+      aiAuthIssue='';
+      aiStatus('Đang biên tập lại từ EPUB gốc. Bản AI cũ được giữ cho tới khi bản mới hoàn thành.');
+      aiRun(false,true);
+    }catch(e){aiStatus('Không thể đọc EPUB gốc: '+e.message);}
+  };
   aiEl('epubAIModel').onchange=()=>window.hbookAISetPrefs?.({model:aiEl('epubAIModel').value});
   aiEl('epubAIUseGlossary').onchange=()=>window.hbookAISetPrefs?.({glossary:aiEl('epubAIUseGlossary').checked});
   aiEl('epubAIOpen').onclick=aiOpen;
