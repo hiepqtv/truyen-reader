@@ -236,14 +236,14 @@ function nativeSelectionCancelled(){window.hbookNativeEpubCancelled?.()}
 // Context-sensitive cleanup for counter "đài" used for mecha units.
 // Never rewrite ordinary uses such as "đài truyền hình", "đài quan sát".
 function aiNormalizeMechaCounters(value){
-  const machines='cơ giáp|đào sọ|hổ răng kiếm|thương binh|thiên cơ|bàn thạch|cỗ máy|robot|máy chiến đấu';
+  const machines='cơ giáp|đào sọ|hổ răng kiếm|thương binh|thiên cơ|bàn thạch|cỗ máy|robot|máy chiến đấu|độc hạt|sơn miêu|trùng răng cưa|sâu răng cưa';
   const pattern=new RegExp('(^|[^\\p{L}\\p{M}])([Đđ])ài(?=\\s+(?:'+machines+')(?![\\p{L}\\p{M}]))','gimu');
   return String(value||'').replace(pattern,(whole,prefix,letter)=>prefix+(letter==='Đ'?'Cỗ':'cỗ'));
 }
 
 
 function aiSpeakerNames(original){
-  const names=new Set(['Dương Anh','Binh Phong','Viên Đinh']);
+  const names=new Set(['Dương Anh','Binh Phong','Viên Đinh','Sơn Miêu','Trùng Răng Cưa']);
   const source=String(original||'');
   const re=/(?:^|\n)\s*([\p{Lu}][\p{L}\p{M}]*(?:\s+[\p{Lu}][\p{L}\p{M}]*){1,3})\s+[A-Z]{1,5}\d?-\d{1,3}\s*:/gmu;
   for(const hit of source.matchAll(re))names.add(hit[1].trim());
@@ -261,6 +261,29 @@ function aiMaskProperNames(text,names){
     if(count)tokens.push({token,name,count});
   }
   return {text:masked,tokens};
+}
+
+// Restore known terms only when the untouched EPUB has the source expression.
+// For old AI chapters, compare corresponding paragraphs first to avoid
+// rewriting ordinary "mèo rừng" or a generic "sâu răng cưa" elsewhere.
+function aiRestoreKnownTerms(original,edited){
+  const originalText=String(original||''), editedText=String(edited||'');
+  const pairs=[
+    {canonical:'Sơn Miêu',wrong:/\bMèo\s+rừng\b/giu},
+    {canonical:'Trùng Răng Cưa',wrong:/\bSâu\s+răng\s+cưa\b/giu}
+  ];
+  const sourceBlocks=originalText.split(/\n\s*\n/u);
+  const editedBlocks=editedText.split(/\n\s*\n/u);
+  if(sourceBlocks.length!==editedBlocks.length)return editedText;
+  return editedBlocks.map((block,i)=>{
+    let fixed=block;
+    for(const p of pairs){
+      if(sourceBlocks[i].toLocaleLowerCase('vi').includes(p.canonical.toLocaleLowerCase('vi'))){
+        fixed=fixed.replace(p.wrong,p.canonical);
+      }
+    }
+    return fixed;
+  }).join('\n\n');
 }
 function aiUnmaskProperNames(text,tokens){
   let result=String(text||'');
@@ -337,7 +360,7 @@ function aiStripRepeatedHeadings(value,chapterTitle){
     .replace(/\n{3,}/g,'\n\n').trim();
 }
 
-function chosenBody(book,body,index){const edited=book.epubEdits?.[index]?.body;if(edited&&window.hbookAIGetPrefs?.().auto!==false)book.epubEditedMode=true;return book.epubEditedMode&&edited?aiStripRepeatedHeadings(aiNormalizeMechaCounters(aiRestoreDialoguePunctuation(body,aiRepairSpeakerLabels(body,edited))),book.chapter):body;}
+function chosenBody(book,body,index){const edited=book.epubEdits?.[index]?.body;if(edited&&window.hbookAIGetPrefs?.().auto!==false)book.epubEditedMode=true;return book.epubEditedMode&&edited?aiStripRepeatedHeadings(aiNormalizeMechaCounters(aiRestoreDialoguePunctuation(body,aiRestoreKnownTerms(body,aiRepairSpeakerLabels(body,edited)))),book.chapter):body;}
 async function originalChapter(book,index=book.epubIndex||0){const zip=await getZip(book);return readableChapter(zip,book,index,1);}
 async function firstChapterOne(book){const index=book.epubChapters.findIndex(c=>/(?:^|\/)chapter_1\.(?:xhtml|html)$/i.test(c.path));if(index<0)throw Error('Không tìm thấy chapter_1 trong EPUB.');return jump(book,index);}
 async function showEdition(book,edited){
@@ -464,7 +487,7 @@ function aiBeginAuto(){
 }
 function aiAutoSaveResult(value){
   const original=aiOriginal,book=aiBook,index=aiIndex;
-  const text=aiStripRepeatedHeadings(aiNormalizeMechaCounters(aiRestoreDialoguePunctuation(original,aiRepairSpeakerLabels(original,value))),book?.chapter);
+  const text=aiStripRepeatedHeadings(aiNormalizeMechaCounters(aiRestoreDialoguePunctuation(original,aiRestoreKnownTerms(original,aiRepairSpeakerLabels(original,value)))),book?.chapter);
   if(!book||index<0||text.length<Math.max(300,original.length*0.55)||text.length>original.length*2.2){
     aiBanner('Bản AI khác độ dài bản gốc quá nhiều; không tự lưu để tránh mất nội dung.','error');
     aiStatus('Bản AI có dấu hiệu thiếu hoặc dư nội dung; chưa tự lưu.');return;
@@ -545,7 +568,7 @@ function aiLaunchChunks(){
     const following=index<job.parts.length-1?job.parts[index+1].slice(0,480):'';
     const context=[previous?'ĐOẠN LIỀN TRƯỚC (CHỈ THAM KHẢO, KHÔNG XUẤT):\n'+previous:'',
       following?'ĐOẠN LIỀN SAU (CHỈ THAM KHẢO, KHÔNG XUẤT):\n'+following:''].filter(Boolean).join('\n\n');
-    const prompt=[job.instructions,aiMechaPrompt,aiDialoguePrompt,localTerms?'TỪ ĐIỂN ƯU TIÊN:\n'+localTerms:'',
+    const prompt=[job.instructions,aiMechaPrompt,aiDialoguePrompt,aiTerminologyPrompt,localTerms?'TỪ ĐIỂN ƯU TIÊN:\n'+localTerms:'',
       'Đây là phần '+(index+1)+'/'+job.parts.length+' của một chương. Chỉ xuất bản biên tập của phần VĂN BẢN CHÍNH; các đoạn liền kề chỉ để hiểu tình huống, tuyệt đối không lặp lại trong kết quả. Giữ đủ lời thoại, đoạn văn và chi tiết. Tự đọc lại câu chữ lần cuối, khắc phục câu gượng và nghĩa sai rõ ràng.',
       'QUY TẮC TÊN RIÊNG: ZXQNAME...ZXQ là mã đại diện tên nhân vật; giữ NGUYÊN TỪNG MÃ trong bản trả về, không phiên dịch, không xóa, không đổi số.',
       'TÊN CHƯƠNG: '+job.title,context,'VĂN BẢN CHÍNH CẦN BIÊN TẬP:\n'+masked.text].filter(Boolean).join('\n\n');
@@ -557,6 +580,7 @@ function aiLaunchChunks(){
 }
 const aiDefaultPrompt='Bạn là biên tập viên tiểu thuyết khoa huyễn chuyên nghiệp, hướng tới chất lượng xuất bản tiếng Việt. Hãy viết lại bản convert thành văn xuôi tự nhiên, sáng rõ, giàu sức hút, không dịch từng chữ. (1) Đọc hiểu toàn cảnh: xác định ai hành động, nói với ai, vì sao, trình tự thời gian và điểm nhìn, rồi mới viết câu. (2) Câu kể: ưu tiên chủ-vị rõ, động từ chính xác, nhịp câu dài-ngắn linh hoạt; cắt câu dài rối, nối ý khi cần. Giữ giọng kể dí dỏm trong cảnh sinh hoạt/suy luận; tiết chế tính từ, đẩy nhịp ở cảnh nguy hiểm; mô tả kỹ thuật mạch lạc, nhất quán. (3) Lời thoại: nói như người Việt, tự nhiên theo tuổi tác, quan hệ, tính cách, tránh xưng hô biến động; giữ sắc thái hài hước, căng thẳng, mỉa mai của bản gốc. (4) Khoa huyễn: thuật ngữ cơ giáp, trang bị, mô-đun, chiến thuật, cấp bậc, con số và tên riêng phải đúng, không tự sáng tác công nghệ. Với câu tối nghĩa, suy xét ngữ cảnh liền trước/sau; không suy diễn tình tiết chưa có căn cứ. (5) Bảo toàn từng sự kiện, ý nghĩa, hành động, lời thoại, số liệu và thứ tự; không bỏ đoạn, không thêm bình luận. Đọc soát lần cuối như độc giả: câu nào còn văn phong convert, tối nghĩa hoặc lặp từ thì sửa lại thật trôi chảy. Chỉ xuất toàn bộ nội dung phần cần biên tập; không lặp tiêu đề, không Markdown.';
 const aiMechaPrompt='TIÊU CHUẨN BIÊN TẬP BẮT BUỘC, ÁP DỤNG CẢ VỚI PROMPT TÙY CHỈNH: Văn bản cuối phải đọc mượt như tiểu thuyết tiếng Việt đã qua biên tập, không giữ trật tự từ máy dịch. Không chỉ thay từ: hãy làm rõ chủ thể, quan hệ nhân quả và nhịp kể. Những cụm convert như “đánh bậy đánh bạ”, “thỉnh từ phía dưới”, “tuyến hạng”, “người bây giờ chỉ có thể tự cứu”, “đầu mục hải tặc” cần được diễn đạt theo đúng nghĩa và ngữ cảnh; không áp đặt một cách thay cho mọi trường hợp. Đếm cơ giáp dùng “cỗ” (ba cỗ Độc Hạt), nhưng giữ “đài” khi có nghĩa thật như đài quan sát. Lời thoại ngắn gọn, đúng vai vế, có sắc thái; phần hệ thống giữ nhãn, số liệu, cấu trúc rõ ràng. Không nhầm tên riêng với đại từ, không thay đổi thông tin, không thêm lược chi tiết. RÀ SOÁT LẦN CUỐI: loại câu ngô nghê, âm hưởng Hán ngữ, chủ ngữ mơ hồ và tiêu đề chương lặp; giữ đầy đủ mọi ý của đoạn nguồn.';
+const aiTerminologyPrompt='TỪ ĐIỂN KHÓA NGHĨA: Sơn Miêu là tên riêng / định danh cơ giáp, tuyệt đối KHÔNG dịch thành “mèo rừng”. Trùng Răng Cưa là tên riêng / định danh, KHÔNG đổi thành “sâu răng cưa”. Khi dùng “đài” làm lượng từ đếm robot hoặc cơ giáp thì viết “cỗ”: “ba đài Sơn Miêu” thành “ba cỗ Sơn Miêu”, “hai đài Trùng Răng Cưa” thành “hai cỗ Trùng Răng Cưa”. Không thay “đài” chỉ công trình hay truyền hình. Giữ nguyên cả chữ hoa của tên gọi, không dịch nghĩa tên riêng. Mã ZXQNAME...ZXQ phải được giữ nguyên từng ký tự.';
 const aiDialoguePrompt='QUY TẮC DẤU THOẠI BẮT BUỘC: Phân biệt câu nói trực tiếp với lời kể, suy nghĩ và dòng thông báo hệ thống. Với lời thoại trực tiếp, kể cả lời qua bộ đàm/kênh liên lạc, mệnh lệnh, câu hỏi và tiếng hô, phải dùng dấu nháy kép tiếng Việt “…” bao trọn lời nói. Ví dụ: “Phi thuyền hải tặc đã khởi động hệ thống tự hủy, mọi người mau rút lui!” Giữ dấu nháy kép từ nguồn, không được bỏ khi viết lại. Nhãn nhân vật dạng Tên QQ2-01: “…” giữ nguyên. Các đoạn mô tả như “Giọng Đỗ Băng vang lên trong kênh liên lạc” là lời kể, KHÔNG đặt trong nháy kép. Không đặt lời tường thuật, suy nghĩ nội tâm hay thông báo hệ thống trong dấu nháy nếu đó không phải lời nói. Soát lại cặp dấu nháy mở/đóng trước khi trả kết quả.';
 const aiStatus=s=>{aiEl('epubAIStatus').textContent=s;};
 function aiPost(value){const h=window.webkit?.messageHandlers?.hbookGemini;if(!h){aiStatus('Chỉ hoạt động trong ứng dụng iPhone Hbook.');return false;}h.postMessage(value);return true;}
@@ -593,7 +617,7 @@ function aiRun(shortTest=false,auto=false){
   aiEl('epubAIRun').disabled=true;aiEl('epubAITrial').disabled=true;aiEl('epubAICancel').classList.remove('hidden');
   aiTicker=setInterval(aiTick,1000);
   if(shortTest){
-    const prompt=[instructions,aiMechaPrompt,aiDialoguePrompt,terms?'TỪ ĐIỂN ƯU TIÊN:\n'+terms:'',
+    const prompt=[instructions,aiMechaPrompt,aiDialoguePrompt,aiTerminologyPrompt,terms?'TỪ ĐIỂN ƯU TIÊN:\n'+terms:'',
       'CHỈ BIÊN TẬP ĐOẠN THỬ SAU, KHÔNG PHẢI CẢ CHƯƠNG.',
       'CONVERT GỐC:\n'+aiOriginal.slice(0,1250)].filter(Boolean).join('\n\n');
     aiStatus('Đang biên tập 1.250 ký tự mẫu...');
@@ -700,7 +724,7 @@ function aiReceive(base64){
 function aiSave(){
   if(!aiBook||aiBusy||aiIndex!==aiBook.epubIndex)return;
   if(aiPreviewIsSample){aiStatus('Đây chỉ là đoạn biên tập thử, không được lưu thành cả chương. Hãy chạy Biên tập chương đang mở.');return;}
-  const text=aiStripRepeatedHeadings(aiNormalizeMechaCounters(aiRestoreDialoguePunctuation(aiOriginal,aiRepairSpeakerLabels(aiOriginal,aiEl('epubAIPreview').value.trim()))),aiBook.chapter);
+  const text=aiStripRepeatedHeadings(aiNormalizeMechaCounters(aiRestoreDialoguePunctuation(aiOriginal,aiRestoreKnownTerms(aiOriginal,aiRepairSpeakerLabels(aiOriginal,aiEl('epubAIPreview').value.trim())))),aiBook.chapter);
   if(text.length<300){aiStatus('Bản biên tập quá ngắn.');return;}
   if((text.length<aiOriginal.length*0.55||text.length>aiOriginal.length*2.2)&&!confirm('Độ dài khác bản convert. Bạn đã kiểm tra nội dung đầy đủ?'))return;
   aiBook.epubEdits ||= {};
