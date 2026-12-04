@@ -149,8 +149,8 @@ test('Fast EPUB editing uses fewer chunks, limited concurrency and more natural 
   assert.match(epub,/function aiSplitParagraphs\(text, limit=2400\)/);
   assert.match(epub,/job\.pending\.size<3/);
   assert.match(epub,/localTerms/);
-  assert.match(epub,/văn xuôi tiếng Việt trong sáng/);
-  assert.match(epub,/Tôn trọng số đoạn và nội dung/);
+  assert.match(epub,/văn xuôi tự nhiên, sáng rõ/);
+  assert.match(epub,/không thêm lược chi tiết/);
   const top=css.slice(css.indexOf('#epubAIReaderStatus {'),css.indexOf('#epubAIReaderStatus.hidden'));
   assert.match(top,/font-size:10px/);
   assert.match(top,/max-width:min\(50vw,240px\)/);
@@ -186,4 +186,13 @@ test('Quality revision keeps original EPUB and uses adjacent chunk context',()=>
   assert.match(epub,/function aiAutoSaveResult\(value\)/);
   assert.match(epub,/aiEl\('epubAIReedit'\)\.onclick/);
   assert.match(html,/id="epubAIReedit"/);
+});
+
+test('EPUB prose prompt applies editor-level sci-fi dialogue and action polish',()=>{
+  const epub=fs.readFileSync('epub.js','utf8');
+  assert.match(epub,/Câu kể: ưu tiên chủ-vị rõ/);
+  assert.match(epub,/Lời thoại: nói như người Việt/);
+  assert.match(epub,/Khoa huyễn: thuật ngữ cơ giáp/);
+  assert.match(epub,/TIÊU CHUẨN BIÊN TẬP BẮT BUỘC/);
+  assert.match(epub,/Đọc soát lần cuối/);
 });
