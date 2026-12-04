@@ -249,7 +249,7 @@ function aiSpeakerNames(original){
   for(const hit of source.matchAll(re))names.add(hit[1].trim());
   return [...names].sort((a,b)=>b.length-a.length).slice(0,60);
 }
-function aiEscapeRegExp(value){return String(value).replace(/[-/\\^$*+?.()|[\]{}]/g,'\\function aiStripRepeatedHeadings(value,chapterTitle){');}
+function aiEscapeRegExp(value){return String(value).replace(/[|\\{}()[\]^$+*?.]/g,'\\$&');}
 function aiMaskProperNames(text,names){
   let masked=String(text||'');
   const tokens=[];
