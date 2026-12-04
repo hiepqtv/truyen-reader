@@ -334,6 +334,12 @@ function aiReceive(base64){
   if(d.action==='keyStatus'){aiStatus(d.hasKey?'Đã có Gemini API key trong Keychain.':'Chưa lưu API key.');return;}
   if(d.action==='savedKey'){aiEl('epubAIKey').value='';aiStatus(d.ok?'Đã lưu khóa vào Keychain.':d.error||'Không lưu được khóa.');return;}
   if(d.action==='deletedKey'){aiStatus(d.ok?'Đã xóa khóa.':d.error||'Không thể xóa khóa.');return;}
+  if(d.action==='test'){
+    aiEl('epubAITest').disabled=false;
+    if(d.error){aiStatus('Kiểm tra kết nối thất bại: '+d.error);return;}
+    aiStatus('Kết nối Gemini thành công. Mô hình có thể dùng: '+(d.models||[]).slice(0,6).join(', '));
+    return;
+  }
   if(d.action!=='edited'||d.requestId!==aiRequest)return;
   aiBusy=false;aiEl('epubAIRun').disabled=false;
   if(d.error){aiStatus('Gemini: '+d.error);return;}
@@ -358,6 +364,11 @@ function setupAi(){
   if(!aiEl('epubAIOpen'))return;
   aiEl('epubAIOpen').onclick=aiOpen;
   aiEl('epubAIClose').onclick=()=>{if(!aiBusy)aiEl('epubAIScreen').classList.add('hidden');};
+  aiEl('epubAITest').onclick=()=>{
+    aiStatus('Đang kiểm tra khóa API và kết nối tới Gemini...');
+    aiEl('epubAITest').disabled=true;
+    if(!aiPost({action:'test',requestId:'probe'+Date.now()}))aiEl('epubAITest').disabled=false;
+  };
   aiEl('epubAIChapterOne').onclick=aiFirst;
   aiEl('epubAIRun').onclick=aiRun;
   aiEl('epubAISaveDraft').onclick=aiSave;
