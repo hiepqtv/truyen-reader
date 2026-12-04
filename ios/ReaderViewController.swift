@@ -656,8 +656,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     // Gemini keys remain in iOS Keychain, never the EPUB, website JS storage
     // or version-stable Hbook reader backup.
-    private var geminiActiveTask: URLSessionDataTask?
-    private var geminiActiveID: String?
+    private var geminiActiveTasks: [String: URLSessionDataTask] = [:]
+    private var geminiActiveIDs = Set<String>()
     private let geminiService = "com.hiepqtv.vibook.gemini-api"
     private let geminiAccount = "personal-key"
     private func geminiKeyQuery() -> [String: Any] {
@@ -736,11 +736,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             }.resume()
         case "cancel":
             let requestID = packet["requestId"] as? String ?? ""
-            if geminiActiveID == requestID {
-                geminiActiveTask?.cancel()
-                geminiActiveTask = nil
-                geminiActiveID = nil
-            }
+            geminiActiveIDs.remove(requestID)
+            geminiActiveTasks.removeValue(forKey: requestID)?.cancel()
         case "edit":
             let requestID = packet["requestId"] as? String ?? ""
             guard requestID.count < 100,
@@ -757,10 +754,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                "error": "Chưa có Gemini API key."])
                 return
             }
-            // A newer request supersedes any earlier request, avoiding stale
-            // replies and unnecessary pending network work.
-            geminiActiveTask?.cancel()
-            geminiActiveID = requestID
+            // Each chapter section has its own request ID; permit up to
+            // two parallel requests, while cancellation targets only its ID.
+            guard geminiActiveIDs.count < 3 else {
+                geminiRespond(["action":"edited","requestId":requestID,
+                               "error":"Có quá nhiều yêu cầu Gemini cùng lúc."])
+                return
+            }
+            geminiActiveIDs.insert(requestID)
             let body: [String: Any] = [
                 "contents": [["role": "user", "parts": [["text": prompt]]]],
                 "generationConfig": ["temperature": 0.35, "maxOutputTokens": 8192]
@@ -778,7 +779,16 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
                 let task = URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
+                    // Ignore responses from cancelled or superseded requests.
+                    // Task dictionary mutations must happen on the main queue.
+                    func clearTask() {
+                        DispatchQueue.main.async { [weak self] in
+                            self?.geminiActiveTasks.removeValue(forKey: requestID)
+                            self?.geminiActiveIDs.remove(requestID)
+                        }
+                    }
                     func fail(_ message: String) {
+                        clearTask()
                         self?.geminiRespond(["action": "edited", "requestId": requestID,
                                              "error": String(message.prefix(350))])
                     }
@@ -795,7 +805,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     if status == 503 || status == 504 {
                         if attempt == 0 && modelName != "gemini-3.5-flash-lite" {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                                guard self?.geminiActiveID == requestID else { return }
+                                guard self?.geminiActiveIDs.contains(requestID) == true else { return }
                                 requestGemini("gemini-3.5-flash-lite", 1)
                             }
                             return
@@ -824,11 +834,12 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         fail("Văn bản trả về trống hoặc thiếu nội dung.")
                         return
                     }
+                    clearTask()
                     self?.geminiRespond(["action": "edited", "requestId": requestID,
                                          "modelUsed": modelName, "text": result])
                 }
-                guard geminiActiveID == requestID else { return }
-                geminiActiveTask = task
+                guard geminiActiveIDs.contains(requestID) else { return }
+                geminiActiveTasks[requestID] = task
                 task.resume()
             }
             requestGemini(model, 0)
