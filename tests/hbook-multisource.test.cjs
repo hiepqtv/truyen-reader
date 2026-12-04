@@ -136,9 +136,22 @@ test('Reader AI notifications auto-dismiss and never cover the bottom of text',(
   const epub=fs.readFileSync('epub.js','utf8'), css=fs.readFileSync('style.css','utf8');
   assert.match(epub,/kind==='success'\?2300/);
   assert.match(epub,/el\.classList\.add\('hidden'\)/);
-  assert.match(epub,/aiBanner\('Đang biên tập EPUB'[\s\S]*?'progress'\)/);
+  assert.match(epub,/aiBanner\('AI '\+\(aiChunkJob/);
   const toast=css.slice(css.indexOf('#epubAIReaderStatus {'),css.indexOf('#epubAIReaderStatus.hidden'));
   assert.match(toast,/top:calc/);
   assert.doesNotMatch(toast,/bottom:/);
   assert.match(toast,/pointer-events:none/);
+});
+
+test('Fast EPUB editing uses fewer chunks, limited concurrency and more natural literary instructions',()=>{
+  const epub=fs.readFileSync('epub.js','utf8');
+  const css=fs.readFileSync('style.css','utf8');
+  assert.match(epub,/function aiSplitParagraphs\(text, limit=2400\)/);
+  assert.match(epub,/job\.pending\.size<3/);
+  assert.match(epub,/localTerms/);
+  assert.match(epub,/văn xuôi tiếng Việt tự nhiên/);
+  assert.match(epub,/Tôn trọng số đoạn và nội dung/);
+  const top=css.slice(css.indexOf('#epubAIReaderStatus {'),css.indexOf('#epubAIReaderStatus.hidden'));
+  assert.match(top,/font-size:10px/);
+  assert.match(top,/max-width:min\(50vw,240px\)/);
 });
