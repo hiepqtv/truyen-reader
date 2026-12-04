@@ -21,7 +21,28 @@ function save(){const value=JSON.stringify(books);vibookBackup(STORE,value);writ
 function saveSettings(){const value=JSON.stringify(settings);vibookBackup(SETTINGS,value);writeLocal(SETTINGS,value)}
 // Share the canonical in-memory books with the native chapter-list button.
 window.hbookGetBooks=()=>books;
-function active(){return books.find(b=>b.id===activeId)}function show(name){for(const x of ['library','form','reader'])$(x).classList.toggle('hidden',x!==name);if(name!=='reader')$('epubToc').classList.add('hidden');}
+function active(){return books.find(b=>b.id===activeId)}
+function hbookBrightnessMessage(action,value){
+  try{
+    const handler=window.webkit?.messageHandlers?.autoReaderUI;
+    if(handler)handler.postMessage({action,value});
+  }catch(e){console.warn('Hbook brightness:',e)}
+}
+function show(name){
+  for(const x of ['library','form','reader'])$(x).classList.toggle('hidden',x!==name);
+  if(name!=='reader')$('epubToc').classList.add('hidden');
+  hbookBrightnessMessage('readerVisibility',name==='reader');
+}
+window.hbookBrightnessSync=value=>{
+  const actual=Math.max(5,Math.min(100,Math.round(Number(value)*100)||50));
+  $('brightnessLevel').value=String(actual);
+  $('brightnessValue').textContent=actual+'%';
+};
+function updateBrightness(){
+  const level=Math.max(5,Math.min(100,Number($('brightnessLevel').value)||50));
+  $('brightnessValue').textContent=level+'%';
+  hbookBrightnessMessage('setBrightness',level/100);
+}
 let libraryQuery='',librarySort='recent';
 const coverThemes=[
   ['#173747','#527b86','#d8e7e4'],['#252b47','#6776ac','#e5e9ff'],
@@ -625,7 +646,7 @@ $('dictionaryAdd').onclick=()=>dictionaryRow();
 $('dictionarySave').onclick=saveDictionary;
 $('dictionaryCancel').onclick=closeDictionary;
 $('readerBack').onclick=()=>{menu(false);renderBooks();show('library')};$('menuLibrary').onclick=()=>{menu(false);renderBooks();show('library')};$('readerEdit').onclick=()=>menu($('readerMenu').classList.contains('hidden'));// Both side touch areas always advance a page. Only a rightward swipe goes back.
-$('touchLeft').onclick=next;$('touchRight').onclick=next;$('touchCenter').onclick=()=>menu($('readerMenu').classList.contains('hidden'));$('closeMenu').onclick=()=>menu(false);$('chapterProgress').oninput=e=>setPage(Number(e.target.value)-1);$('fontSize').oninput=reflow;$('lineHeight').oninput=reflow;document.querySelectorAll('.theme-choice').forEach(btn=>btn.addEventListener('click',()=>{settings.theme=btn.dataset.theme;settings.light=settings.theme==='paper';saveSettings();setAppearance()}));$('personalFontBtn').onclick=()=>$('personalFontFile').click();$('personalFontFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>4000000||!file.name.toLowerCase().endsWith('.ttf')){alert('Chỉ chọn tệp Bookerly.ttf (tối đa 4MB), không chọn tệp ZIP.');return}try{await savePersonalFont(file);settings.font='Bookerly';saveSettings();setAppearance();alert('Đã nạp font Bookerly trên thiết bị này. Font không được tải lên GitHub.')}catch(err){alert('Không lưu được font: '+err.message)}finally{e.target.value=''}};$('fontBtn').onclick=()=>{const opts=['Bookerly','Literata','Iowan','Georgia','System'];settings.font=opts[(opts.indexOf(settings.font)+1)%opts.length];saveSettings();setAppearance();requestAnimationFrame(paginate)};$('sourceBtn').onclick=()=>openOriginal(active()?.url);$('editBtn').onclick=()=>{menu(false);edit(activeId)};
+$('touchLeft').onclick=next;$('touchRight').onclick=next;$('touchCenter').onclick=()=>menu($('readerMenu').classList.contains('hidden'));$('closeMenu').onclick=()=>menu(false);$('chapterProgress').oninput=e=>setPage(Number(e.target.value)-1);$('fontSize').oninput=reflow;$('lineHeight').oninput=reflow;$('brightnessLevel').oninput=updateBrightness;document.querySelectorAll('.theme-choice').forEach(btn=>btn.addEventListener('click',()=>{settings.theme=btn.dataset.theme;settings.light=settings.theme==='paper';saveSettings();setAppearance()}));$('personalFontBtn').onclick=()=>$('personalFontFile').click();$('personalFontFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>4000000||!file.name.toLowerCase().endsWith('.ttf')){alert('Chỉ chọn tệp Bookerly.ttf (tối đa 4MB), không chọn tệp ZIP.');return}try{await savePersonalFont(file);settings.font='Bookerly';saveSettings();setAppearance();alert('Đã nạp font Bookerly trên thiết bị này. Font không được tải lên GitHub.')}catch(err){alert('Không lưu được font: '+err.message)}finally{e.target.value=''}};$('fontBtn').onclick=()=>{const opts=['Bookerly','Literata','Iowan','Georgia','System'];settings.font=opts[(opts.indexOf(settings.font)+1)%opts.length];saveSettings();setAppearance();requestAnimationFrame(paginate)};$('sourceBtn').onclick=()=>openOriginal(active()?.url);$('editBtn').onclick=()=>{menu(false);edit(activeId)};
 // Compact iPhone local time in place of the redundant ellipsis icon.
 function updateHeaderClock(){
   const el=$('readerEdit');if(!el)return;
