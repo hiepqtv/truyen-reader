@@ -233,7 +233,20 @@ function aiNormalizeMechaCounters(value){
   const pattern=new RegExp('(^|[^\\p{L}\\p{M}])([Đđ])ài(?=\\s+(?:'+machines+')(?![\\p{L}\\p{M}]))','gimu');
   return String(value||'').replace(pattern,(whole,prefix,letter)=>prefix+(letter==='Đ'?'Cỗ':'cỗ'));
 }
-function chosenBody(book,body,index){const edited=book.epubEdits?.[index]?.body;return book.epubEditedMode&&edited?aiNormalizeMechaCounters(edited):body;}
+
+function aiStripRepeatedHeadings(value,chapterTitle){
+  const title=String(chapterTitle||'').trim();
+  if(!title)return String(value||'');
+  // Match only this exact chapter heading (including "Thứ N chương ..."), 
+  // not other mentions of chapters in dialogues.
+  const normal=x=>String(x||'').toLocaleLowerCase('vi').replace(/^\s*(?:thứ\s*(\d+)\s*chương|chương\s*(\d+))\s*[:.\-–]?\s*/iu,
+    (_,a,b)=>'chương '+(a||b)+' ').replace(/[\s:.,!–-]+/gu,' ').trim();
+  const target=normal(title);
+  return String(value||'').split('\n').filter(line=>normal(line.trim())!==target).join('\n')
+    .replace(/\n{3,}/g,'\n\n').trim();
+}
+
+function chosenBody(book,body,index){const edited=book.epubEdits?.[index]?.body;return book.epubEditedMode&&edited?aiStripRepeatedHeadings(aiNormalizeMechaCounters(edited),book.chapter):body;}
 async function originalChapter(book,index=book.epubIndex||0){const zip=await getZip(book);return readableChapter(zip,book,index,1);}
 async function firstChapterOne(book){const index=book.epubChapters.findIndex(c=>/(?:^|\/)chapter_1\.(?:xhtml|html)$/i.test(c.path));if(index<0)throw Error('Không tìm thấy chapter_1 trong EPUB.');return jump(book,index);}
 async function showEdition(book,edited){
@@ -451,7 +464,7 @@ function aiReceive(base64){
     }
     job.results[index]=text;job.completed++;
     if(job.completed===job.parts.length){
-      const combined=job.results.join('\n\n').trim();
+      const combined=aiStripRepeatedHeadings(job.results.join('\n\n').trim(),job.title);
       if(job.results.some(x=>!x)||combined.length<aiOriginal.length*0.5){
         aiFinish();aiStatus('Phản hồi chưa đủ toàn chương; không cho lưu.');return;
       }
@@ -476,7 +489,7 @@ function aiReceive(base64){
 function aiSave(){
   if(!aiBook||aiBusy||aiIndex!==aiBook.epubIndex)return;
   if(aiPreviewIsSample){aiStatus('Đây chỉ là đoạn biên tập thử, không được lưu thành cả chương. Hãy chạy Biên tập chương đang mở.');return;}
-  const text=aiNormalizeMechaCounters(aiEl('epubAIPreview').value.trim());
+  const text=aiStripRepeatedHeadings(aiNormalizeMechaCounters(aiEl('epubAIPreview').value.trim()),aiBook.chapter);
   if(text.length<300){aiStatus('Bản biên tập quá ngắn.');return;}
   if((text.length<aiOriginal.length*0.55||text.length>aiOriginal.length*2.2)&&!confirm('Độ dài khác bản convert. Bạn đã kiểm tra nội dung đầy đủ?'))return;
   aiBook.epubEdits ||= {};
