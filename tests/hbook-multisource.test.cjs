@@ -131,3 +131,14 @@ test('API quota and key errors use different actionable messages',()=>{
   assert.match(swift,/case 429:/);
   assert.match(swift,/"errorCode": code/);
 });
+
+test('Reader AI notifications auto-dismiss and never cover the bottom of text',()=>{
+  const epub=fs.readFileSync('epub.js','utf8'), css=fs.readFileSync('style.css','utf8');
+  assert.match(epub,/kind==='success'\?2300/);
+  assert.match(epub,/el\.classList\.add\('hidden'\)/);
+  assert.match(epub,/aiBanner\('Đang biên tập EPUB'[\s\S]*?'progress'\)/);
+  const toast=css.slice(css.indexOf('#epubAIReaderStatus {'),css.indexOf('#epubAIReaderStatus.hidden'));
+  assert.match(toast,/top:calc/);
+  assert.doesNotMatch(toast,/bottom:/);
+  assert.match(toast,/pointer-events:none/);
+});
