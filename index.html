@@ -57,6 +57,10 @@
   <div class="controls"><button id="epubAISaveKey" type="button">Lưu khóa API an toàn</button><button id="epubAIDeleteKey" type="button">Xóa khóa</button></div>
   <label class="ai-field">Mô hình <select id="epubAIModel"><option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite · Nhanh (mặc định)</option><option value="gemini-3.8-flash">Gemini 3.8 Flash · Chất lượng</option><option value="gemini-3.5-flash">Gemini 3.5 Flash</option></select></label>
   <label class="ai-field">Yêu cầu biên tập <textarea id="epubAIPrompt" rows="5" spellcheck="true"></textarea></label>
+  <label class="ai-field">EPUB tham khảo văn phong (đã nhập vào Thư viện)
+    <select id="epubAIReference"><option value="">Không chọn</option></select></label>
+  <div class="controls"><button id="epubAIAnalyzeStyle" type="button">Phân tích văn phong EPUB</button></div>
+  <p id="epubAIStyleStatus" class="hint">Hbook trích vài đoạn tiêu biểu, dùng Gemini rút 5–8 nguyên tắc văn phong và lưu lại để dùng khi biên tập. Không sao chép nguyên văn.</p>
   <label class="dictionary-switch"><input id="epubAIAuto" type="checkbox" checked> Tự động biên tập mỗi khi mở chương EPUB</label>
   <label class="dictionary-switch"><input id="epubAIUseGlossary" type="checkbox" checked> Áp dụng thuật ngữ từ từ điển Hbook vào hướng dẫn AI</label>
   <div class="controls"><button id="epubAIReedit" type="button">Biên tập lại chương đang đọc (nâng chất lượng)</button></div>
