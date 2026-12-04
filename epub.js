@@ -407,7 +407,7 @@ function aiTick(){
   const elapsed=Math.max(0,Math.floor((Date.now()-aiStartedAt)/1000));
   const progress=aiChunkJob?' · Đã xong '+aiChunkJob.completed+'/'+aiChunkJob.parts.length+' đoạn':'';
   aiStatus('Gemini đang biên tập'+progress+' · '+Math.floor(elapsed/60)+' phút '+String(elapsed%60).padStart(2,'0')+' giây.');
-  if(aiAutoJob)aiBanner('Đang biên tập EPUB'+progress+' · '+elapsed+'s','progress');
+  if(aiAutoJob)aiBanner('AI '+(aiChunkJob?aiChunkJob.completed+'/'+aiChunkJob.parts.length:'…')+' · '+elapsed+'s','progress');
   if(elapsed>=110){aiCancel();aiStatus('Đã dừng sau 110 giây để tránh chờ quá lâu. EPUB gốc vẫn còn nguyên.');}
 }
 function aiSplitParagraphs(text, limit=2400){
@@ -441,7 +441,14 @@ function aiLaunchChunks(){
     const index=job.next++;
     const requestId=aiRequest+'-p'+index;
     const text=job.parts[index];
-    const prompt=[job.instructions,aiMechaPrompt,job.terms?'TỪ ĐIỂN ƯU TIÊN:\n'+job.terms:'',
+    // Each part needs only relevant glossary entries, reducing duplicated
+    // input tokens and keeping terminology instructions easy to follow.
+    const lower=text.toLocaleLowerCase('vi');
+    const localTerms=(job.terms||'').split('\n').filter(line=>{
+      const key=line.split(' -> ')[0]?.trim();
+      return key && lower.includes(key.toLocaleLowerCase('vi'));
+    }).slice(0,40).join('\n');
+    const prompt=[job.instructions,aiMechaPrompt,localTerms?'TỪ ĐIỂN ƯU TIÊN:\n'+localTerms:'',
       'Đây là phần '+(index+1)+'/'+job.parts.length+' của một chương. Biên tập toàn bộ phần này thành văn xuôi liền mạch, đúng ngữ cảnh. Mỗi đoạn nguồn phải có nội dung tương ứng trong kết quả. Không tạo tiêu đề và không dịch sang phần khác.',
       'TÊN CHƯƠNG: '+job.title,'VĂN BẢN CONVERT:\n'+text].filter(Boolean).join('\n\n');
     job.pending.set(requestId,index);
