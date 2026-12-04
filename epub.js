@@ -408,9 +408,9 @@ function aiTick(){
   const progress=aiChunkJob?' · Đã xong '+aiChunkJob.completed+'/'+aiChunkJob.parts.length+' đoạn':'';
   aiStatus('Gemini đang biên tập'+progress+' · '+Math.floor(elapsed/60)+' phút '+String(elapsed%60).padStart(2,'0')+' giây.');
   if(aiAutoJob)aiBanner('Đang biên tập EPUB'+progress+' · '+elapsed+'s','progress');
-  if(elapsed>=85){aiCancel();aiStatus('Đã dừng sau 85 giây. Chương gốc vẫn nguyên vẹn; hãy thử lại hoặc chọn đoạn ngắn.');}
+  if(elapsed>=110){aiCancel();aiStatus('Đã dừng sau 110 giây để tránh chờ quá lâu. EPUB gốc vẫn còn nguyên.');}
 }
-function aiSplitParagraphs(text, limit=1500){
+function aiSplitParagraphs(text, limit=2400){
   const blocks=String(text).split(/\n\s*\n/).map(x=>x.trim()).filter(Boolean),parts=[];
   let current='';
   const flush=()=>{if(current){parts.push(current);current='';}};
@@ -437,12 +437,12 @@ function aiSplitParagraphs(text, limit=1500){
 function aiLaunchChunks(){
   const job=aiChunkJob;
   if(!job||!aiBusy)return;
-  while(job.pending.size<2 && job.next<job.parts.length){
+  while(job.pending.size<3 && job.next<job.parts.length){
     const index=job.next++;
     const requestId=aiRequest+'-p'+index;
     const text=job.parts[index];
     const prompt=[job.instructions,aiMechaPrompt,job.terms?'TỪ ĐIỂN ƯU TIÊN:\n'+job.terms:'',
-      'Đây là phần '+(index+1)+'/'+job.parts.length+' của một chương. Biên tập CHÍNH XÁC phần này, giữ đủ các đoạn và liên kết ngữ nghĩa; không tự viết phần khác.',
+      'Đây là phần '+(index+1)+'/'+job.parts.length+' của một chương. Biên tập toàn bộ phần này thành văn xuôi liền mạch, đúng ngữ cảnh. Mỗi đoạn nguồn phải có nội dung tương ứng trong kết quả. Không tạo tiêu đề và không dịch sang phần khác.',
       'TÊN CHƯƠNG: '+job.title,'VĂN BẢN CONVERT:\n'+text].filter(Boolean).join('\n\n');
     job.pending.set(requestId,index);
     if(!aiPost({action:'edit',requestId,model:job.model,prompt})){
@@ -450,8 +450,8 @@ function aiLaunchChunks(){
     }
   }
 }
-const aiDefaultPrompt='Bạn là biên tập viên chuyên nghiệp truyện khoa huyễn và cơ giáp Trung Quốc. Biên tập bản convert tiếng Việt thô thành văn xuôi tự nhiên, mạch lạc, giữ nguyên tất cả sự kiện, thứ tự, lời thoại, tên nhân vật và thuật ngữ. Không thêm, bớt, tóm tắt hay suy diễn. Tuân thủ từ điển ưu tiên, giữ nhất quán đại từ nhân xưng theo ngữ cảnh. Chỉ trả về TOÀN BỘ nội dung chương đã biên tập bằng tiếng Việt, không giải thích, không Markdown.';
-const aiMechaPrompt='QUY TẮC BIÊN TẬP BẮT BUỘC: Trong ngữ cảnh đếm cơ giáp, robot hay các loại cơ giáp Đào Sọ, Hổ Răng Kiếm, Thương Binh, Thiên Cơ, từ convert "đài" phải biên tập thành "cỗ". Ví dụ: "ba đài đào sọ" → "ba cỗ Đào Sọ"; "hai đài hổ răng kiếm" → "hai cỗ Hổ Răng Kiếm"; "22 đài cơ giáp" → "22 cỗ cơ giáp". Tuyệt đối không đổi "đài" trong "đài truyền hình", "đài quan sát", "đài chỉ huy". Sau khi viết xong, đọc soát và sửa cách dùng từ máy móc, câu sai chủ vị, cụm Hán-Việt không tự nhiên; không làm mất nội dung.';
+const aiDefaultPrompt='Biên tập bản convert thành văn xuôi tiếng Việt tự nhiên, trong sáng, giàu nhịp điệu như tiểu thuyết khoa huyễn được xuất bản. Giữ nguyên trọn vẹn sự kiện, mạch truyện, lời thoại, số liệu, tên nhân vật và trình tự các đoạn. Viết lại cấu trúc câu máy móc, xóa từ đệm dư, xử lý từ Hán-Việt tối nghĩa thành từ ngữ đúng hoàn cảnh; lời thoại phải sống động, xưng hô theo quan hệ nhân vật. Không suy diễn, thêm, cắt hoặc tóm tắt nội dung. Không lặp tiêu đề chương, không chú thích, không Markdown. Chỉ xuất văn bản đã biên tập.';
+const aiMechaPrompt='BIÊN TẬP LẦN CUỐI: Chỉ dùng "cỗ" để đếm cơ giáp và robot, ví dụ "ba đài Độc Hạt" → "ba cỗ Độc Hạt"; không sửa đài truyền hình, đài quan sát. Dịch "đầu mục hải tặc" theo ngữ cảnh thành "tên cầm đầu bọn hải tặc"; tránh "đệ nhất, đệ nhị, đệ tam" trong lời kể thông thường, ưu tiên "thứ nhất, thứ hai, thứ ba"; viết câu chủ-vị rõ, không giữ trật tự từ kiểu tiếng Trung, không giữ câu thô vô nghĩa. Tên riêng, công nghệ, tên cơ giáp, số liệu phải nhất quán. Tôn trọng số đoạn và nội dung, không rút gọn dù văn bản khó. KHÔNG chèn hoặc nhắc lại tên chương ở bất kỳ vị trí nào của kết quả.';
 const aiStatus=s=>{aiEl('epubAIStatus').textContent=s;};
 function aiPost(value){const h=window.webkit?.messageHandlers?.hbookGemini;if(!h){aiStatus('Chỉ hoạt động trong ứng dụng iPhone Hbook.');return false;}h.postMessage(value);return true;}
 async function aiRefresh(){
@@ -499,7 +499,7 @@ function aiRun(shortTest=false,auto=false){
   aiChunkJob={parts,results:Array(parts.length).fill(null),pending:new Map(),completed:0,next:0,
     instructions,terms,model,title:aiBook.chapter};
   aiEl('epubAIPreview').value='';
-  aiStatus('Đã chia chương thành '+parts.length+' phần. Đang biên tập song song 2 phần...');
+  aiStatus('Đã chia chương thành '+parts.length+' phần, xử lý tối đa 3 phần song song...');
   aiLaunchChunks();
 }
 function aiReceive(base64){
