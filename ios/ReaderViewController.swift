@@ -1,6 +1,7 @@
 import UIKit
 import WebKit
 import UniformTypeIdentifiers
+import Security
 
 // Container app: full-screen Kindle-style reader. No Safari address bar.
 // The existing PWA renderer is reused in a dedicated WKWebView; its storage is
@@ -339,6 +340,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         readerScripts.add(self, name: "autoReaderUI")
         readerScripts.add(self, name: "vibookStorage")
         readerScripts.add(self, name: "hbookEpub")
+        readerScripts.add(self, name: "hbookGemini")
         readerScripts.addUserScript(WKUserScript(source: snapshotScript(),
                                                injectionTime: .atDocumentStart,
                                                forMainFrameOnly: true))
@@ -651,7 +653,132 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             chapterBrowser.load(URLRequest(url: url))
         }
     }
+
+    // Gemini keys remain in iOS Keychain, never the EPUB, website JS storage
+    // or version-stable Hbook reader backup.
+    private let geminiService = "com.hiepqtv.vibook.gemini-api"
+    private let geminiAccount = "personal-key"
+    private func geminiKeyQuery() -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: geminiService,
+         kSecAttrAccount as String: geminiAccount]
+    }
+    private func geminiStoredKey() -> String? {
+        var query = geminiKeyQuery()
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var value: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &value) == errSecSuccess,
+              let data = value as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+    private func geminiSaveKey(_ key: String) -> Bool {
+        guard (15...200).contains(key.count),
+              !key.contains("\n"), !key.contains("\r"),
+              let data = key.data(using: .utf8) else { return false }
+        let query = geminiKeyQuery()
+        SecItemDelete(query as CFDictionary)
+        var properties = query
+        properties[kSecValueData as String] = data
+        properties[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(properties as CFDictionary, nil) == errSecSuccess
+    }
+    private func geminiRespond(_ payload: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        let encoded = data.base64EncodedString()
+        DispatchQueue.main.async { [weak self] in
+            self?.reader?.evaluateJavaScript("window.HbookGemini?.receive('\(encoded)')", completionHandler: nil)
+        }
+    }
+    private func handleGeminiEditor(_ packet: [String: Any]) {
+        guard let action = packet["action"] as? String else { return }
+        switch action {
+        case "keyStatus":
+            geminiRespond(["action": "keyStatus", "hasKey": geminiStoredKey() != nil])
+        case "saveKey":
+            let success = geminiSaveKey((packet["key"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+            geminiRespond(["action": "savedKey", "ok": success,
+                           "error": success ? "" : "API key không hợp lệ hoặc không lưu được vào Keychain."])
+        case "deleteKey":
+            let code = SecItemDelete(geminiKeyQuery() as CFDictionary)
+            geminiRespond(["action": "deletedKey", "ok": code == errSecSuccess || code == errSecItemNotFound])
+        case "edit":
+            let requestID = packet["requestId"] as? String ?? ""
+            guard requestID.count < 100,
+                  let prompt = packet["prompt"] as? String,
+                  (300...80_000).contains(prompt.count),
+                  let model = packet["model"] as? String,
+                  ["gemini-3.5-flash", "gemini-3-flash", "gemini-2.5-flash"].contains(model) else {
+                geminiRespond(["action": "edited", "requestId": requestID,
+                               "error": "Thông tin chương hoặc mô hình không hợp lệ."])
+                return
+            }
+            guard let key = geminiStoredKey() else {
+                geminiRespond(["action": "edited", "requestId": requestID,
+                               "error": "Chưa có Gemini API key."])
+                return
+            }
+            guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else { return }
+            let body: [String: Any] = [
+                "contents": [["role": "user", "parts": [["text": prompt]]]],
+                "generationConfig": ["temperature": 0.35, "maxOutputTokens": 16384]
+            ]
+            guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else { return }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.httpBody = bodyData
+            req.timeoutInterval = 110
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+            URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
+                func fail(_ message: String) {
+                    self?.geminiRespond(["action": "edited", "requestId": requestID,
+                                         "error": String(message.prefix(350))])
+                }
+                if let error = error {
+                    fail("Kết nối Gemini thất bại: \(error.localizedDescription)")
+                    return
+                }
+                guard let data = data, data.count < 1_500_000,
+                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    fail("Gemini trả về dữ liệu không hợp lệ.")
+                    return
+                }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if !(200...299).contains(status) {
+                    let apiError = (json["error"] as? [String: Any])?["message"] as? String ?? "Lỗi API"
+                    fail("HTTP \(status): \(apiError)")
+                    return
+                }
+                guard let candidate = (json["candidates"] as? [[String: Any]])?.first else {
+                    fail("Gemini không trả về bản biên tập.")
+                    return
+                }
+                let reason = candidate["finishReason"] as? String ?? ""
+                if reason == "MAX_TOKENS" {
+                    fail("Phản hồi vượt giới hạn token, chưa lưu để tránh mất đoạn.")
+                    return
+                }
+                let content = candidate["content"] as? [String: Any] ?? [:]
+                let parts = content["parts"] as? [[String: Any]] ?? []
+                let result = parts.compactMap { $0["text"] as? String }.joined()
+                guard result.count >= 300 && result.count <= 150_000 else {
+                    fail("Văn bản trả về trống hoặc thiếu nội dung.")
+                    return
+                }
+                self?.geminiRespond(["action": "edited", "requestId": requestID, "text": result])
+            }.resume()
+        default: break
+        }
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "hbookGemini" {
+            guard message.webView === reader, message.frameInfo.isMainFrame,
+                  let payload = message.body as? [String: Any] else { return }
+            handleGeminiEditor(payload)
+            return
+        }
         if message.name == "hbookEpub" {
             guard message.webView === reader, let payload = message.body as? [String: Any] else { return }
             epubMessage(payload)
