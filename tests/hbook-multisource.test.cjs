@@ -230,3 +230,17 @@ test('Gemini EPUB protects Vietnamese names and rejects removed markers',()=>{
   assert.ok(fixed.includes('Binh Phong QQ2-02:'));
   assert.ok(fixed.includes('Viên Đinh GR2-02:'));
 });
+
+test('AI EPUB keeps quoted speech but does not quote narrative or system panels',()=>{
+  const source=fs.readFileSync('epub.js','utf8');
+  const a=source.indexOf('function aiQuoteStyle('),b=source.indexOf('function aiStripRepeatedHeadings(',a);
+  assert.ok(a>0&&b>a);
+  const fn=vm.runInNewContext(source.slice(a,b)+'\naiRestoreDialoguePunctuation');
+  const original='“Rút lui ngay!”\n\nGiọng Đỗ Băng vang lên trong kênh liên lạc.\n\n[Hệ thống: Đếm ngược 10 giây]';
+  const edited='Rút lui ngay!\n\nGiọng Đỗ Băng vang lên trong kênh liên lạc.\n\n[Hệ thống: Đếm ngược 10 giây]';
+  const fixed=fn(original,edited);
+  assert.equal(fixed,'“Rút lui ngay!”\n\nGiọng Đỗ Băng vang lên trong kênh liên lạc.\n\n[Hệ thống: Đếm ngược 10 giây]');
+  assert.equal(fn('Câu tường thuật.\n\nNội dung khác.', 'Câu tường thuật.\n\nNội dung khác.'),'Câu tường thuật.\n\nNội dung khác.');
+  assert.match(source,/aiDialoguePrompt/);
+  assert.match(source,/const prompt=\[job.instructions,aiMechaPrompt,aiDialoguePrompt/);
+});
