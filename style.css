@@ -577,12 +577,15 @@ body.white .reader-progress-control{background:rgba(0,0,0,.06)}
 
 /* Auto Gemini EPUB: compact, noninteractive status outside the settings panel. */
 #epubAIReaderStatus {
-  position:fixed;left:12px;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));
-  z-index:42;max-width:680px;margin:0 auto;padding:10px 14px;
-  border:1px solid rgba(205,172,117,.65);border-radius:12px;
+  position:fixed;top:calc(env(safe-area-inset-top, 0px) + 6px);
+  left:50%;transform:translateX(-50%);
+  z-index:42;width:max-content;max-width:min(78vw,440px);
+  box-sizing:border-box;margin:0;padding:6px 12px;
+  border:1px solid rgba(205,172,117,.65);border-radius:14px;
   color:#f5dfab;background:rgba(25,25,27,.93);
-  box-shadow:0 4px 20px #0007;font-size:13px;line-height:1.45;
+  box-shadow:0 3px 12px #0005;font-size:12px;line-height:1.3;
   text-align:center;pointer-events:none;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
 #epubAIReaderStatus.hidden {display:none!important}
 #epubAIReaderStatus[data-kind="error"] {color:#ffd0c9;border-color:#bb625b}
