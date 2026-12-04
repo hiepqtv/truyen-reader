@@ -787,9 +787,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             self?.geminiActiveIDs.remove(requestID)
                         }
                     }
-                    func fail(_ message: String) {
+                    func fail(_ message: String, code: Int = 0) {
                         clearTask()
                         self?.geminiRespond(["action": "edited", "requestId": requestID,
+                                             "errorCode": code,
                                              "error": String(message.prefix(350))])
                     }
                     if let error = error {
@@ -815,7 +816,16 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     }
                     if !(200...299).contains(status) {
                         let apiError = (json["error"] as? [String: Any])?["message"] as? String ?? "Lỗi API"
-                        fail("HTTP \(status): \(apiError)")
+                        switch status {
+                        case 401:
+                            fail("API key Gemini không hợp lệ hoặc đã bị thu hồi. Vui lòng tạo và lưu khóa mới.", code: status)
+                        case 403:
+                            fail("Gemini từ chối quyền truy cập. Kiểm tra quyền API và dự án Google (403).", code: status)
+                        case 429:
+                            fail("Đã hết hạn mức API hoặc vượt giới hạn yêu cầu. Kiểm tra quota / thanh toán (429).", code: status)
+                        default:
+                            fail("HTTP \(status): \(apiError)", code: status)
+                        }
                         return
                     }
                     guard let candidate = (json["candidates"] as? [[String: Any]])?.first else {
