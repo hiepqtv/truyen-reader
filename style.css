@@ -560,3 +560,17 @@ body.white .reader-progress-control{background:rgba(0,0,0,.06)}
 .hbook-add-unified .epub-selected-files.hidden,
 .hbook-add-unified .epub-import-progress.hidden,
 .hbook-add-unified .epub-import-confirm.hidden{display:none!important}
+
+/* Hbook Build180: EPUB Gemini editor is an optional fullscreen reading panel. */
+#epubAIScreen{z-index:45;display:block;padding-bottom:calc(env(safe-area-inset-bottom) + 32px)}
+#epubAIScreen .hint{margin:10px 0 16px;color:#b9b9b9}
+#epubAIScreen .ai-field{display:block;margin:12px 0 16px;font-size:14px;color:#e6dfd1}
+#epubAIScreen .ai-field input,
+#epubAIScreen .ai-field select,
+#epubAIScreen .ai-field textarea{display:block;box-sizing:border-box;width:100%;font:16px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;border-radius:10px;border:1px solid #777;background:#111;color:#f4f1e8;padding:12px;margin-top:6px;resize:vertical}
+#epubAIScreen .ai-field textarea[readonly]{background:#242424;color:#cacaca}
+#epubAIScreen .controls{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 16px}
+#epubAIScreen .controls button{flex:1 1 135px;border:1px solid #9a8460;border-radius:10px;padding:9px 10px;font-size:14px;line-height:1.35;color:#e5ca93}
+#epubAIScreen #epubAIRun{background:#b99b65;color:#131313;font-weight:700}
+#epubAIScreen button:disabled{opacity:.55}
+#epubAIScreen #epubAIStatus{font-size:14px;line-height:1.5;padding:10px;border-radius:8px;background:#303030;color:#f0dfbb}
