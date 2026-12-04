@@ -54,3 +54,34 @@ test('Native import, source view and catalog button accept second provider',()=>
   assert.match(swift,/truyendichai\.top/);
   assert.match(swift,/isChapterURL\(source\)/);
 });
+
+test('EPUB AI editor leaves original ZIP untouched and stores only reviewed chapter drafts',()=>{
+  const epub=fs.readFileSync('epub.js','utf8');
+  const html=fs.readFileSync('index.html','utf8');
+  const from=epub.indexOf('function chosenBody(');
+  const to=epub.indexOf('async function originalChapter(',from);
+  assert.ok(from>=0&&to>from,'EPUB version selection exists');
+  const chosen=vm.runInNewContext(epub.slice(from,to)+'\nchosenBody');
+  const book={epubEditedMode:true,epubEdits:{2:{body:'Bản biên tập'}}};
+  assert.equal(chosen(book,'Convert gốc',2),'Bản biên tập');
+  assert.equal(chosen(book,'Chương khác',3),'Chương khác');
+  book.epubEditedMode=false;
+  assert.equal(chosen(book,'Convert gốc',2),'Convert gốc');
+  assert.match(epub,/chapter_1/);
+  assert.match(epub,/originalChapter/);
+  assert.match(epub,/epubEdits\[aiIndex\]/);
+  assert.match(html,/id="epubAIOriginal"/);
+  assert.match(html,/id="epubAIPreview"/);
+  assert.match(html,/id="epubAIUseGlossary"/);
+});
+test('Gemini key stays in native Keychain and API calls use authenticated HTTPS',()=>{
+  const epub=fs.readFileSync('epub.js','utf8');
+  assert.match(swift,/import Security/);
+  assert.match(swift,/kSecClassGenericPassword/);
+  assert.match(swift,/kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly/);
+  assert.match(swift,/generativelanguage\.googleapis\.com\/v1beta\/models/);
+  assert.match(swift,/x-goog-api-key/);
+  assert.match(swift,/message\.frameInfo\.isMainFrame/);
+  assert.match(epub,/action:'saveKey'/);
+  assert.match(epub,/action:'edit'/);
+});
