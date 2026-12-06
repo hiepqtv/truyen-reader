@@ -219,7 +219,7 @@ test('Online catalog is a top-level screen, visible while the reader is hidden',
   assert.equal(refreshes,1);
 });
 
-test('Short translation probe isolates prompts and uses non-streaming generation',()=>{
+test('Short translation probe isolates prompts and uses streaming generation',()=>{
   const parts=f.aiBuildTranslationParts(data);
   const book={aiPrompt:'CUSTOM_SENTINEL',aiDictionary:'秦铮=DICT_SENTINEL',aiMemory:'MEMORY_SENTINEL',epubEdits:{0:{body:'PREVIOUS_SENTINEL'}}};
   const job={parts,book,index:1,prefs:{translationSystem:'SYSTEM_SENTINEL',translationStyle:'STYLE_SENTINEL'},sample:true};
@@ -227,11 +227,11 @@ test('Short translation probe isolates prompts and uses non-streaming generation
   assert.doesNotMatch(p.system+p.prompt,/SENTINEL/);
   assert.match(p.prompt,/今天天气很好/);
   assert.doesNotMatch(p.system+p.prompt,/\[P0000\]|秦铮/);
-  assert.match(src,/j\.sample\|\|j\.prefs\.translationTransport==='full'/);
+  assert.match(src,/j\.sample\?'stream':j\.prefs\.translationTransport==='full'/);
   assert.match(src,/transport,sample:!!j\.sample/);
   assert.match(native,/if #available\(iOS 15.0, \*\), !useFull/);
   assert.match(native,/endpoint \+ ":generateContent"/);
-  assert.match(src,/j\.sample\?50:120/);
+  assert.match(src,/j\.sample\?90:120/);
   assert.match(src,/d\.action==='translationState'/);
   assert.match(native,/"stage": "HTTP/);
   assert.match(html,/id="epubAITransport"/);
@@ -320,7 +320,7 @@ test('Temporary app switches keep the current request and silent cancellation cl
 
 test('Minimal generation probe uses fixed text, one selected credential and skips chapter-format validation',()=>{
   assert.match(native,/let body: \[String: Any\] = sample\s*\? \["contents":/);
-  assert.match(native,/let fast = !sample &&/);
+  assert.match(native,/let fast = sample \|\|/);
   assert.match(native,/if !sample && !overloadRetry/);
   assert.match(native,/if invalidKey \{\s*if sample \{/);
   assert.match(native,/payload\["httpStatus"\] = status/);
@@ -330,4 +330,19 @@ test('Minimal generation probe uses fixed text, one selected credential and skip
   assert.match(src,/const data=sample\?\{index:book\.epubIndex/);
   assert.match(src,/if\(j\.sample\)\{\s*const value=String\(d\.text/);
   assert.match(src,/Kết quả thử:/);
+});
+
+test('Streaming probe honors minimum thinking, preserves HTTP status on transport failure and does not change the model after listModels',()=>{
+  assert.match(native,/useFull = !sample && packet\["transport"\]/);
+  assert.match(native,/if !sample && packet\["structured"\]/);
+  const a=native.indexOf('let body: [String: Any] = sample'),b=native.indexOf('guard let bodyData',a);
+  assert.ok(a>=0&&b>a);
+  assert.match(native.slice(a,b),/\? \["contents":[\s\S]*?"generationConfig": generation\]/);
+  assert.match(native,/request\.timeoutInterval = sample \? 75 : 100/);
+  assert.match(native,/upstreamResponse = response/);
+  assert.match(native,/handleResponse\(nil, upstreamResponse, error\)/);
+  const start=src.indexOf("if(d.action==='test'){"),end=src.indexOf('const j=aiJob;',start);
+  assert.ok(start>=0&&end>start);
+  assert.doesNotMatch(src.slice(start,end),/hbookAISetPrefs/);
+  assert.match(src.slice(start,end),/chưa xác nhận dịch được/);
 });

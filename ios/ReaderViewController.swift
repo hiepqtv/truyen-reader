@@ -902,19 +902,22 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             req.setValue(credential.key, forHTTPHeaderField: "x-goog-api-key")
             URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
                 if let error = error {
-                    self?.geminiRespond(["action": "test", "requestId": requestID, "error": error.localizedDescription])
+                    let ns = error as NSError
+                    self?.geminiRespond(["action": "test", "requestId": requestID, "error": "GET models · \(ns.domain) \(ns.code): \(error.localizedDescription.replacingOccurrences(of: credential.key, with: "••••"))"])
                     return
                 }
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
                 guard (200...299).contains(status) else {
-                    self?.geminiRespond(["action": "test", "requestId": requestID, "error": "HTTP \(status). Kiểm tra quyền, khóa và dự án Gemini."])
+                    let apiError = json["error"] as? [String: Any] ?? [:]
+                    let message = String((apiError["message"] as? String ?? "").replacingOccurrences(of: credential.key, with: "••••").prefix(600))
+                    self?.geminiRespond(["action": "test", "requestId": requestID, "error": "\(credential.label) · GET models · HTTP \(status). \(message)"])
                     return
                 }
                 let models = (json["models"] as? [[String: Any]] ?? []).filter {
                     ($0["supportedGenerationMethods"] as? [String] ?? []).contains("generateContent")
                 }.compactMap { $0["name"] as? String }.filter { $0.contains("gemini") && $0.contains("flash") }
-                self?.geminiRespond(["action": "test", "requestId": requestID, "ok": true, "models": models])
+                self?.geminiRespond(["action": "test", "requestId": requestID, "ok": true, "models": models, "httpStatus": status, "keyLabel": credential.label])
             }.resume()
         case "cancel":
             let requestID = packet["requestId"] as? String ?? ""
@@ -962,11 +965,16 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             geminiActiveIDs.insert(requestID)
             let requestedAt = Date()
             let sample = packet["sample"] as? Bool ?? false
-            let useFull = sample || packet["transport"] as? String == "full"
+            let useFull: Bool
+            if #available(iOS 15.0, *) {
+                useFull = !sample && packet["transport"] as? String == "full"
+            } else {
+                useFull = true
+            }
             let transport = useFull ? "full" : "stream"
-            let fast = !sample && (packet["fastTranslation"] as? Bool ?? true)
+            let fast = sample || (packet["fastTranslation"] as? Bool ?? true)
             var generation: [String: Any] = ["temperature": 0.25, "maxOutputTokens": sample ? 2048 : 16384]
-            if packet["structured"] as? Bool == true {
+            if !sample && packet["structured"] as? Bool == true {
                 generation["responseMimeType"] = "application/json"
                 generation["responseJsonSchema"] = ["type": "object", "properties": [
                     "translations": ["type": "array", "items": ["type": "object",
@@ -986,9 +994,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             }
             let thinking = generation["thinkingConfig"] as? [String: Any] ?? [:]
             let thinkingMode = (thinking["thinkingLevel"] as? String) ?? ((thinking["thinkingBudget"] as? Int).map { "budget:\($0)" }) ?? "mặc định"
-            // Minimal probe: no chapter protocol, system prompt, schema or thinking options.
+            // The probe uses the known model's lowest supported thinking setting,
+            // without the chapter protocol, system prompt or response schema.
             let body: [String: Any] = sample
-                ? ["contents": [["role": "user", "parts": [["text": "请将下面这句话翻译成越南语，只输出译文：今天天气很好。"]]]]]
+                ? ["contents": [["role": "user", "parts": [["text": "请将下面这句话翻译成越南语，只输出译文：今天天气很好。"]]]],
+                   "generationConfig": generation]
                 : ["systemInstruction": ["parts": [["text": system]]],
                    "contents": [["role": "user", "parts": [["text": prompt]]]],
                    "generationConfig": generation]
@@ -1002,7 +1012,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 guard self.geminiActiveIDs.contains(requestID) else { return }
                 attempted.insert(credential.id)
                 self.geminiRespond(["action": "translationState", "requestId": requestID,
-                                    "stage": credential.label + " · " + (useFull ? "Chờ bản dịch hoàn chỉnh" : "Chờ HTTP")])
+                                    "stage": credential.label + " · " + (useFull ? "POST · chờ bản dịch hoàn chỉnh" : "POST SSE · chờ HTTP") + " · " + thinkingMode])
                 func handleResponse(_ data: Data?, _ response: URLResponse?, _ error: Error?) {
                     DispatchQueue.main.async { [weak self] in
                         guard let self = self, self.geminiActiveIDs.contains(requestID) else { return }
@@ -1116,13 +1126,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     var request = URLRequest(url: url)
                     request.httpMethod = "POST"
                     request.httpBody = bodyData
-                    request.timeoutInterval = 100
+                    request.timeoutInterval = sample ? 75 : 100
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                     request.setValue(credential.key, forHTTPHeaderField: "x-goog-api-key")
                     self.geminiStreamTasks[requestID] = Task { [weak self] in
+                        var upstreamResponse: URLResponse?
                         do {
                             let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                            upstreamResponse = response
                             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                             self?.geminiRespond(["action": "translationState", "requestId": requestID,
                                                  "stage": "HTTP \(status) · chờ nội dung"])
@@ -1176,7 +1188,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             ]
                             handleResponse(try JSONSerialization.data(withJSONObject: merged), response, nil)
                         } catch {
-                            handleResponse(nil, nil, error)
+                            // Keep the HTTP status even if the connection fails after the headers.
+                            handleResponse(nil, upstreamResponse, error)
                         }
                     }
                 } else {
@@ -1184,7 +1197,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     var request = URLRequest(url: url)
                     request.httpMethod = "POST"
                     request.httpBody = bodyData
-                    request.timeoutInterval = sample ? 45 : 100
+                    request.timeoutInterval = sample ? 75 : 100
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     request.setValue("application/json", forHTTPHeaderField: "Accept")
                     request.setValue(credential.key, forHTTPHeaderField: "x-goog-api-key")

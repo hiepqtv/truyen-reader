@@ -964,7 +964,7 @@ function aiProgress(){
   aiStatus(message);
   if(!j.prefetch&&!j.sample&&aiVisible()&&aiActive()?.id===j.book.id)aiBanner(message,'progress');
   const requestSeconds=j.requestStarted?Math.floor((Date.now()-j.requestStarted)/1000):0;
-  const timeout=j.sample?50:120;
+  const timeout=j.sample?90:120;
   if((requestSeconds>=timeout||secs>300)&&!document.hidden&&Date.now()>=(j.resumeGraceUntil||0)){
     const reason=j.stage||'chưa nhận xác nhận từ ứng dụng';
     const message='Hết thời gian chờ Gemini · '+j.received+' ký tự · '+reason+'. Không tự gửi lại.';
@@ -986,7 +986,7 @@ function aiSendPart(){
   j.requestId='tr-'+Date.now()+'-'+Math.random().toString(36).slice(2,9);
   j.received=0;j.requestStarted=Date.now();j.stage='Chờ xác nhận gửi';
   const {system,prompt}=aiPromptFor(j,j.partNo);
-  const transport=j.sample||j.prefs.translationTransport==='full'?'full':'stream';
+  const transport=j.sample?'stream':j.prefs.translationTransport==='full'?'full':'stream';
   j.transport=transport;
   aiEl('epubAIMetrics').textContent=(transport==='full'?'Nhận một lần':'Streaming')+' · nguyên tác '+(j.repair?j.repair.group.source:j.parts[j.partNo].source).length+' ký tự · yêu cầu '+(system.length+prompt.length)+' ký tự';
   if(!j.prefetch&&j.sample)aiEl('epubAIPreview').value='';
@@ -1076,8 +1076,8 @@ function aiReceive(encoded){
     const select=aiEl('epubAIModel'),prior=select.value;
     const available=(d.models||[]).map(x=>String(x).replace(/^models\//,'')).filter(x=>/^gemini-[A-Za-z0-9._-]+$/u.test(x)&&!/(?:tts|image|live|audio|embedding)/i.test(x));
     for(const name of available){if(![...select.options].some(o=>o.value===name)){const o=document.createElement('option');o.value=name;o.textContent=name;select.appendChild(o);}}
-    if(available.length&&!available.includes(prior)){select.value=available.includes(aiDefaultModel)?aiDefaultModel:available[0];window.hbookAISetPrefs?.({model:select.value});}
-    aiBlock='';aiStatus('Kết nối thành công · '+available.length+' model dịch khả dụng.');return;
+    // Do not silently change the user's model. Listing models is not a generation test.
+    aiStatus((d.keyLabel?d.keyLabel+' · ':'')+'GET models · HTTP '+(d.httpStatus||200)+' · '+available.length+' model Flash trong danh sách. '+(available.includes(prior)?'Có model đang chọn.':'Chưa thấy model đang chọn trong danh sách trả về.')+' Kết nối danh sách OK, chưa xác nhận dịch được.');return;
   }
   const j=aiJob;if(!j||d.requestId!==j.requestId)return;
   if(d.action==='translationState'){
