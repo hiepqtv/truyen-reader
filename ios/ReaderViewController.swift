@@ -741,6 +741,26 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private func handleGeminiEditor(_ packet: [String: Any]) {
         guard let action = packet["action"] as? String else { return }
         switch action {
+        case "pasteText":
+            // Only the local translation settings page can request this, on a user tap.
+            // iOS can require explicit permission to paste from another app.
+            let requestID = packet["requestId"] as? String ?? ""
+            let field = packet["field"] as? String ?? ""
+            let limits = ["epubAISystemPrompt": 30000, "epubAIStylePrompt": 20000,
+                          "epubAIBookPrompt": 30000, "epubAIBookDictionary": 500000,
+                          "epubAIBookMemory": 15000]
+            guard !requestID.isEmpty, requestID.count < 100, let maxLength = limits[field] else { return }
+            guard let value = UIPasteboard.general.string, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                geminiRespond(["action": "pasteText", "requestId": requestID, "field": field,
+                               "error": "Clipboard không có văn bản hoặc chưa được phép dán."])
+                return
+            }
+            guard value.utf16.count <= maxLength else {
+                geminiRespond(["action": "pasteText", "requestId": requestID, "field": field,
+                               "error": "Văn bản quá dài. Nội dung cũ được giữ nguyên."])
+                return
+            }
+            geminiRespond(["action": "pasteText", "requestId": requestID, "field": field, "text": value])
         case "keyStatus":
             geminiKeyStatus()
         case "saveKey":

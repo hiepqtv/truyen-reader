@@ -591,3 +591,12 @@ body.white .reader-progress-control{background:rgba(0,0,0,.06)}
 #epubAIReaderStatus[data-kind="error"] {color:#ffd0c9;border-color:#bb625b}
 #epubAIReaderStatus[data-kind="success"] {color:#d6f3d2;border-color:#678e6e}
 #epubAIScreen .hidden {display:none!important}
+
+/* Convenient editing on iPhone: no long-press selection needed. */
+#epubAIScreen .ai-editable{position:relative}
+#epubAIScreen .ai-editable>label{display:block;margin-bottom:6px}
+#epubAIScreen .ai-text-actions{display:flex;justify-content:flex-end;gap:8px;margin:0 0 6px}
+#epubAIScreen .ai-text-actions button{min-height:38px;padding:7px 13px;border:1px solid #75674c;border-radius:8px;background:#252321;color:#eddbb7;font-size:14px;line-height:1.3}
+#epubAIScreen .ai-text-actions button[data-ai-clear]{color:#e8b6af;border-color:#7b514c}
+#epubAIScreen .ai-field-feedback{margin:5px 0 0;color:#b8dbaf;font-size:12px;line-height:1.4}
+#epubAIScreen .ai-field-feedback[data-error="1"]{color:#ffd0c9}

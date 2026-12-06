@@ -77,3 +77,25 @@ test('Structured fallback validates IDs and content without END',()=>{
   assert.match(native,/generation\["responseJsonSchema"\]/);
   assert.match(native,/"finishReason": reason/);
 });
+
+test('All editable translation settings have clear and replace-paste controls',()=>{
+  const ids=['epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary','epubAIBookMemory'];
+  for(const id of ids){
+    assert.ok(html.includes('data-ai-clear="'+id+'"'),id+' clear');
+    assert.ok(html.includes('data-ai-paste="'+id+'"'),id+' paste');
+    assert.ok(html.includes('id="'+id+'Feedback"'),id+' feedback');
+  }
+  assert.match(native,/case "pasteText":/);
+  assert.match(native,/UIPasteboard\.general\.string/);
+  assert.match(src,/d\.action==='pasteText'/);
+  assert.match(src,/aiStopPaste\(\);aiSaveBookConfig\(\)/);
+  const a=src.indexOf('const aiTextFields='),b=src.indexOf('let aiPastePending=',a);
+  const v=vm.runInNewContext(src.slice(a,b)+'\naiValidateReplacement',{aiBookTerms:f.aiBookTerms});
+  assert.equal(v('epubAIBookPrompt','Yêu cầu mới'),'Yêu cầu mới');
+  assert.equal(v('epubAIBookPrompt','',true),'');
+  assert.equal(v('epubAIBookDictionary','秦铮=Tần Tranh'),'秦铮=Tần Tranh');
+  assert.throws(()=>v('epubAIBookDictionary','không phải từ điển'));
+  assert.throws(()=>v('epubAIBookPrompt','   '));
+  assert.throws(()=>v('epubAIStylePrompt','a'.repeat(20001)));
+  assert.throws(()=>v('epubAIKey','secret'));
+});

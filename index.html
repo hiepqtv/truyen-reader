@@ -68,16 +68,16 @@
   <div class="controls"><button id="epubAITest" type="button">Kiểm tra kết nối</button><button id="epubAIProbe" type="button">Thử dịch đoạn ngắn</button></div>
   </details>
   <details><summary>Prompt dùng chung</summary>
-  <label class="ai-field">Prompt hệ thống <textarea id="epubAISystemPrompt" rows="5"></textarea></label>
-  <label class="ai-field">Prompt phong cách <textarea id="epubAIStylePrompt" rows="5"></textarea></label>
+  <div class="ai-field ai-editable"><label for="epubAISystemPrompt">Prompt hệ thống</label><div class="ai-text-actions"><button type="button" data-ai-clear="epubAISystemPrompt" aria-label="Xóa Prompt hệ thống">Xóa</button><button type="button" data-ai-paste="epubAISystemPrompt" aria-label="Dán thay thế Prompt hệ thống">Dán thay thế</button></div><textarea id="epubAISystemPrompt" rows="5" maxlength="30000" placeholder="Để trống để dùng prompt mặc định của Hbook"></textarea><p id="epubAISystemPromptFeedback" class="ai-field-feedback hidden" role="status" aria-live="polite"></p></div>
+  <div class="ai-field ai-editable"><label for="epubAIStylePrompt">Prompt phong cách</label><div class="ai-text-actions"><button type="button" data-ai-clear="epubAIStylePrompt" aria-label="Xóa Prompt phong cách">Xóa</button><button type="button" data-ai-paste="epubAIStylePrompt" aria-label="Dán thay thế Prompt phong cách">Dán thay thế</button></div><textarea id="epubAIStylePrompt" rows="5" maxlength="20000"></textarea><p id="epubAIStylePromptFeedback" class="ai-field-feedback hidden" role="status" aria-live="polite"></p></div>
   </details>
   <details><summary>Cài đặt riêng cho truyện</summary>
-  <label class="ai-field">Yêu cầu riêng <textarea id="epubAIBookPrompt" rows="5"></textarea></label>
+  <div class="ai-field ai-editable"><label for="epubAIBookPrompt">Yêu cầu riêng</label><div class="ai-text-actions"><button type="button" data-ai-clear="epubAIBookPrompt" aria-label="Xóa Yêu cầu riêng">Xóa</button><button type="button" data-ai-paste="epubAIBookPrompt" aria-label="Dán thay thế Yêu cầu riêng">Dán thay thế</button></div><textarea id="epubAIBookPrompt" rows="5" maxlength="30000"></textarea><p id="epubAIBookPromptFeedback" class="ai-field-feedback hidden" role="status" aria-live="polite"></p></div>
   <label class="dictionary-switch"><input id="epubAIUseGlossary" type="checkbox" checked> Dùng từ điển riêng</label>
-  <label class="ai-field">Từ điển Trung=Việt <textarea id="epubAIBookDictionary" rows="5" placeholder="秦铮=Tần Tranh"></textarea></label>
+  <div class="ai-field ai-editable"><label for="epubAIBookDictionary">Từ điển Trung=Việt</label><div class="ai-text-actions"><button type="button" data-ai-clear="epubAIBookDictionary" aria-label="Xóa Từ điển Trung=Việt">Xóa</button><button type="button" data-ai-paste="epubAIBookDictionary" aria-label="Dán thay thế Từ điển Trung=Việt">Dán thay thế</button></div><textarea id="epubAIBookDictionary" rows="5" maxlength="500000" placeholder="秦铮=Tần Tranh"></textarea><p id="epubAIBookDictionaryFeedback" class="ai-field-feedback hidden" role="status" aria-live="polite"></p></div>
   <label class="ai-field">Nhập từ điển TXT <input id="epubAIDictionaryFile" type="file" accept=".txt,text/plain"></label>
   <p id="epubAIDictionaryStatus" class="hint"></p>
-  <label class="ai-field">Bộ nhớ truyện <textarea id="epubAIBookMemory" rows="4"></textarea></label>
+  <div class="ai-field ai-editable"><label for="epubAIBookMemory">Bộ nhớ truyện</label><div class="ai-text-actions"><button type="button" data-ai-clear="epubAIBookMemory" aria-label="Xóa Bộ nhớ truyện">Xóa</button><button type="button" data-ai-paste="epubAIBookMemory" aria-label="Dán thay thế Bộ nhớ truyện">Dán thay thế</button></div><textarea id="epubAIBookMemory" rows="4" maxlength="15000"></textarea><p id="epubAIBookMemoryFeedback" class="ai-field-feedback hidden" role="status" aria-live="polite"></p></div>
   </details>
   <details><summary>Nguyên tác và bản dịch</summary>
   <div class="controls"><button id="epubAIShowOriginal" type="button">Đọc nguyên tác</button><button id="epubAIShowEdited" type="button">Đọc bản dịch đã lưu</button></div>
@@ -87,4 +87,4 @@
 </section>
 <div id="epubAIReaderStatus" role="status" aria-live="polite" class="hidden"></div>
 <section id="epubToc" class="epub-toc hidden" aria-label="Mục lục EPUB"><header><strong>Mục lục EPUB</strong><button id="epubTocClose">Đóng</button></header><div id="epubTocList"></div></section>
-<script src="jszip.min.js" defer></script><script src="epub.js" defer></script><script src="app.js?v=183translate" defer></script></body></html>
+<script src="jszip.min.js" defer></script><script src="epub.js" defer></script><script src="app.js?v=184paste" defer></script></body></html>
