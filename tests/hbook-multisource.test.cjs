@@ -58,7 +58,9 @@ test('Native import, source view and catalog button accept second provider',()=>
 test('API quota and key errors use different actionable messages',()=>{
   assert.match(swift,/case 401:/);
   assert.match(swift,/case 403:/);
-  assert.match(swift,/case 429:/);
+  assert.match(swift,/case 402, 429:/);
+  assert.match(swift,/geminiQuotaKind\(status, message: message, details: details\)/);
+  assert.match(swift,/geminiMarkQuota\(credential, seconds: delay, kind: kind\)/);
   assert.match(swift,/"errorCode": code/);
 });
 
