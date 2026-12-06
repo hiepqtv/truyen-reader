@@ -602,3 +602,14 @@ body.white .reader-progress-control{background:rgba(0,0,0,.06)}
 #epubAIScreen .ai-field-feedback[data-error="1"]{color:#ffd0c9}
 
 #fanqieScreen{z-index:100}#fanqieScreen h2{font-size:19px;line-height:1.4}#fanqieStatus{white-space:pre-wrap;color:#ebd19a;background:#292721;padding:10px;border-radius:8px}#fanqieSelected{border:1px solid #575049;border-radius:10px;padding:12px;margin:10px 0}#fanqieUseManual{color:#e8cc90;min-height:44px;padding:8px}
+
+/* Keep the close button and chapter tabs visible while scrolling. */
+#epubToc,#fanqieScreen{display:flex;flex-direction:column;overflow:hidden}
+#epubToc>header,#fanqieScreen>header{flex:0 0 auto;margin-bottom:8px}
+.chapter-tabs{display:flex;flex:0 0 auto;align-items:center;gap:8px;position:relative;overflow-x:auto;overflow-y:hidden;max-width:100%;padding:4px 0 10px;scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+.chapter-tabs::-webkit-scrollbar{display:none}
+.chapter-tabs:empty{display:none}
+.chapter-tabs .chapter-tab{flex:0 0 auto;white-space:nowrap;min-height:42px;padding:8px 13px;border:1px solid #555;border-radius:9px;color:#ccc;background:#222;font-size:14px}
+.chapter-tabs .chapter-tab.active{background:#e5c787;border-color:#e5c787;color:#191919;font-weight:600}
+#epubTocList,#fanqieCatalogBody{flex:1 1 0;min-height:0;position:relative;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#fanqiePageInfo{margin:12px 0 6px}

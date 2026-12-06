@@ -130,20 +130,28 @@ window.hbookRenderEpub=(book,atEnd,restorePosition)=>{
 function epubTableOfContents(){
   const book=active();if(book?.type!=='epub')return;
   if(isOnlineBook(book)){HbookEpub.fanqieCatalog(book);return;}
-  const host=$('epubTocList');host.replaceChildren();
-  for(let i=0;i<book.epubChapters.length;i++){
-    const chapter=book.epubChapters[i];
-    const button=document.createElement('button');
-    button.type='button';
-    button.textContent=(!book.aiReadOriginal&&book.epubEdits?.[i]?.translated&&book.epubEdits[i].title)||chapter.title||('Phần '+(i+1));
-    button.className='epub-toc-entry'+(i===book.epubIndex?' current':'');
-    button.onclick=async()=>{
-      $('epubToc').classList.add('hidden');
-      try{await HbookEpub.jump(book,i)}catch(e){hbookEpubNotice(e)}
-    };
-    host.append(button);
-  }
+  const host=$('epubTocList'),tabs=$('epubTocTabs');
+  const pages=HbookEpub.chapterPages(book.epubChapters.map((c,i)=>({c,i})));
   $('epubToc').classList.remove('hidden');
+  const render=(page,focusCurrent=false)=>{
+    host.replaceChildren();
+    HbookEpub.renderChapterTabs(tabs,pages,page,i=>render(i));
+    let current=null;
+    for(const {c:chapter,i} of pages[page]?.rows||[]){
+      const button=document.createElement('button');
+      button.type='button';
+      button.textContent=(!book.aiReadOriginal&&book.epubEdits?.[i]?.translated&&book.epubEdits[i].title)||chapter.title||('Phần '+(i+1));
+      button.className='epub-toc-entry'+(i===book.epubIndex?' current':'');
+      if(i===book.epubIndex)current=button;
+      button.onclick=async()=>{
+        $('epubToc').classList.add('hidden');
+        try{await HbookEpub.jump(book,i)}catch(e){hbookEpubNotice(e)}
+      };
+      host.append(button);
+    }
+    host.scrollTop=focusCurrent&&current?Math.max(0,current.offsetTop-94):0;
+  };
+  render(HbookEpub.chapterPageFor(pages,book.epubIndex??0),true);
 }
 function deleteLibraryBook(id){
   const b=books.find(item=>item.id===id);
