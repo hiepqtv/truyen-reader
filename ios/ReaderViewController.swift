@@ -858,8 +858,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             }
             geminiActiveIDs.insert(requestID)
             let requestedAt = Date()
-            let fast = packet["fastTranslation"] as? Bool ?? true
-            var generation: [String: Any] = ["temperature": 0.25, "maxOutputTokens": 16384]
+            let sample = packet["sample"] as? Bool ?? false
+            let useFull = sample || packet["transport"] as? String == "full"
+            let transport = useFull ? "full" : "stream"
+            let fast = sample || (packet["fastTranslation"] as? Bool ?? true)
+            var generation: [String: Any] = ["temperature": 0.25, "maxOutputTokens": sample ? 2048 : 16384]
             if packet["structured"] as? Bool == true {
                 generation["responseMimeType"] = "application/json"
                 generation["responseJsonSchema"] = ["type": "object", "properties": [
@@ -894,6 +897,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             func requestGemini(_ credential: GeminiCredential, _ overloadRetry: Bool) {
                 guard self.geminiActiveIDs.contains(requestID) else { return }
                 attempted.insert(credential.id)
+                self.geminiRespond(["action": "translationState", "requestId": requestID,
+                                    "stage": useFull ? "Đã khởi tạo yêu cầu · chờ bản dịch hoàn chỉnh" : "Đã khởi tạo yêu cầu · chờ HTTP"])
                 func handleResponse(_ data: Data?, _ response: URLResponse?, _ error: Error?) {
                     DispatchQueue.main.async { [weak self] in
                         guard let self = self, self.geminiActiveIDs.contains(requestID) else { return }
@@ -912,6 +917,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         if let error = error { fail("Kết nối Gemini: \(error.localizedDescription)"); return }
                         let http = response as? HTTPURLResponse
                         let status = http?.statusCode ?? 0
+                        self.geminiRespond(["action": "translationState", "requestId": requestID,
+                                            "stage": "HTTP \(status) · xử lý kết quả"])
                         let json = data.flatMap { bytes -> [String: Any]? in
                             guard bytes.count < 2_000_000 else { return nil }
                             return (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any]
@@ -976,13 +983,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         let usageKey = "hbook.gemini.tokens." + credential.id
                         UserDefaults.standard.set(UserDefaults.standard.integer(forKey: usageKey) + max(0, tokens), forKey: usageKey)
                         UserDefaults.standard.set(credential.id, forKey: self.geminiSelectedPreference)
-                        finish(["modelUsed": model, "text": result, "tokens": tokens, "finishReason": reason,
+                        finish(["modelUsed": model, "transport": transport, "text": result, "tokens": tokens, "finishReason": reason,
                                 "keyLabel": credential.label, "thinkingMode": thinkingMode, "elapsedSeconds": Int(Date().timeIntervalSince(requestedAt)),
                                 "thoughtTokens": usage["thoughtsTokenCount"] as? Int ?? 0])
                     }
                 }
                 let endpoint = "https://generativelanguage.googleapis.com/v1beta/models/\(model)"
-                if #available(iOS 15.0, *) {
+                if #available(iOS 15.0, *), !useFull {
                     guard let url = URL(string: endpoint + ":streamGenerateContent?alt=sse") else { return }
                     var request = URLRequest(url: url)
                     request.httpMethod = "POST"
@@ -995,6 +1002,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         do {
                             let (bytes, response) = try await URLSession.shared.bytes(for: request)
                             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                            self?.geminiRespond(["action": "translationState", "requestId": requestID,
+                                                 "stage": "HTTP \(status) · chờ nội dung"])
                             if !(200...299).contains(status) {
                                 var body = Data()
                                 for try await byte in bytes {
@@ -1003,7 +1012,18 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                 }
                                 handleResponse(body, response, nil); return
                             }
+                            // A JSON response may be delivered without SSE framing. Parse it directly.
+                            if let mime = response.mimeType?.lowercased(), mime == "application/json" {
+                                var jsonBody = Data()
+                                for try await byte in bytes {
+                                    try Task.checkCancellation()
+                                    guard jsonBody.count < 2_000_000 else { throw URLError(.dataLengthExceedsMaximum) }
+                                    jsonBody.append(byte)
+                                }
+                                handleResponse(jsonBody, response, nil); return
+                            }
                             var combined = "", reason = ""
+                            var events = 0
                             var usage: [String: Any] = [:]
                             var lastPreview = Date.distantPast
                             for try await line in bytes.lines {
@@ -1012,6 +1032,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                 let raw = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
                                 guard raw != "[DONE]", let data = raw.data(using: .utf8),
                                       let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
+                                events += 1
                                 if let meta = event["usageMetadata"] as? [String: Any] { usage = meta }
                                 if let candidate = (event["candidates"] as? [[String: Any]])?.first {
                                     if let finished = candidate["finishReason"] as? String { reason = finished }
@@ -1020,10 +1041,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                     combined += parts.filter { ($0["thought"] as? Bool) != true }.compactMap { $0["text"] as? String }.joined()
                                 }
                                 if combined.count > 200_000 { throw URLError(.dataLengthExceedsMaximum) }
-                                if !combined.isEmpty && Date().timeIntervalSince(lastPreview) >= 0.6 {
+                                if Date().timeIntervalSince(lastPreview) >= 0.6 {
                                     lastPreview = Date()
                                     self?.geminiRespond(["action": "translationProgress", "requestId": requestID,
-                                                         "received": combined.count, "preview": String(combined.prefix(16000))])
+                                                         "received": combined.count, "preview": String(combined.prefix(16000)),
+                                                         "stage": "HTTP \(status) · \(events) sự kiện SSE"])
                                 }
                             }
                             let merged: [String: Any] = [
@@ -1040,8 +1062,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     var request = URLRequest(url: url)
                     request.httpMethod = "POST"
                     request.httpBody = bodyData
-                    request.timeoutInterval = 100
+                    request.timeoutInterval = sample ? 45 : 100
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.setValue("application/json", forHTTPHeaderField: "Accept")
                     request.setValue(credential.key, forHTTPHeaderField: "x-goog-api-key")
                     let task = URLSession.shared.dataTask(with: request, completionHandler: handleResponse)
                     self.geminiActiveTasks[requestID] = task

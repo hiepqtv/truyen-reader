@@ -73,7 +73,7 @@ test('Structured fallback validates IDs and content without END',()=>{
   assert.throws(()=>f.aiDecodeTranslation(JSON.stringify({translations}),parts[0],'MAX_TOKENS',true));
   const system=f.aiTranslationInstructions({},data.body,{translationSystem:'Dịch truyện Trung sang Việt.'},true);
   assert.match(system,/"translations"/);assert.doesNotMatch(system,/Không dùng JSON/);
-  assert.match(src,/!j\.structuredRetry&&!j\.repair\)\{j\.structuredRetry=true/);
+  assert.match(src,/!j\.sample&&!j\.structuredRetry&&!j\.repair\)\{j\.structuredRetry=true/);
   assert.match(native,/generation\["responseJsonSchema"\]/);
   assert.match(native,/"finishReason": reason/);
 });
@@ -217,4 +217,22 @@ test('Online catalog is a top-level screen, visible while the reader is hidden',
   assert.equal(refreshes,0);
   open({source:'ixdzs',epubChapters:[]});
   assert.equal(refreshes,1);
+});
+
+test('Short translation probe isolates prompts and uses non-streaming generation',()=>{
+  const parts=f.aiBuildTranslationParts(data);
+  const book={aiPrompt:'CUSTOM_SENTINEL',aiDictionary:'秦铮=DICT_SENTINEL',aiMemory:'MEMORY_SENTINEL',epubEdits:{0:{body:'PREVIOUS_SENTINEL'}}};
+  const job={parts,book,index:1,prefs:{translationSystem:'SYSTEM_SENTINEL',translationStyle:'STYLE_SENTINEL'},sample:true};
+  const p=f.aiPromptFor(job,0);
+  assert.doesNotMatch(p.system+p.prompt,/SENTINEL/);
+  assert.match(p.prompt,/秦铮/);
+  assert.match(p.system,/\[P0000\]/);
+  assert.match(src,/j\.sample\|\|j\.prefs\.translationTransport==='full'/);
+  assert.match(src,/transport,sample:!!j\.sample/);
+  assert.match(native,/if #available\(iOS 15.0, \*\), !useFull/);
+  assert.match(native,/endpoint \+ ":generateContent"/);
+  assert.match(src,/j\.sample\?50:120/);
+  assert.match(src,/d\.action==='translationState'/);
+  assert.match(native,/"stage": "HTTP/);
+  assert.match(html,/id="epubAITransport"/);
 });
