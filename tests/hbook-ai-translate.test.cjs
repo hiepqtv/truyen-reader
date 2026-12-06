@@ -166,3 +166,26 @@ test('Fanqie public-source adapter preserves IDs and refuses encoded chapter tex
   assert.match(native,/message.name == "hbookFanqie"/);
   assert.match(html,/id="fanqieScreen"/);
 });
+
+test('Online source recognizes ixdzs chapter titles independently from link indices and preserves translations when sorting',()=>{
+  const first=src.indexOf('function fanqieURL('),last=src.indexOf('const fanqieRequests=',first);
+  const a=vm.runInNewContext(src.slice(first,last)+'\n({onlineURL,onlineChapterLink,onlineParseCatalog,onlineApplyCatalog,onlineChapterNumber})',{URL,aiIsChinese:f.aiIsChinese});
+  const book={type:'epub',source:'ixdzs',url:'https://ixdzs.tw/read/644064/',epubChapters:[],epubIndex:0};
+  const make=(href,title)=>({getAttribute:()=>href,textContent:title});
+  const doc={querySelector:k=>k==='h1'?{textContent:'序列公路求生：我在末日升級物資'}:null,querySelectorAll:()=>[
+    make('/read/644064/p1384.html','第1385章 圍攻監獄長4'),
+    make('/read/644064/p1383.html','第1384章 圍攻監獄長3'),
+    make('/read/other/p1.html','第1章 其他小說')]};
+  const cat=a.onlineParseCatalog(doc,book);
+  assert.equal(cat.chapters.length,2);
+  a.onlineApplyCatalog(book,cat.chapters,null);
+  assert.equal(book.epubChapters[0].title,'第1384章 圍攻監獄長3');
+  book.epubIndex=1;book.epubEdits={1:{body:'Bản dịch đúng'}};
+  a.onlineApplyCatalog(book,[{id:'1382',path:'https://ixdzs.tw/read/644064/p1382.html',title:'第1383章 圍攻監獄長2'}],null);
+  assert.equal(book.epubIndex,2);assert.equal(book.epubEdits[2].body,'Bản dịch đúng');
+  assert.equal(a.onlineChapterLink(book,'https://other.example/read/644064/p1.html'),null);
+  assert.equal(a.onlineChapterLink(book,'/read/644065/p1.html'),null);
+  assert.equal(a.onlineURL('https://127.0.0.1/book'),null);
+  assert.match(native,/completionHandler\(nil\)/);
+  assert.match(html,/id="fanqieAddChapter"/);
+});

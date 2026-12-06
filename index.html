@@ -25,8 +25,8 @@
   </section>
   <div class="add-section-separator"><span>HOẶC</span></div>
   <section class="add-section" aria-labelledby="linkAddTitle">
-    <h2 id="linkAddTitle">Thêm truyện Fanqie</h2><p class="hint">Dán link fanqienovel.com/page/… để thử tải mục lục. Hai nguồn cũ vẫn tương thích.</p>
-    <input id="urlInput" type="url" inputmode="url" autocomplete="off" placeholder="https://fanqienovel.com/page/…">
+    <h2 id="linkAddTitle">Thêm truyện từ liên kết</h2><p class="hint">Dán link truyện chữ tiếng Trung (Fanqie, ixdzs hoặc website khác). Hbook thử nhận diện mục lục công khai.</p>
+    <input id="urlInput" type="url" inputmode="url" autocomplete="off" placeholder="https://…">
     <button id="saveBtn" class="epub-import-confirm" type="button">Thêm truyện từ liên kết</button>
   </section>
   <input id="titleInput" type="hidden"><input id="coverInput" type="hidden">
@@ -85,16 +85,16 @@
   <label class="ai-field">Bản dịch / xem trước đang nhận <textarea id="epubAIPreview" rows="8" readonly></textarea></label>
   </details>
 </section>
-<section id="fanqieScreen" class="dictionary-screen hidden" aria-label="Mục lục Fanqie">
-<header class="dictionary-head"><strong>Fanqie · Mục lục</strong><button id="fanqieClose" type="button">Đóng</button></header>
-<h2 id="fanqieTitle"></h2><p id="fanqieCount" class="hint"></p>
+<section id="fanqieScreen" class="dictionary-screen hidden" aria-label="Mục lục truyện trực tuyến">
+<header class="dictionary-head"><strong>Mục lục truyện</strong><button id="fanqieClose" type="button">Đóng</button></header>
+<h2 id="fanqieTitle"></h2><p id="fanqieSourceName" class="hint"></p><p id="fanqieCount" class="hint"></p>
 <div class="controls"><button id="fanqieRefresh" type="button">Làm mới</button><button id="fanqieLatest" type="button">Chương mới nhất</button></div>
 <label class="ai-field">Tìm số hoặc tên chương <input id="fanqieSearch" type="search" placeholder="Ví dụ: 1726"></label>
-<p id="fanqieStatus" role="status" aria-live="polite"></p><div class="controls"><button id="fanqieOfficial" type="button">Mở Fanqie ↗</button></div>
-<div id="fanqieSelected" class="hidden"><strong id="fanqieChapterTitle"></strong><div class="controls"><button id="fanqieRetry" type="button">Thử tải chương</button></div>
+<p id="fanqieStatus" role="status" aria-live="polite"></p><div class="controls"><button id="fanqieOfficial" type="button">Mở trang gốc ↗</button></div>
+<details><summary>Thêm liên kết chương riêng</summary><p class="hint">Dùng khi mục lục web chỉ hiện một phần hoặc chưa nhận diện được.</p><label class="ai-field">Link chương <input id="fanqieChapterURL" type="url" placeholder="https://…"></label><label class="ai-field">Tiêu đề chương (tiếng Trung) <input id="fanqieChapterName" type="text" maxlength="250" placeholder="第1726章 …"></label><button id="fanqieAddChapter" type="button">Thêm và thử tải</button></details><div id="fanqieSelected" class="hidden"><strong id="fanqieChapterTitle"></strong><div class="controls"><button id="fanqieRetry" type="button">Thử tải chương</button></div>
 <details><summary>Nhập nguyên tác có quyền sử dụng</summary><p class="hint">Dán văn bản tiếng Trung Unicode đọc được; không sử dụng ký tự font bị mã hóa.</p><label class="ai-field">Nguyên tác <textarea id="fanqieManualText" rows="7" maxlength="200000"></textarea></label><button id="fanqieUseManual" type="button">Đọc và dịch văn bản đã nhập</button></details></div>
 <p class="hint">Hiển thị 100 chương gần nhất; tìm theo số để chọn chương khác.</p><div id="fanqieChapters"></div>
 </section>
 <div id="epubAIReaderStatus" role="status" aria-live="polite" class="hidden"></div>
 <section id="epubToc" class="epub-toc hidden" aria-label="Mục lục EPUB"><header><strong>Mục lục EPUB</strong><button id="epubTocClose">Đóng</button></header><div id="epubTocList"></div></section>
-<script src="jszip.min.js" defer></script><script src="epub.js" defer></script><script src="app.js?v=187fanqie" defer></script></body></html>
+<script src="jszip.min.js" defer></script><script src="epub.js" defer></script><script src="app.js?v=188webcn" defer></script></body></html>

@@ -129,7 +129,7 @@ window.hbookRenderEpub=(book,atEnd,restorePosition)=>{
 };
 function epubTableOfContents(){
   const book=active();if(book?.type!=='epub')return;
-  if(book.source==='fanqie'){HbookEpub.fanqieCatalog(book);return;}
+  if(isOnlineBook(book)){HbookEpub.fanqieCatalog(book);return;}
   const host=$('epubTocList');host.replaceChildren();
   for(let i=0;i<book.epubChapters.length;i++){
     const chapter=book.epubChapters[i];
@@ -177,7 +177,7 @@ function renderBooks(){
     cover.style.setProperty('--cover-a',colors[0]);cover.style.setProperty('--cover-b',colors[1]);cover.style.setProperty('--cover-text',colors[2]);
     const coverArt=document.createElement('span');coverArt.className='cover-glyph';coverArt.textContent='✦';
     const coverName=document.createElement('span');coverName.className='cover-name';coverName.textContent=bookDisplayTitle(b);
-    const coverTag=document.createElement('span');coverTag.className='cover-tag';coverTag.textContent=b.source==='fanqie'?'FANQIE':'TRUYỆN READER';
+    const coverTag=document.createElement('span');coverTag.className='cover-tag';coverTag.textContent=isOnlineBook(b)?(b.source==='fanqie'?'FANQIE':b.source==='ixdzs'?'IXDZS':'WEB'): 'TRUYỆN READER';
     cover.append(coverArt,coverName,coverTag);
     const coverURL=safeCoverData(b.coverData)||validCoverUrl(b.coverUrl);
     if(coverURL){
@@ -199,7 +199,7 @@ function renderBooks(){
     info.append(title,sub);
     const actions=document.createElement('div');actions.className='book-actions';
     const webBtn=document.createElement('button');webBtn.className='web-read-btn';webBtn.textContent='↗';webBtn.title='Mở trên website';webBtn.setAttribute('aria-label','Mở '+bookDisplayTitle(b)+' trên website');
-    webBtn.disabled=!b.url || (b.type==='epub'&&b.source!=='fanqie');webBtn.onclick=e=>{e.stopPropagation();openOriginal(b.url)};
+    webBtn.disabled=!b.url || (b.type==='epub'&&!isOnlineBook(b));webBtn.onclick=e=>{e.stopPropagation();openOriginal(b.url)};
     const deleteBtn=document.createElement('button');
     deleteBtn.type='button';
     deleteBtn.className='book-delete-btn';
@@ -256,18 +256,31 @@ function novelNameFromURL(link){
   const p=sourceProfile(link);
   return p ? p.id.split('-').filter(Boolean).map(x=>x.charAt(0).toLocaleUpperCase('vi')+x.slice(1)).join(' ') : 'Truyện mới';
 }
+// Accept public HTTPS novel URLs independently of the legacy Vietnamese importer.
+function onlineBookProfile(link){
+  try{
+    const u=new URL(link),host=u.hostname.toLowerCase();
+    if(u.protocol!=='https:'||u.username||u.password||u.port||u.href.length>4096||! /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$/i.test(host)||/\.(?:localhost|local|lan|home|internal|onion)$/i.test(host))return null;
+    u.hash='';
+    const fq=/^\/page\/(\d{10,30})\/?$/.exec(u.pathname);
+    if(['fanqienovel.com','www.fanqienovel.com'].includes(host)&&fq)return {source:'fanqie',id:fq[1],root:'https://fanqienovel.com/page/'+fq[1]};
+    const ix=/^\/read\/(\d+)\/(?:p\d+\.html)?$/.exec(u.pathname);
+    if(['ixdzs.tw','www.ixdzs.tw'].includes(host)&&ix)return {source:'ixdzs',id:ix[1],root:'https://ixdzs.tw/read/'+ix[1]+'/'};
+    return {source:'webcn',id:u.href,root:u.href};
+  }catch{return null;}
+}
+function isOnlineBook(b){return !!b&&b.type==='epub'&&['fanqie','ixdzs','webcn'].includes(b.source);}
 function persistForm(){
   const url=$('urlInput').value.trim();
-  const profile=sourceProfile(url);
-  if(profile?.source==='fanqie'){
-    let b=books.find(x=>x.source==='fanqie'&&x.fanqieId===profile.id);
-    if(!b){b={id:crypto.randomUUID?.()||('fq-'+Date.now()),type:'epub',source:'fanqie',fanqieId:profile.id,url:profile.root,title:'Fanqie · '+profile.id,chapter:'',body:'',position:0,epubIndex:0,epubChapters:[],fanqieOriginals:{},aiGlossaryEnabled:true};books.unshift(b);}
+  const legacy=sourceProfile(url),p=onlineBookProfile(url);
+  if(p&&(!legacy||legacy.source==='fanqie'||p.source==='ixdzs')){
+    let b=books.find(x=>isOnlineBook(x)&&x.source===p.source&&(x.onlineId||x.fanqieId)===p.id);
+    if(!b){b={id:crypto.randomUUID?.()||('web-'+Date.now()),type:'epub',source:p.source,onlineId:p.id,url:p.root,title:new URL(p.root).hostname,chapter:'',body:'',position:0,epubIndex:0,epubChapters:[],fanqieOriginals:{},aiGlossaryEnabled:true};books.unshift(b);}
     save();renderBooks();show('library');HbookEpub.fanqieCatalog(b);return;
   }
   const slug=novelSlugFromURL(url);
-  if(!slug){
-    alert('Dán link Fanqie dạng https://fanqienovel.com/page/BookID hoặc liên kết nguồn cũ.');
-    return;
+  if(!slug||!legacy||legacy.source==='fanqie'){
+    alert('Hãy nhập liên kết HTTPS của truyện. Nguồn có mục lục/nội dung công khai sẽ được thử tải.');return;
   }
   let b=books.find(x=>x.id===formId && x.type!=='epub');
   if(!b)b=books.find(x=>x.type!=='epub'&&novelSlugFromURL(x.url)===slug);
@@ -286,7 +299,7 @@ function persistForm(){
   if(sameCachedChapter)openBook(b.id);
   else openOriginal(url);
 }
-function openOriginal(url){if(!url){alert('Truyện này chưa có URL.');return}if(window.HbookEpub?.isFanqieURL(url)){HbookEpub.fanqieOpenWebsite(url);return;}window.open(url,'_blank','noopener,noreferrer')}
+function openOriginal(url){if(!url){alert('Truyện này chưa có URL.');return}if(onlineBookProfile(url)&&(!sourceProfile(url)||sourceProfile(url)?.source==='fanqie')){HbookEpub.fanqieOpenWebsite(url);return;}window.open(url,'_blank','noopener,noreferrer')}
 
 function importFromClipboardText(value){
   // Local app only: accept a raw encoded import token, never navigate to GitHub Pages.
@@ -675,7 +688,7 @@ $('dictionaryAdd').onclick=()=>dictionaryRow();
 $('dictionarySave').onclick=saveDictionary;
 $('dictionaryCancel').onclick=closeDictionary;
 $('readerBack').onclick=()=>{menu(false);renderBooks();show('library')};$('menuLibrary').onclick=()=>{menu(false);renderBooks();show('library')};$('readerEdit').onclick=()=>menu($('readerMenu').classList.contains('hidden'));// Both side touch areas always advance a page. Only a rightward swipe goes back.
-$('touchLeft').onclick=next;$('touchRight').onclick=next;$('touchCenter').onclick=()=>menu($('readerMenu').classList.contains('hidden'));$('closeMenu').onclick=()=>menu(false);$('chapterProgress').oninput=e=>setPage(Number(e.target.value)-1);$('fontSize').oninput=reflow;$('lineHeight').oninput=reflow;$('brightnessLevel').oninput=updateBrightness;document.querySelectorAll('.theme-choice').forEach(btn=>btn.addEventListener('click',()=>{settings.theme=btn.dataset.theme;settings.light=settings.theme==='paper';saveSettings();setAppearance()}));$('personalFontBtn').onclick=()=>$('personalFontFile').click();$('personalFontFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>4000000||!file.name.toLowerCase().endsWith('.ttf')){alert('Chỉ chọn tệp Bookerly.ttf (tối đa 4MB), không chọn tệp ZIP.');return}try{await savePersonalFont(file);settings.font='Bookerly';saveSettings();setAppearance();alert('Đã nạp font Bookerly trên thiết bị này. Font không được tải lên GitHub.')}catch(err){alert('Không lưu được font: '+err.message)}finally{e.target.value=''}};$('fontBtn').onclick=()=>{const opts=['Bookerly','Literata','Iowan','Georgia','System'];settings.font=opts[(opts.indexOf(settings.font)+1)%opts.length];saveSettings();setAppearance();requestAnimationFrame(paginate)};$('sourceBtn').onclick=()=>{const b=active();openOriginal(b?.source==='fanqie'?(b.epubChapters?.[b.epubIndex]?.path||b.url):b?.url);};$('editBtn').onclick=()=>{menu(false);edit(activeId)};
+$('touchLeft').onclick=next;$('touchRight').onclick=next;$('touchCenter').onclick=()=>menu($('readerMenu').classList.contains('hidden'));$('closeMenu').onclick=()=>menu(false);$('chapterProgress').oninput=e=>setPage(Number(e.target.value)-1);$('fontSize').oninput=reflow;$('lineHeight').oninput=reflow;$('brightnessLevel').oninput=updateBrightness;document.querySelectorAll('.theme-choice').forEach(btn=>btn.addEventListener('click',()=>{settings.theme=btn.dataset.theme;settings.light=settings.theme==='paper';saveSettings();setAppearance()}));$('personalFontBtn').onclick=()=>$('personalFontFile').click();$('personalFontFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>4000000||!file.name.toLowerCase().endsWith('.ttf')){alert('Chỉ chọn tệp Bookerly.ttf (tối đa 4MB), không chọn tệp ZIP.');return}try{await savePersonalFont(file);settings.font='Bookerly';saveSettings();setAppearance();alert('Đã nạp font Bookerly trên thiết bị này. Font không được tải lên GitHub.')}catch(err){alert('Không lưu được font: '+err.message)}finally{e.target.value=''}};$('fontBtn').onclick=()=>{const opts=['Bookerly','Literata','Iowan','Georgia','System'];settings.font=opts[(opts.indexOf(settings.font)+1)%opts.length];saveSettings();setAppearance();requestAnimationFrame(paginate)};$('sourceBtn').onclick=()=>{const b=active();openOriginal(isOnlineBook(b)?(b.epubChapters?.[b.epubIndex]?.path||b.url):b?.url);};$('editBtn').onclick=()=>{menu(false);edit(activeId)};
 // Compact iPhone local time in place of the redundant ellipsis icon.
 function updateHeaderClock(){
   const el=$('readerEdit');if(!el)return;

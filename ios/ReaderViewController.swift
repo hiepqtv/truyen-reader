@@ -23,6 +23,13 @@ enum ReaderIncomingLink {
     }
 }
 
+// Source requests use a temporary cookie-free session and do not follow redirects.
+private final class HbookPublicPageDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIDocumentPickerDelegate {
     private let groupID = "group.com.hiepqtv.vibook"
     // Reader HTML, JavaScript, CSS and images are packaged in Vibook.app.
@@ -1048,10 +1055,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     // Ordinary public HTML, no private API, font decoding or access bypass.
     private func fanqiePublicURL(_ input: String) -> URL? {
-        guard let url = URL(string: input), url.scheme == "https",
-              url.host == "fanqienovel.com", url.user == nil, url.password == nil,
-              url.port == nil, url.query == nil, url.fragment == nil,
-              url.path.range(of: "^/(page|reader)/[0-9]{10,30}$", options: .regularExpression) != nil else { return nil }
+        guard input.count <= 4096, let url = URL(string: input), url.scheme == "https",
+              let host = url.host?.lowercased(), url.user == nil, url.password == nil, url.port == nil,
+              url.fragment == nil,
+              host.range(of: "^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z][a-z0-9-]*$", options: .regularExpression) != nil,
+              host.range(of: "\\.(localhost|local|lan|home|internal|onion)$", options: .regularExpression) == nil else { return nil }
         return url
     }
     private func fanqieReply(_ payload: [String: Any]) {
@@ -1073,14 +1081,20 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         request.httpMethod = "GET"
         request.timeoutInterval = 25
         request.setValue("text/html", forHTTPHeaderField: "Accept")
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        let session = URLSession(configuration: config, delegate: HbookPublicPageDelegate(), delegateQueue: nil)
+        session.dataTask(with: request) { [weak self] data, response, error in
+            defer { session.finishTasksAndInvalidate() }
             guard let self = self else { return }
             func fail(_ message: String) { self.fanqieReply(["requestId": id, "error": message]) }
-            if error != nil { fail("Không kết nối được Fanqie. Hãy thử lại hoặc mở trang gốc."); return }
+            if error != nil { fail("Không kết nối được trang nguồn. Hãy thử lại hoặc mở trang gốc."); return }
             guard let http = response as? HTTPURLResponse, http.statusCode == 200,
                   let final = http.url, self.fanqiePublicURL(final.absoluteString) == url else {
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                fail("Fanqie không trả trang công khai (HTTP \(status))."); return
+                fail("Trang nguồn không trả trang công khai (HTTP \(status))."); return
             }
             guard let data = data, data.count <= 5_000_000,
                   let html = String(data: data, encoding: .utf8), !html.isEmpty else {

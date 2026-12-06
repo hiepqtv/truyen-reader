@@ -8,8 +8,8 @@ const swift=fs.readFileSync('ios/ReaderViewController.swift','utf8');
 const begin=app.indexOf('function sourceProfile(link){');
 const end=app.indexOf('function persistForm(){',begin);
 assert(begin>=0&&end>begin,'Source profiles should be independently testable');
-const {sourceProfile,novelSlugFromURL}=vm.runInNewContext(
-  app.slice(begin,end)+'\n({sourceProfile,novelSlugFromURL})',{URL}
+const {sourceProfile,novelSlugFromURL,onlineBookProfile}=vm.runInNewContext(
+  app.slice(begin,end)+'\n({sourceProfile,novelSlugFromURL,onlineBookProfile})',{URL}
 );
 test('Web Truyen Dich chapters are still supported',()=>{
   const p=sourceProfile('https://webtruyendich.com/truyen/my-novel/fanqie/chuong-123');
@@ -96,4 +96,13 @@ test('EPUB current XHTML heading overrides stale TOC chapter caption',async()=>{
   const data=await read({file:()=>({async:async()=>'<html></html>'})},book,0);
   assert.equal(data.chapter,'Chương 37: Màu xanh lục của quặng thạch');
   assert.equal(book.epubChapters[0].title,data.chapter);
+});
+
+test('New online book import accepts different Chinese novel sites without changing legacy routing',()=>{
+  const ix=onlineBookProfile('https://ixdzs.tw/read/644064/');
+  assert.equal(ix.source,'ixdzs');assert.equal(ix.id,'644064');
+  assert.equal(onlineBookProfile('https://ixdzs.tw/read/644064/p1726.html').root,ix.root);
+  assert.equal(onlineBookProfile('https://fanqienovel.com/page/7488955435421010968').source,'fanqie');
+  assert.equal(onlineBookProfile('https://novel.example/book/123/').source,'webcn');
+  for(const url of ['http://example.com/book','file:///etc/passwd','https://127.0.0.1/book','https://test.local/book','https://user:pass@example.com/book','https://example.com:8443/book'])assert.equal(onlineBookProfile(url),null);
 });
