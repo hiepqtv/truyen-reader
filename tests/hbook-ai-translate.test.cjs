@@ -189,3 +189,32 @@ test('Online source recognizes ixdzs chapter titles independently from link indi
   assert.match(native,/completionHandler\(nil\)/);
   assert.match(html,/id="fanqieAddChapter"/);
 });
+
+test('Online catalog is a top-level screen, visible while the reader is hidden',()=>{
+  const stack=[];
+  let found=false;
+  for(const m of html.matchAll(/<\/?section\b[^>]*>/g)){
+    if(m[0].startsWith('</')){assert.ok(stack.length,'unmatched closing section');stack.pop();continue;}
+    const id=m[0].match(/\bid="([^"]+)"/)?.[1]||'section';
+    if(id==='fanqieScreen'){
+      found=true;
+      assert.deepEqual(stack,[],'online catalog must not descend from the hidden reader');
+    }
+    stack.push(id);
+  }
+  assert.ok(found);
+  assert.deepEqual(stack,[],'all screen sections must be closed');
+  const start=src.indexOf('function fanqieCatalog('),end=src.indexOf('function fanqieActivate(',start);
+  const screen={classList:{remove(name){assert.equal(name,'hidden');this.visible=true;}},scrollTop:120};
+  const fields={fanqieScreen:screen,fanqieSearch:{value:'old'},fanqieManualText:{value:'old'}};
+  let refreshes=0,rendered=0;
+  const context={fanqiePanel:null,fqEl:id=>fields[id],fanqieRenderList:()=>{rendered++;},fanqieStatus:()=>{},fanqieRefresh:()=>{refreshes++;}};
+  const open=vm.runInNewContext(src.slice(start,end)+'\nfanqieCatalog',context);
+  open({source:'ixdzs',epubChapters:[{id:'1'}]});
+  assert.equal(screen.classList.visible,true);
+  assert.equal(screen.scrollTop,0);
+  assert.equal(rendered,1);
+  assert.equal(refreshes,0);
+  open({source:'ixdzs',epubChapters:[]});
+  assert.equal(refreshes,1);
+});

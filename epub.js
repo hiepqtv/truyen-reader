@@ -434,7 +434,8 @@ async function fanqieRefresh(){
 }
 function fanqieCatalog(book,index=null,message=''){
   fanqiePanel={book,index,busy:false};
-  fqEl('fanqieScreen').classList.remove('hidden');fqEl('fanqieSearch').value='';fqEl('fanqieManualText').value='';
+  const screen=fqEl('fanqieScreen');screen.classList.remove('hidden');screen.scrollTop=0;
+  fqEl('fanqieSearch').value='';fqEl('fanqieManualText').value='';
   fanqieRenderList();fanqieStatus(message||'Chọn chương hoặc làm mới mục lục.');
   if(!book.epubChapters?.length)fanqieRefresh();
 }
