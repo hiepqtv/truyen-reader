@@ -1,3 +1,4 @@
+'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -5,32 +6,56 @@ const vm=require('node:vm');
 const src=fs.readFileSync('epub.js','utf8');
 const native=fs.readFileSync('ios/ReaderViewController.swift','utf8');
 const html=fs.readFileSync('index.html','utf8');
-test('Chinese source detection and per-book dictionary filtering',()=>{
-  const start=src.indexOf('function aiIsChinese('),end=src.indexOf('const aiDefaultTranslation=',start);
-  const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms})');
-  assert.equal(f.aiIsChinese('秦铮驾驶着机甲，秦铮驾驶着机甲，秦铮驾驶着机甲，秦铮驾驶着机甲。'),true);
+const workflow=fs.readFileSync('.github/workflows/build-safari-extension.yml','utf8');
+const start=src.indexOf('function aiIsChinese('),end=src.indexOf('let aiBook=null',start);
+const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor})');
+const data={index:0,chapter:'第1章 从矿星开始',body:'第1章 从矿星开始\n\n秦铮看着曦辉LY2-01机甲。\n\n“开始！”'};
+test('Chinese detection, glossary and chapter-sized request',()=>{
+  assert.equal(f.aiIsChinese(data.body),true);
   assert.equal(f.aiIsChinese('Tần Tranh đang điều khiển cơ giáp.'),false);
-  assert.equal(f.aiLocalBookTerms('秦铮=Tần Tranh\n曦族=Hi tộc\n曦辉=Hi Huy\n秦铮=Không đúng','秦铮看着曦族'), '秦铮 = Tần Tranh\n曦族 = Hi tộc');
   assert.equal(f.aiBookTerms(Array.from({length:844},(_,i)=>'名'+i+'=Tên '+i).join('\n')).length,844);
+  assert.equal(f.aiLocalBookTerms('秦铮=Tần Tranh\n曦辉=Hi Huy\n曦族=Hi tộc',data.body),'秦铮 = Tần Tranh\n曦辉 = Hi Huy');
+  const parts=f.aiBuildTranslationParts(data);
+  assert.equal(parts.length,1);assert.equal(parts[0].entries.length,3);
+  assert.equal(parts[0].entries[0].id,0);
+  assert.equal(parts[0].entries[1].text,'秦铮看着曦辉LY2-01机甲。');
 });
-test('Native key pool retains secure storage and respects rate limits',()=>{
-  assert.match(native,/personal-keys-v2/);
-  assert.match(native,/geminiMarkQuota/);
-  assert.match(native,/kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly/);
-  assert.match(native,/if invalidKey/);
-  assert.match(native,/maxOutputTokens": translating \? 16384/);
-  assert.match(html,/id="epubAIBookDictionary"/);
-  assert.match(html,/id="epubAIKeyList"/);
-  assert.match(src,/第\\s\*\\d\+\\s\*章/);
+test('Title and paragraph marker preservation; incomplete/corrupt output rejected',()=>{
+  const parts=f.aiBuildTranslationParts(data);
+  const output='[P0000] Chương 1: Từ khoáng tinh bắt đầu\n[P0001] Tần Tranh nhìn cỗ cơ giáp Hi Huy LY2-01.\n[P0002] “Bắt đầu!”\n[END]';
+  const decoded=f.aiDecodeTranslation(output,parts[0]);
+  const assembled=f.aiAssemble(parts,[decoded]);
+  assert.equal(assembled.title,'Chương 1: Từ khoáng tinh bắt đầu');
+  assert.equal(assembled.body,'Tần Tranh nhìn cỗ cơ giáp Hi Huy LY2-01.\n\n“Bắt đầu!”');
+  for(const broken of [output.replace('[END]',''),output.replace('[P0002]','[P0001]'),output.replace('LY2-01','LY201'),output.replace('Tần Tranh','秦铮'),output.replace('Chương 1:','Chương 2:')])assert.throws(()=>f.aiDecodeTranslation(broken,parts[0]));
 });
-
-test('Fast Chinese translation requests supported thinking levels without strict schema, and preserves validation',()=>{
-  assert.match(native,/if !quickTranslation \{ generation\["responseJsonSchema"\] = schema \}/);
-  assert.match(native,/generation\["thinkingConfig"\] = \["thinkingLevel": "MINIMAL"\]/);
-  assert.match(native,/generation\["thinkingConfig"\] = \["thinkingLevel": "LOW"\]/);
-  assert.match(src,/fastTranslation:job\.fastTranslation/);
-  assert.match(src,/aiDecodeStructuredBatch\(String\(d\.text\|\|''\),job\.parts\[index\],job\.nameMasks\[index\],job\.translating\)/);
-  assert.match(html,/id="epubAITranslationSpeed"/);
-  assert.match(html,/id="epubAIProbe"/);
-  assert.match(native,/"elapsedSeconds": Int\(Date\(\)\.timeIntervalSince\(requestedAt\)\)/);
+test('Unusually long chapters split safely and preserve IDs',()=>{
+  const p=f.aiBuildTranslationParts({...data,body:'秦铮'.repeat(8000)},3000,100);
+  assert.ok(p.length>1);
+  const entries=p.flatMap(x=>x.entries);
+  assert.equal(entries.map(x=>x.id).join(','),Array.from({length:entries.length},(_,i)=>i).join(','));
+  assert.equal(entries.filter(x=>!x.title).map(x=>x.text).join(''),'秦铮'.repeat(8000));
+});
+test('Template variables, local dictionary, previous context and marker output protocol',()=>{
+  const book={aiDictionary:'秦铮=Tần Tranh\n曦族=Hi tộc',aiPrompt:'Dùng hắn trong lời kể',aiMemory:'Tần Tranh là nhân vật chính'};
+  const prefs={translationSystem:'Dịch {source_language} sang {target_language}. {style_prompt}',translationStyle:'Tự nhiên',glossary:true};
+  const instructions=f.aiTranslationInstructions(book,data.body,prefs);
+  assert.match(instructions,/Tần Tranh/);assert.match(instructions,/Dùng hắn/);assert.match(instructions,/Tự nhiên/);assert.match(instructions,/\[END\]/);assert.doesNotMatch(instructions,/曦族/);assert.doesNotMatch(instructions,/\{source_language\}/);
+});
+test('Reader preserves original and saved title without invoking convert pipeline',()=>{
+  const a=src.indexOf('function chosenBody('),b=src.indexOf('async function originalChapter(',a);
+  const c=vm.runInNewContext(src.slice(a,b)+'\n({chosenBody,chosenTitle})');
+  const book={epubEdits:{0:{translated:true,body:'Đã dịch',title:'Chương 1'}}};
+  assert.equal(c.chosenBody(book,'原文',0),'Đã dịch');assert.equal(c.chosenTitle(book,data),'Chương 1');
+  book.aiReadOriginal=true;assert.equal(c.chosenBody(book,'原文',0),'原文');assert.equal(c.chosenTitle(book,data),data.chapter);
+  assert.doesNotMatch(html,/Biên tập EPUB|epubAIAnalyzeStyle|epubAIReference|epubAIReedit/);
+});
+test('Streaming, Keychain, quota stop, reader cancellation and one-chapter prefetch',()=>{
+  assert.match(native,/kSecClassGenericPassword/);assert.match(native,/kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly/);assert.match(native,/x-goog-api-key/);
+  assert.match(native,/streamGenerateContent\?alt=sse/);assert.match(native,/URLSession\.shared\.bytes\(for: request\)/);assert.match(native,/reason == "STOP"/);assert.match(native,/geminiMarkQuota/);assert.match(native,/if invalidKey/);
+  assert.match(native,/"thinkingLevel": "MINIMAL"/);assert.match(native,/"thinkingLevel": "LOW"/);
+  assert.match(src,/function aiSchedulePrefetch/);assert.match(src,/originalChapter\(book,index\+1\)/);assert.match(src,/aiJob\.prefetch=false/);
+  assert.match(src,/action:'translate'/);assert.match(src,/action:'cancel'/);assert.match(src,/epubAIWork/);
+  assert.match(html,/id="epubAIPrefetch"/);assert.match(workflow,/Hbook-Build\$\{GITHUB_RUN_NUMBER\}\.ipa/);
+  assert.match(workflow,/__HBOOK_BUILD__/);
 });

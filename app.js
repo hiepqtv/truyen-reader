@@ -31,7 +31,7 @@ function hbookBrightnessMessage(action,value){
 }
 function show(name){
   for(const x of ['library','form','reader'])$(x).classList.toggle('hidden',x!==name);
-  if(name!=='reader')$('epubToc').classList.add('hidden');
+  if(name!=='reader'){$('epubToc').classList.add('hidden');window.HbookEpub?.readerClosed?.();}
   hbookBrightnessMessage('readerVisibility',name==='reader');
 }
 window.hbookBrightnessSync=value=>{
@@ -98,6 +98,7 @@ window.hbookApplyWebCoverBase64=encoded=>{
   }catch(error){console.warn('Hbook cover import:',error)}
 };
 window.hbookAIGetActive=()=>active();
+window.hbookAIReaderVisible=()=>!$('reader').classList.contains('hidden');
 window.hbookAIGetPrefs=()=>settings.epubAI||{};
 window.hbookAISetPrefs=change=>{
   const current=settings.epubAI||{};
@@ -131,7 +132,7 @@ function epubTableOfContents(){
     const chapter=book.epubChapters[i];
     const button=document.createElement('button');
     button.type='button';
-    button.textContent=chapter.title||('Phần '+(i+1));
+    button.textContent=(!book.aiReadOriginal&&book.epubEdits?.[i]?.translated&&book.epubEdits[i].title)||chapter.title||('Phần '+(i+1));
     button.className='epub-toc-entry'+(i===book.epubIndex?' current':'');
     button.onclick=async()=>{
       $('epubToc').classList.add('hidden');
@@ -510,7 +511,7 @@ function saveDictionary(){
   // The saved page fraction is restored only after the iOS keyboard/viewport settles.
   setTimeout(()=>{if(!$('reader').classList.contains('hidden')){paginate();setPage(Math.round(fraction*(pages-1)))}} ,160);
 }
-function renderContent(){const b=active();if(!b)return;const host=$('readerText');host.replaceChildren();let chunks=replaceForDisplay(stripWebsiteFooter(b.body)).split(/\n\s*\n/).filter(Boolean);if(chunks.length===1)chunks=replaceForDisplay(stripWebsiteFooter(b.body)).split('\n').filter(Boolean);for(const t of chunks){const p=document.createElement('p');p.textContent=t.replace(/\n/g,' ');host.append(p)}}
+function renderContent(){const b=active();if(!b)return;const host=$('readerText');host.replaceChildren();const isTranslated=b.type==='epub'&&!b.aiReadOriginal&&b.epubEdits?.[b.epubIndex]?.translated;const display=isTranslated?b.body:replaceForDisplay(stripWebsiteFooter(b.body));let chunks=display.split(/\n\s*\n/).filter(Boolean);if(chunks.length===1)chunks=display.split('\n').filter(Boolean);for(const t of chunks){const p=document.createElement('p');p.textContent=t.replace(/\n/g,' ');host.append(p)}}
 function paginate(){if($('reader').classList.contains('hidden'))return;syncReaderViewport();renderContent();const area=$('readArea'),host=$('readerText');const areaW=area.getBoundingClientRect().width;const inset=areaW<=360?20:25;const innerW=Math.max(1,areaW-inset*2);const stride=innerW+inset*2;host.style.columnWidth=innerW+'px';host.style.columnGap=(inset*2)+'px';host.scrollLeft=0; // Nội dung nhiều cột được cuộn ngang theo từng trang.
 // scrollWidth is computed for all horizontally flowed columns in the fixed-height container.
 const fullWidth=host.scrollWidth;pages=Math.max(1,Math.ceil((fullWidth+1)/stride));setPage(Math.min(page,pages-1),false)}

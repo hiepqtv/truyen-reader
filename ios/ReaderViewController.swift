@@ -662,6 +662,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let key: String
     }
     private var geminiActiveTasks: [String: URLSessionDataTask] = [:]
+    private var geminiStreamTasks: [String: Task<Void, Never>] = [:]
     private var geminiActiveIDs = Set<String>()
     private let geminiService = "com.hiepqtv.vibook.gemini-api"
     private let geminiPoolAccount = "personal-keys-v2"
@@ -802,86 +803,76 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             let requestID = packet["requestId"] as? String ?? ""
             geminiActiveIDs.remove(requestID)
             geminiActiveTasks.removeValue(forKey: requestID)?.cancel()
-        case "edit":
+            geminiStreamTasks.removeValue(forKey: requestID)?.cancel()
+        case "translate":
             let requestID = packet["requestId"] as? String ?? ""
             guard !requestID.isEmpty, requestID.count < 100,
-                  let prompt = packet["prompt"] as? String, (100...160_000).contains(prompt.count),
+                  let prompt = packet["prompt"] as? String, (1...160_000).contains(prompt.count),
+                  let system = packet["system"] as? String, (1...160_000).contains(system.count),
                   let model = packet["model"] as? String,
                   model.range(of: "^gemini-[A-Za-z0-9._-]{1,80}$", options: .regularExpression) != nil else {
-                geminiRespond(["action": "edited", "requestId": requestID, "error": "Thông tin chương hoặc mô hình không hợp lệ."])
+                geminiRespond(["action": "translated", "requestId": requestID, "error": "Thông tin chương hoặc model không hợp lệ."])
                 return
             }
             let pool = geminiPool()
             guard let first = geminiSelected(pool) else {
-                geminiRespond(["action": "edited", "requestId": requestID, "error": "Chưa có Gemini API key."])
+                geminiRespond(["action": "translated", "requestId": requestID, "error": "Chưa có Gemini API key."])
                 return
             }
             guard geminiCooldown(first) <= Date().timeIntervalSince1970 else {
-                geminiRespond(["action": "edited", "requestId": requestID, "errorCode": 429,
-                               "error": "Dự án đang tạm dừng do hạn mức API. Chờ hết thời gian hoặc kiểm tra hạn mức trong AI Studio."])
+                geminiRespond(["action": "translated", "requestId": requestID, "errorCode": 429,
+                               "error": "Dự án đang tạm dừng do hạn mức API. Kiểm tra hạn mức trong AI Studio."])
                 return
             }
-            guard geminiActiveIDs.count < 4, !geminiActiveIDs.contains(requestID) else {
-                geminiRespond(["action": "edited", "requestId": requestID, "error": "Có quá nhiều yêu cầu Gemini cùng lúc."])
+            guard geminiActiveIDs.isEmpty else {
+                geminiRespond(["action": "translated", "requestId": requestID, "error": "Đang có yêu cầu dịch khác."])
                 return
             }
             geminiActiveIDs.insert(requestID)
-            let structured = packet["structured"] as? Bool ?? false
-            let translating = packet["translating"] as? Bool ?? false
-            let quickTranslation = translating && (packet["fastTranslation"] as? Bool ?? true)
             let requestedAt = Date()
-            let schema: [String: Any] = ["type": "object", "properties": [
-                "edits": ["type": "array", "items": ["type": "object",
-                    "properties": ["id": ["type": "integer"], "text": ["type": "string"]],
-                    "required": ["id", "text"]]]], "required": ["edits"]]
-            var generation: [String: Any] = ["temperature": 0.25, "maxOutputTokens": translating ? 16384 : 8192]
-            // Keep the paragraph-ID JSON contract, but avoid constrained schema
-            // decoding in fast mode. The reader still validates every paragraph ID.
-            if structured {
-                generation["responseMimeType"] = "application/json"
-                if !quickTranslation { generation["responseJsonSchema"] = schema }
-            }
-            if quickTranslation {
+            let fast = packet["fastTranslation"] as? Bool ?? true
+            var generation: [String: Any] = ["temperature": 0.25, "maxOutputTokens": 16384]
+            if fast {
                 let minimalModels = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.1-flash-lite"]
-                let lowModels = ["gemini-3.7-flash", "gemini-3.8-flash"]
+                let lowModels = ["gemini-3.7-flash", "gemini-3.8-flash", "gemini-3.1-pro-preview", "gemini-3-pro-preview"]
                 if minimalModels.contains(model) {
                     generation["thinkingConfig"] = ["thinkingLevel": "MINIMAL"]
                 } else if lowModels.contains(model) {
                     generation["thinkingConfig"] = ["thinkingLevel": "LOW"]
+                } else if ["gemini-2.5-flash", "gemini-2.5-flash-lite"].contains(model) {
+                    generation["thinkingConfig"] = ["thinkingBudget": 0]
                 }
             }
-            let body: [String: Any] = ["contents": [["role": "user", "parts": [["text": prompt]]]], "generationConfig": generation]
+            let body: [String: Any] = [
+                "systemInstruction": ["parts": [["text": system]]],
+                "contents": [["role": "user", "parts": [["text": prompt]]]],
+                "generationConfig": generation
+            ]
             guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else {
                 geminiActiveIDs.remove(requestID)
-                geminiRespond(["action": "edited", "requestId": requestID, "error": "Không tạo được yêu cầu API."])
+                geminiRespond(["action": "translated", "requestId": requestID, "error": "Không tạo được yêu cầu dịch."])
                 return
             }
             var attempted = Set<String>()
             func requestGemini(_ credential: GeminiCredential, _ overloadRetry: Bool) {
-                guard self.geminiActiveIDs.contains(requestID),
-                      let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else { return }
+                guard self.geminiActiveIDs.contains(requestID) else { return }
                 attempted.insert(credential.id)
-                var req = URLRequest(url: url)
-                req.httpMethod = "POST"
-                req.httpBody = bodyData
-                req.timeoutInterval = translating ? 100 : 45
-                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                req.setValue(credential.key, forHTTPHeaderField: "x-goog-api-key")
-                let task = URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
+                func handleResponse(_ data: Data?, _ response: URLResponse?, _ error: Error?) {
                     DispatchQueue.main.async { [weak self] in
                         guard let self = self, self.geminiActiveIDs.contains(requestID) else { return }
                         func finish(_ result: [String: Any]) {
                             self.geminiActiveTasks.removeValue(forKey: requestID)
+                            self.geminiStreamTasks.removeValue(forKey: requestID)
                             self.geminiActiveIDs.remove(requestID)
                             var payload = result
-                            payload["action"] = "edited"
+                            payload["action"] = "translated"
                             payload["requestId"] = requestID
                             self.geminiRespond(payload)
                         }
                         func fail(_ message: String, code: Int = 0) {
                             finish(["errorCode": code, "error": String(message.prefix(400))])
                         }
-                        if let error = error { fail("Kết nối Gemini thất bại: \(error.localizedDescription)"); return }
+                        if let error = error { fail("Kết nối Gemini: \(error.localizedDescription)"); return }
                         let http = response as? HTTPURLResponse
                         let status = http?.statusCode ?? 0
                         let json = data.flatMap { bytes -> [String: Any]? in
@@ -892,13 +883,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         let message = apiError["message"] as? String ?? ""
                         switch status {
                         case 429:
-                            // Do not rotate credentials to evade rate limits or spending caps.
-                            // Keys of the same declared project share the cooldown.
+                            // Respect project and billing limits; do not rotate keys to evade quota.
                             let lower = message.lowercased()
                             let billing = lower.contains("billing") || lower.contains("spend cap") || lower.contains("prepay") || lower.contains("payment")
-                            let headerDelay = Double(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60
                             let daily = lower.contains("per day") || lower.contains("daily") || lower.contains("requestsperday")
-                            var delay = max(60, headerDelay)
+                            var delay = max(60, Double(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60)
                             for detail in apiError["details"] as? [[String: Any]] ?? [] {
                                 if let value = detail["retryDelay"] as? String, let seconds = Double(value.replacingOccurrences(of: "s", with: "")) {
                                     delay = max(delay, seconds)
@@ -907,59 +896,120 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             if daily || billing { delay = max(delay, 3600) }
                             self.geminiMarkQuota(credential, seconds: delay, all: billing)
                             self.geminiKeyStatus()
-                            fail("API bị giới hạn (429). Đã tạm dừng dự án ít nhất \(Int(delay)) giây. Bản gốc và các phần đã dịch vẫn được giữ.", code: 429)
+                            fail("HTTP 429: dự án tạm dừng \(Int(delay)) giây. Kiểm tra hạn mức API.", code: 429)
                             return
                         case 503, 504:
                             if !overloadRetry {
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { requestGemini(credential, true) }
-                            } else { fail("Gemini tạm quá tải (HTTP \(status)). Hãy thử lại sau.", code: status) }
+                            } else { fail("Gemini tạm quá tải (HTTP \(status)).", code: status) }
                             return
                         case 401:
-                            break // Invalid credentials can use a configured backup key below.
+                            break
                         case 403:
-                            fail("Gemini từ chối quyền truy cập (403). Kiểm tra quyền API và dự án Google.", code: status)
+                            fail("Gemini từ chối quyền truy cập (403). Kiểm tra quyền API.", code: status)
                             return
                         default:
                             break
                         }
                         let invalidKey = status == 401 || (status == 400 && (message.lowercased().contains("api key") || String(describing: apiError["details"] ?? "").contains("API_KEY_INVALID")))
                         if invalidKey {
-                            // Authentication failover, not quota bypass.
                             if let next = pool.first(where: { !attempted.contains($0.id) && self.geminiCooldown($0) <= Date().timeIntervalSince1970 }) {
-                                requestGemini(next, false)
-                                return
+                                requestGemini(next, false); return
                             }
-                            fail("Không còn khóa Gemini hợp lệ. Kiểm tra danh sách API.", code: 401)
-                            return
+                            fail("Không còn khóa Gemini hợp lệ.", code: 401); return
                         }
                         guard (200...299).contains(status) else {
-                            fail("HTTP \(status): \(message.replacingOccurrences(of: credential.key, with: "••••"))", code: status)
-                            return
+                            fail("HTTP \(status): \(message.replacingOccurrences(of: credential.key, with: "••••"))", code: status); return
                         }
                         guard let candidate = (json["candidates"] as? [[String: Any]])?.first else {
-                            fail("Gemini không trả về nội dung."); return
+                            fail("Gemini không trả bản dịch."); return
                         }
                         let reason = candidate["finishReason"] as? String ?? ""
-                        guard reason.isEmpty || reason == "STOP" else {
-                            fail("Gemini chưa hoàn thành (\(reason)). Không lưu nội dung thiếu."); return
+                        guard reason == "STOP" else {
+                            fail("Bản dịch chưa hoàn thành (\(reason.isEmpty ? "mất kết nối" : reason)). Không lưu."); return
                         }
                         let content = candidate["content"] as? [String: Any] ?? [:]
                         let parts = content["parts"] as? [[String: Any]] ?? []
                         let result = parts.filter { ($0["thought"] as? Bool) != true }.compactMap { $0["text"] as? String }.joined()
-                        let minimum = structured ? 30 : 120
-                        guard result.count >= (translating && !structured ? 1 : minimum), result.count <= 200_000 else {
-                            fail("Nội dung trả về trống hoặc quá lớn."); return
+                        guard !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, result.count <= 200_000 else {
+                            fail("Bản dịch trống hoặc quá lớn."); return
                         }
                         let usage = json["usageMetadata"] as? [String: Any] ?? [:]
                         let tokens = usage["totalTokenCount"] as? Int ?? 0
                         let usageKey = "hbook.gemini.tokens." + credential.id
                         UserDefaults.standard.set(UserDefaults.standard.integer(forKey: usageKey) + max(0, tokens), forKey: usageKey)
                         UserDefaults.standard.set(credential.id, forKey: self.geminiSelectedPreference)
-                        finish(["modelUsed": model, "text": result, "structured": structured, "tokens": tokens, "keyLabel": credential.label, "elapsedSeconds": Int(Date().timeIntervalSince(requestedAt)), "thoughtTokens": usage["thoughtsTokenCount"] as? Int ?? 0])
+                        finish(["modelUsed": model, "text": result, "tokens": tokens,
+                                "keyLabel": credential.label, "elapsedSeconds": Int(Date().timeIntervalSince(requestedAt)),
+                                "thoughtTokens": usage["thoughtsTokenCount"] as? Int ?? 0])
                     }
                 }
-                self.geminiActiveTasks[requestID] = task
-                task.resume()
+                let endpoint = "https://generativelanguage.googleapis.com/v1beta/models/\(model)"
+                if #available(iOS 15.0, *) {
+                    guard let url = URL(string: endpoint + ":streamGenerateContent?alt=sse") else { return }
+                    var request = URLRequest(url: url)
+                    request.httpMethod = "POST"
+                    request.httpBody = bodyData
+                    request.timeoutInterval = 100
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    request.setValue(credential.key, forHTTPHeaderField: "x-goog-api-key")
+                    self.geminiStreamTasks[requestID] = Task { [weak self] in
+                        do {
+                            let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                            if !(200...299).contains(status) {
+                                var body = Data()
+                                for try await byte in bytes {
+                                    if body.count >= 65536 { break }
+                                    body.append(byte)
+                                }
+                                handleResponse(body, response, nil); return
+                            }
+                            var combined = "", reason = ""
+                            var usage: [String: Any] = [:]
+                            var lastPreview = Date.distantPast
+                            for try await line in bytes.lines {
+                                try Task.checkCancellation()
+                                guard line.hasPrefix("data:") else { continue }
+                                let raw = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                                guard raw != "[DONE]", let data = raw.data(using: .utf8),
+                                      let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
+                                if let meta = event["usageMetadata"] as? [String: Any] { usage = meta }
+                                if let candidate = (event["candidates"] as? [[String: Any]])?.first {
+                                    if let finished = candidate["finishReason"] as? String { reason = finished }
+                                    let content = candidate["content"] as? [String: Any] ?? [:]
+                                    let parts = content["parts"] as? [[String: Any]] ?? []
+                                    combined += parts.filter { ($0["thought"] as? Bool) != true }.compactMap { $0["text"] as? String }.joined()
+                                }
+                                if combined.count > 200_000 { throw URLError(.dataLengthExceedsMaximum) }
+                                if !combined.isEmpty && Date().timeIntervalSince(lastPreview) >= 0.6 {
+                                    lastPreview = Date()
+                                    self?.geminiRespond(["action": "translationProgress", "requestId": requestID,
+                                                         "received": combined.count, "preview": String(combined.prefix(16000))])
+                                }
+                            }
+                            let merged: [String: Any] = [
+                                "candidates": [["finishReason": reason, "content": ["parts": [["text": combined]]]]],
+                                "usageMetadata": usage
+                            ]
+                            handleResponse(try JSONSerialization.data(withJSONObject: merged), response, nil)
+                        } catch {
+                            handleResponse(nil, nil, error)
+                        }
+                    }
+                } else {
+                    guard let url = URL(string: endpoint + ":generateContent") else { return }
+                    var request = URLRequest(url: url)
+                    request.httpMethod = "POST"
+                    request.httpBody = bodyData
+                    request.timeoutInterval = 100
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.setValue(credential.key, forHTTPHeaderField: "x-goog-api-key")
+                    let task = URLSession.shared.dataTask(with: request, completionHandler: handleResponse)
+                    self.geminiActiveTasks[requestID] = task
+                    task.resume()
+                }
             }
             requestGemini(first, false)
         default: break

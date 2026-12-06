@@ -111,6 +111,7 @@ jobs:
           mkdir -p "$APP/VibookWeb"
           cp index.html app.js style.css manifest.webmanifest icon.png icon-512.png "$APP/VibookWeb/"
           cp epub.js "$APP/VibookWeb/"
+          HBOOK_HTML="$APP/VibookWeb/index.html" python3 -c 'import os, pathlib; p=pathlib.Path(os.environ["HBOOK_HTML"]); p.write_text(p.read_text().replace("__HBOOK_BUILD__", os.environ["GITHUB_RUN_NUMBER"]))'
           cp build/epub-deps/node_modules/jszip/dist/jszip.min.js "$APP/VibookWeb/"
           test -s "$APP/VibookWeb/index.html"
           test -s "$APP/VibookWeb/app.js"
@@ -139,10 +140,12 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLName string com.hiepqtv.vibook' "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes array' "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string vibook' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" "$APP/Info.plist"
+          find "$APP/PlugIns" -name Info.plist -maxdepth 2 -print0 | while IFS= read -r -d '' plist; do /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" "$plist"; done
           cp -R "$APP" build/ipa/Payload/
           cd build/ipa
-          zip -q -r -y Hbook-unsigned.ipa Payload
-          unzip -l Hbook-unsigned.ipa | grep '\.appex/'
+          zip -q -r -y "Hbook-Build${GITHUB_RUN_NUMBER}.ipa" Payload
+          unzip -l "Hbook-Build${GITHUB_RUN_NUMBER}.ipa" | grep '\.appex/'
       # GitHub Releases assets are not Actions artifacts and do not consume
       # the Actions artifact-storage quota. The repository remains private.
       - name: Publish private Hbook IPA release
@@ -150,9 +153,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test -s build/ipa/Hbook-unsigned.ipa
+          test -s "build/ipa/Hbook-Build${GITHUB_RUN_NUMBER}.ipa"
           TAG="hbook-build-${GITHUB_RUN_NUMBER}-attempt-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$TAG" build/ipa/Hbook-unsigned.ipa \
+          gh release create "$TAG" "build/ipa/Hbook-Build${GITHUB_RUN_NUMBER}.ipa" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "Hbook build ${GITHUB_RUN_NUMBER} (unsigned IPA)" \
