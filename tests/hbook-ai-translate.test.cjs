@@ -269,7 +269,24 @@ test('Generic quota messages do not become global billing suspensions',()=>{
   assert.doesNotMatch(native,/let scope = all \? "all"/);
   assert.match(native,/if status == 402 \{ return "payment" \}/);
   assert.match(native,/case 402, 429:/);
-  assert.match(native,/if \(groups\["all"\] \?\? 0\) > now \{ return "legacy" \}/);
+  assert.match(native,/if credential\.project\.isEmpty && \(groups\["all"\] \?\? 0\) > now \{ return "legacy" \}/);
   assert.match(native,/let scope = "project:" \+ credential\.project/);
   assert.match(native,/message\.replacingOccurrences\(of: credential\.key, with: "••••"\)/);
+});
+
+test('Unscoped legacy cooldown is advisory for named projects; scoped limits remain authoritative',()=>{
+  assert.match(native,/let scoped = groups\["project:" \+ credential\.project\] \?\? 0/);
+  assert.match(native,/return credential\.project\.isEmpty \? max\(groups\["all"\] \?\? 0, scoped\) : scoped/);
+  assert.match(native,/"legacyRetryAt": geminiQuotaGroups\(\)\["all"\] \?\? 0/);
+  assert.match(native,/guard geminiCooldown\(first\) <= Date\(\)\.timeIntervalSince1970/);
+  assert.match(native,/packet\["manual"\] as\? Bool != true/);
+  assert.match(src,/manual:force\|\|sample/);
+  assert.match(src,/manual:!!j\.manual/);
+  assert.match(src,/if\(aiRetryTime\(aiKeySnapshot\?\.legacyRetryAt\)\|\|!aiAutoEnabled\(\)/);
+  const start=native.indexOf('case 402, 429:'),end=native.indexOf('case 503, 504:',start);
+  assert.ok(start>=0&&end>start);
+  const quota=native.slice(start,end);
+  assert.match(quota,/geminiMarkQuota\(credential, seconds: delay, kind: kind\)/);
+  assert.doesNotMatch(quota,/requestGemini\(/);
+  assert.match(quota,/return/);
 });

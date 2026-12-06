@@ -724,7 +724,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
     private func geminiCooldown(_ credential: GeminiCredential) -> Double {
         let groups = geminiQuotaGroups()
-        return max(groups["all"] ?? 0, groups["project:" + credential.project] ?? 0)
+        let scoped = groups["project:" + credential.project] ?? 0
+        // Legacy "all" was written by a broad substring match on "billing".
+        // It is unscoped evidence, not a confirmed limit on every named project.
+        return credential.project.isEmpty ? max(groups["all"] ?? 0, scoped) : scoped
     }
     private let geminiQuotaReasonPreference = "hbook.gemini.quotaReasons"
     private func geminiMarkQuota(_ credential: GeminiCredential, seconds: Double, kind: String) {
@@ -755,9 +758,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private func geminiQuotaScope(_ credential: GeminiCredential) -> String {
         let groups = geminiQuotaGroups()
         let now = Date().timeIntervalSince1970
-        // Older builds stored a global cooldown without evidence of its scope.
-        // Preserve that deadline, but do not present it as a confirmed billing issue.
-        if (groups["all"] ?? 0) > now { return "legacy" }
+        // Keep unknown-project credentials conservatively paused. A named
+        // project must not be falsely classified by the old unscoped record.
+        if credential.project.isEmpty && (groups["all"] ?? 0) > now { return "legacy" }
         let scope = "project:" + credential.project
         if (groups[scope] ?? 0) > now {
             let reasons = UserDefaults.standard.dictionary(forKey: geminiQuotaReasonPreference) as? [String: String] ?? [:]
@@ -823,7 +826,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
              "tokens": UserDefaults.standard.integer(forKey: "hbook.gemini.tokens." + item.id)]
         }
         geminiRespond(["action": action, "ok": ok, "error": error, "hasKey": !pool.isEmpty,
-                       "keys": keys, "selectedId": geminiSelected(pool)?.id ?? ""])
+                       "keys": keys, "selectedId": geminiSelected(pool)?.id ?? "",
+                       "legacyRetryAt": geminiQuotaGroups()["all"] ?? 0])
     }
     private func handleGeminiEditor(_ packet: [String: Any]) {
         guard let action = packet["action"] as? String else { return }
@@ -942,6 +946,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 geminiKeyStatus()
                 return
             }
+            // During the legacy unscoped cooldown, do not start speculative
+            // generation automatically. A user may initiate a normal request
+            // for their selected, authorized project. Never chain quota retries.
+            if (geminiQuotaGroups()["all"] ?? 0) > Date().timeIntervalSince1970,
+               packet["manual"] as? Bool != true {
+                geminiRespond(["action": "translated", "requestId": requestID,
+                               "error": "Có trạng thái hạn mức chung từ bản cũ chưa rõ phạm vi. Chọn đúng dự án được phép sử dụng rồi bấm Dịch lại chương. Hbook không tự gửi yêu cầu trong thời gian này."])
+                return
+            }
             guard geminiActiveIDs.isEmpty else {
                 geminiRespond(["action": "translated", "requestId": requestID, "error": "Đang có yêu cầu dịch khác."])
                 return
@@ -988,7 +1001,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 guard self.geminiActiveIDs.contains(requestID) else { return }
                 attempted.insert(credential.id)
                 self.geminiRespond(["action": "translationState", "requestId": requestID,
-                                    "stage": useFull ? "Đã khởi tạo yêu cầu · chờ bản dịch hoàn chỉnh" : "Đã khởi tạo yêu cầu · chờ HTTP"])
+                                    "stage": credential.label + " · " + (useFull ? "Chờ bản dịch hoàn chỉnh" : "Chờ HTTP")])
                 func handleResponse(_ data: Data?, _ response: URLResponse?, _ error: Error?) {
                     DispatchQueue.main.async { [weak self] in
                         guard let self = self, self.geminiActiveIDs.contains(requestID) else { return }

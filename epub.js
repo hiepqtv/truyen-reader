@@ -923,7 +923,8 @@ function aiRenderKeyPool(d){
   edit.disabled=!selected;aiEl('epubAIUpdateProject').disabled=!selected;
   const time=aiRetryTime(selected?.retryAt),unknown=d.keys.filter(k=>!k.project).length;
   aiEl('epubAIProjectStatus').textContent=selected?(selected.project?'Project: '+selected.project:'Chưa khai báo Google Project ID.')+(time?' · '+aiQuotaLabel(selected)+' đến '+time:' · '+aiQuotaLabel(selected)):'Chưa chọn khóa.';
-  aiEl('epubAIKeyInfo').textContent=d.keys.length+' khóa trong Keychain · '+unknown+' khóa chưa khai báo dự án. Token là số ghi nhận tại Hbook, không phải hạn mức Google.';
+  const legacy=aiRetryTime(d.legacyRetryAt);
+  aiEl('epubAIKeyInfo').textContent=d.keys.length+' khóa trong Keychain · '+unknown+' khóa chưa khai báo dự án. Token là số ghi nhận tại Hbook, không phải hạn mức Google.'+(legacy?' Trạng thái chung cũ đến '+legacy+' chưa rõ phạm vi; dự án đã khai báo chỉ áp dụng thời hạn riêng. Trong thời gian này chỉ dịch khi anh chủ động yêu cầu.':'');
 }
 function aiSetBusy(){
   aiEl('epubAICancel').disabled=!aiJob;
@@ -972,7 +973,7 @@ function aiSendPart(){
   aiEl('epubAIMetrics').textContent=(transport==='full'?'Nhận một lần':'Streaming')+' · nguyên tác '+(j.repair?j.repair.group.source:j.parts[j.partNo].source).length+' ký tự · yêu cầu '+(system.length+prompt.length)+' ký tự';
   if(!j.prefetch&&j.sample)aiEl('epubAIPreview').value='';
   aiProgress();
-  if(!aiPost({action:'translate',requestId:j.requestId,system,prompt,model:j.model,fastTranslation:j.sample||j.prefs.translationSpeed!=='quality',structured:!!j.structuredRetry||!!j.repair,transport,sample:!!j.sample}))aiJobError('Không gửi được yêu cầu Gemini.');
+  if(!aiPost({action:'translate',requestId:j.requestId,system,prompt,model:j.model,fastTranslation:j.sample||j.prefs.translationSpeed!=='quality',structured:!!j.structuredRetry||!!j.repair,transport,sample:!!j.sample,manual:!!j.manual}))aiJobError('Không gửi được yêu cầu Gemini.');
 }
 function aiStart(book,data,{prefetch=false,force=false,sample=false}={}){
   if(!book||!data||!aiIsChinese(data.body))return false;
@@ -988,7 +989,7 @@ function aiStart(book,data,{prefetch=false,force=false,sample=false}={}){
   const signature=aiFingerprint(JSON.stringify({source:source.body,title:data.chapter,model,prefs:{system:prefs.translationSystem,style:prefs.translationStyle,speed:prefs.translationSpeed,glossary:aiGlossaryEnabled(book,prefs)},custom:book.aiPrompt,dict:book.aiDictionary,memory:book.aiMemory,version:9}));
   const work=book.epubAIWork;
   const results=!sample&&!force&&work?.index===data.index&&work.signature===signature&&Array.isArray(work.results)&&work.results.length===parts.length?work.results.slice():Array(parts.length).fill(null);
-  aiJob={book,index:data.index,data,parts,results,signature,partNo:0,model,prefs,prefetch,sample,started:Date.now(),received:0,requestId:'',structuredRetry:false,repair:null,metrics:{calls:0,tokens:0,thoughts:0}};
+  aiJob={book,index:data.index,data,parts,results,signature,partNo:0,model,prefs,prefetch,sample,manual:force||sample,started:Date.now(),received:0,requestId:'',structuredRetry:false,repair:null,metrics:{calls:0,tokens:0,thoughts:0}};
   aiEl('epubAIMetrics').textContent='Đang chờ thống kê lượt dịch mới.';
   aiSetBusy();aiTicker=setInterval(aiProgress,1000);aiSendPart();return true;
 }
@@ -1012,7 +1013,7 @@ function aiComplete(){
   if(active)aiSchedulePrefetch(b,j.index);
 }
 async function aiSchedulePrefetch(book,index){
-  if(!aiAutoEnabled()||aiPrefs().prefetch===false||aiJob||!aiHasKey||aiBlock||!aiVisible()||book.aiReadOriginal)return;
+  if(aiRetryTime(aiKeySnapshot?.legacyRetryAt)||!aiAutoEnabled()||aiPrefs().prefetch===false||aiJob||!aiHasKey||aiBlock||!aiVisible()||book.aiReadOriginal)return;
   const epoch=++aiPrefetchEpoch;
   if(index+1>=book.epubChapters.length)return;
   try{
@@ -1073,7 +1074,7 @@ function aiReceive(encoded){
   if(d.error){const retry=aiRetryTime(d.retryAt);aiJobError(d.error+(retry?' Thử lại sau '+retry+'.':'')+' · '+j.received+' ký tự · '+(j.stage||'chưa có phản hồi'),Number(d.errorCode||0));return;}
   j.received=String(d.text||'').length;
   j.metrics.calls++;j.metrics.tokens+=Number(d.tokens||0);j.metrics.thoughts+=Number(d.thoughtTokens||0);
-  aiEl('epubAIMetrics').textContent=(d.modelUsed||j.model)+' · '+j.metrics.calls+' phản hồi · '+j.metrics.tokens+' token · suy luận '+j.metrics.thoughts+' · '+(d.thinkingMode||'mặc định')+' · '+(d.transport==='full'?'Nhận một lần':'Streaming')+' · lượt cuối '+(d.elapsedSeconds??'?')+'s';
+  aiEl('epubAIMetrics').textContent=(d.modelUsed||j.model)+' · '+j.metrics.calls+' phản hồi · '+j.metrics.tokens+' token · suy luận '+j.metrics.thoughts+' · '+(d.thinkingMode||'mặc định')+' · '+(d.transport==='full'?'Nhận một lần':'Streaming')+(d.keyLabel?' · '+d.keyLabel:'')+' · lượt cuối '+(d.elapsedSeconds??'?')+'s';
   try{
     const group=j.parts[j.partNo];
     if(j.repair){
