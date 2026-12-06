@@ -23,11 +23,15 @@ test('Chinese detection, glossary and chapter-sized request',()=>{
 test('Title and paragraph marker preservation; incomplete/corrupt output rejected',()=>{
   const parts=f.aiBuildTranslationParts(data);
   const output='[P0000] Chương 1: Từ khoáng tinh bắt đầu\n[P0001] Tần Tranh nhìn cỗ cơ giáp Hi Huy LY2-01.\n[P0002] “Bắt đầu!”\n[END]';
-  const decoded=f.aiDecodeTranslation(output,parts[0]);
+  const decoded=f.aiDecodeTranslation(output,parts[0],'STOP');
+  const withoutEnd=output.replace('\n[END]','');
+  assert.equal(f.aiAssemble(parts,[f.aiDecodeTranslation(withoutEnd,parts[0],'STOP')]).body,f.aiAssemble(parts,[decoded]).body);
+  assert.throws(()=>f.aiDecodeTranslation(withoutEnd,parts[0],'MAX_TOKENS'));
+  assert.throws(()=>f.aiDecodeTranslation(withoutEnd,parts[0],undefined));
   const assembled=f.aiAssemble(parts,[decoded]);
   assert.equal(assembled.title,'Chương 1: Từ khoáng tinh bắt đầu');
   assert.equal(assembled.body,'Tần Tranh nhìn cỗ cơ giáp Hi Huy LY2-01.\n\n“Bắt đầu!”');
-  for(const broken of [output.replace('[END]',''),output.replace('[P0002]','[P0001]'),output.replace('LY2-01','LY201'),output.replace('Tần Tranh','秦铮'),output.replace('Chương 1:','Chương 2:')])assert.throws(()=>f.aiDecodeTranslation(broken,parts[0]));
+  for(const broken of [output.replace('[P0002] “Bắt đầu!”\n',''),output+'\nThừa',output.replace('[P0002]','[P0001]'),output.replace('LY2-01','LY201'),output.replace('Tần Tranh','秦铮'),output.replace('Chương 1:','Chương 2:')])assert.throws(()=>f.aiDecodeTranslation(broken,parts[0],'STOP'));
 });
 test('Unusually long chapters split safely and preserve IDs',()=>{
   const p=f.aiBuildTranslationParts({...data,body:'秦铮'.repeat(8000)},3000,100);
@@ -58,4 +62,18 @@ test('Streaming, Keychain, quota stop, reader cancellation and one-chapter prefe
   assert.match(src,/action:'translate'/);assert.match(src,/action:'cancel'/);assert.match(src,/epubAIWork/);
   assert.match(html,/id="epubAIPrefetch"/);assert.match(workflow,/Hbook-Build\$\{GITHUB_RUN_NUMBER\}\.ipa/);
   assert.match(workflow,/__HBOOK_BUILD__/);
+});
+
+test('Structured fallback validates IDs and content without END',()=>{
+  const parts=f.aiBuildTranslationParts(data);
+  const translations=[{id:0,text:'Chương 1: Từ khoáng tinh bắt đầu'},{id:1,text:'Tần Tranh nhìn cỗ cơ giáp Hi Huy LY2-01.'},{id:2,text:'“Bắt đầu!”'}];
+  const out=f.aiAssemble(parts,[f.aiDecodeTranslation(JSON.stringify({translations}),parts[0],'STOP',true)]);
+  assert.match(out.body,/LY2-01/);
+  assert.throws(()=>f.aiDecodeTranslation(JSON.stringify({translations:translations.slice(0,2)}),parts[0],'STOP',true));
+  assert.throws(()=>f.aiDecodeTranslation(JSON.stringify({translations}),parts[0],'MAX_TOKENS',true));
+  const system=f.aiTranslationInstructions({},data.body,{},true);
+  assert.match(system,/"translations"/);assert.doesNotMatch(system,/Không dùng JSON/);
+  assert.match(src,/!j\.structuredRetry\)\{j\.structuredRetry=true/);
+  assert.match(native,/generation\["responseJsonSchema"\]/);
+  assert.match(native,/"finishReason": reason/);
 });

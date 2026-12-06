@@ -832,6 +832,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             let requestedAt = Date()
             let fast = packet["fastTranslation"] as? Bool ?? true
             var generation: [String: Any] = ["temperature": 0.25, "maxOutputTokens": 16384]
+            if packet["structured"] as? Bool == true {
+                generation["responseMimeType"] = "application/json"
+                generation["responseJsonSchema"] = ["type": "object", "properties": [
+                    "translations": ["type": "array", "items": ["type": "object",
+                        "properties": ["id": ["type": "integer"], "text": ["type": "string"]],
+                        "required": ["id", "text"]]]], "required": ["translations"]]
+            }
             if fast {
                 let minimalModels = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.1-flash-lite"]
                 let lowModels = ["gemini-3.7-flash", "gemini-3.8-flash", "gemini-3.1-pro-preview", "gemini-3-pro-preview"]
@@ -939,7 +946,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         let usageKey = "hbook.gemini.tokens." + credential.id
                         UserDefaults.standard.set(UserDefaults.standard.integer(forKey: usageKey) + max(0, tokens), forKey: usageKey)
                         UserDefaults.standard.set(credential.id, forKey: self.geminiSelectedPreference)
-                        finish(["modelUsed": model, "text": result, "tokens": tokens,
+                        finish(["modelUsed": model, "text": result, "tokens": tokens, "finishReason": reason,
                                 "keyLabel": credential.label, "elapsedSeconds": Int(Date().timeIntervalSince(requestedAt)),
                                 "thoughtTokens": usage["thoughtsTokenCount"] as? Int ?? 0])
                     }
