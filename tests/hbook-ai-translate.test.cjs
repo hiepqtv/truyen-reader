@@ -88,7 +88,7 @@ test('All editable translation settings have clear and replace-paste controls',(
   assert.match(native,/case "pasteText":/);
   assert.match(native,/UIPasteboard\.general\.string/);
   assert.match(src,/d\.action==='pasteText'/);
-  assert.match(src,/aiStopPaste\(\);aiSaveBookConfig\(\)/);
+  assert.match(src,/aiStopPaste\(\);aiFlushConfig\(\)/);
   const a=src.indexOf('const aiTextFields='),b=src.indexOf('let aiPastePending=',a);
   const v=vm.runInNewContext(src.slice(a,b)+'\naiValidateReplacement',{aiBookTerms:f.aiBookTerms});
   assert.equal(v('epubAIBookPrompt','Yêu cầu mới'),'Yêu cầu mới');
@@ -98,4 +98,29 @@ test('All editable translation settings have clear and replace-paste controls',(
   assert.throws(()=>v('epubAIBookPrompt','   '));
   assert.throws(()=>v('epubAIStylePrompt','a'.repeat(20001)));
   assert.throws(()=>v('epubAIKey','secret'));
+});
+
+test('Global prompts restore after app.js and persist independently from the selected book',()=>{
+  assert.match(src,/if\(typeof window\.hbookAIGetPrefs!=='function'\)document\.addEventListener\('DOMContentLoaded',setupAi/);
+  assert.match(src,/aiBook=book;aiLoadBookConfig\(book\);aiLoadSharedConfig\(\)/);
+  assert.match(src,/window\.addEventListener\('pagehide',aiFlushConfig\)/);
+  const a=src.indexOf('let aiConfigTimer=null'),b=src.indexOf('function aiRenderKeyPool(',a);
+  let prefs={translationSystem:'Hệ thống đã lưu',translationStyle:'Phong cách đã lưu',glossary:true},writes=0;
+  const fields=Object.fromEntries(['epubAIScreen','epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary','epubAIBookMemory','epubAIUseGlossary','epubAIDictionaryStatus','epubAIConfigBook'].map(id=>[id,{value:'',checked:true,textContent:'',classList:{contains:()=>false}}]));
+  const ctx={aiEl:id=>fields[id],aiPrefs:()=>prefs,aiDefaultTranslation:'Mặc định',aiBook:null,aiStopPaste:()=>{},aiTextFields:{},aiFieldFeedback:()=>{},aiBookTerms:f.aiBookTerms,aiGlossaryEnabled:(book)=>(book.aiGlossaryEnabled??prefs.glossary)!==false,window:{hbookAISetPrefs:change=>{prefs={...prefs,...change}},hbookAISaveBooks:()=>{writes++}}};
+  const c=vm.runInNewContext(src.slice(a,b)+'\n({aiLoadSharedConfig,aiLoadBookConfig,aiFlushConfig})',ctx);
+  const first={id:'a',type:'epub',title:'Cơ Giáp',aiPrompt:'Dùng hắn',aiDictionary:'秦铮=Tần Tranh',aiMemory:'Quan hệ A',aiGlossaryEnabled:true};
+  const second={id:'b',type:'epub',title:'Truyện B',aiGlossaryEnabled:true};
+  ctx.aiBook=first;c.aiLoadSharedConfig();c.aiLoadBookConfig(first);
+  assert.equal(fields.epubAIStylePrompt.value,'Phong cách đã lưu');
+  fields.epubAIStylePrompt.value='Văn phong mới';fields.epubAIUseGlossary.checked=false;c.aiFlushConfig();
+  assert.equal(prefs.translationStyle,'Văn phong mới');assert.equal(first.aiGlossaryEnabled,false);
+  ctx.aiBook=second;c.aiLoadBookConfig(second);c.aiLoadSharedConfig();
+  assert.equal(fields.epubAIStylePrompt.value,'Văn phong mới');
+  assert.equal(fields.epubAIBookDictionary.value,'');assert.equal(fields.epubAIBookPrompt.value,'');assert.equal(fields.epubAIBookMemory.value,'');assert.equal(fields.epubAIUseGlossary.checked,true);
+  fields.epubAIBookPrompt.value='Yêu cầu B';c.aiFlushConfig();
+  assert.equal(second.aiPrompt,'Yêu cầu B');assert.equal(first.aiPrompt,'Dùng hắn');
+  ctx.aiBook=first;c.aiLoadBookConfig(first);
+  assert.equal(fields.epubAIBookDictionary.value,'秦铮=Tần Tranh');assert.equal(fields.epubAIUseGlossary.checked,false);
+  assert.ok(writes>=2);
 });
