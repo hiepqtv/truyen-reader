@@ -877,7 +877,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         } ?? [:]
                         let apiError = json["error"] as? [String: Any] ?? [:]
                         let message = apiError["message"] as? String ?? ""
-                        if status == 429 {
+                        switch status {
+                        case 429:
                             // Do not rotate credentials to evade rate limits or spending caps.
                             // Keys of the same declared project share the cooldown.
                             let lower = message.lowercased()
@@ -895,12 +896,18 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             self.geminiKeyStatus()
                             fail("API bị giới hạn (429). Đã tạm dừng dự án ít nhất \(Int(delay)) giây. Bản gốc và các phần đã dịch vẫn được giữ.", code: 429)
                             return
-                        }
-                        if status == 503 || status == 504 {
+                        case 503, 504:
                             if !overloadRetry {
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { requestGemini(credential, true) }
                             } else { fail("Gemini tạm quá tải (HTTP \(status)). Hãy thử lại sau.", code: status) }
                             return
+                        case 401:
+                            break // Invalid credentials can use a configured backup key below.
+                        case 403:
+                            fail("Gemini từ chối quyền truy cập (403). Kiểm tra quyền API và dự án Google.", code: status)
+                            return
+                        default:
+                            break
                         }
                         let invalidKey = status == 401 || (status == 400 && (message.lowercased().contains("api key") || String(describing: apiError["details"] ?? "").contains("API_KEY_INVALID")))
                         if invalidKey {
@@ -926,7 +933,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         let content = candidate["content"] as? [String: Any] ?? [:]
                         let parts = content["parts"] as? [[String: Any]] ?? []
                         let result = parts.filter { ($0["thought"] as? Bool) != true }.compactMap { $0["text"] as? String }.joined()
-                        guard result.count >= (structured ? 20 : 1), result.count <= 200_000 else {
+                        let minimum = structured ? 30 : 120
+                        guard result.count >= (translating && !structured ? 1 : minimum), result.count <= 200_000 else {
                             fail("Nội dung trả về trống hoặc quá lớn."); return
                         }
                         let usage = json["usageMetadata"] as? [String: Any] ?? [:]
