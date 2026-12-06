@@ -107,7 +107,8 @@ window.hbookAISetPrefs=change=>{
 };
 window.hbookAIGetGlossary=()=>dictionary?.enabled&&Array.isArray(dictionary.rules)?dictionary.rules:[];
 window.hbookAICloseReaderMenu=()=>{$('readerMenu').classList.add('hidden');};
-function hbookEpubNotice(err){alert('EPUB: '+(err?.message||String(err)));}
+function hbookEpubNotice(err){alert('Hbook: '+(err?.message||String(err)));}
+window.hbookFanqieUpdated=()=>{save();if(!$('library').classList.contains('hidden'))renderBooks();};
 window.hbookAddEpub=(book,openAfter=true)=>{
   books.unshift(book);
   save();
@@ -116,6 +117,7 @@ window.hbookAddEpub=(book,openAfter=true)=>{
 };
 window.hbookRenderEpub=(book,atEnd,restorePosition)=>{
   activeId=book.id;
+  $('epubTocBtn').classList.remove('hidden');
   show('reader');
   $('readerCaption').textContent=book.chapter||book.title;
   save();
@@ -127,6 +129,7 @@ window.hbookRenderEpub=(book,atEnd,restorePosition)=>{
 };
 function epubTableOfContents(){
   const book=active();if(book?.type!=='epub')return;
+  if(book.source==='fanqie'){HbookEpub.fanqieCatalog(book);return;}
   const host=$('epubTocList');host.replaceChildren();
   for(let i=0;i<book.epubChapters.length;i++){
     const chapter=book.epubChapters[i];
@@ -174,7 +177,7 @@ function renderBooks(){
     cover.style.setProperty('--cover-a',colors[0]);cover.style.setProperty('--cover-b',colors[1]);cover.style.setProperty('--cover-text',colors[2]);
     const coverArt=document.createElement('span');coverArt.className='cover-glyph';coverArt.textContent='✦';
     const coverName=document.createElement('span');coverName.className='cover-name';coverName.textContent=bookDisplayTitle(b);
-    const coverTag=document.createElement('span');coverTag.className='cover-tag';coverTag.textContent='TRUYỆN READER';
+    const coverTag=document.createElement('span');coverTag.className='cover-tag';coverTag.textContent=b.source==='fanqie'?'FANQIE':'TRUYỆN READER';
     cover.append(coverArt,coverName,coverTag);
     const coverURL=safeCoverData(b.coverData)||validCoverUrl(b.coverUrl);
     if(coverURL){
@@ -196,7 +199,7 @@ function renderBooks(){
     info.append(title,sub);
     const actions=document.createElement('div');actions.className='book-actions';
     const webBtn=document.createElement('button');webBtn.className='web-read-btn';webBtn.textContent='↗';webBtn.title='Mở trên website';webBtn.setAttribute('aria-label','Mở '+bookDisplayTitle(b)+' trên website');
-    webBtn.disabled=!b.url || b.type==='epub';webBtn.onclick=e=>{e.stopPropagation();openOriginal(b.url)};
+    webBtn.disabled=!b.url || (b.type==='epub'&&b.source!=='fanqie');webBtn.onclick=e=>{e.stopPropagation();openOriginal(b.url)};
     const deleteBtn=document.createElement('button');
     deleteBtn.type='button';
     deleteBtn.className='book-delete-btn';
@@ -230,6 +233,7 @@ function sourceProfile(link){
     const u=new URL(link);
     if(u.protocol!=='https:'||u.username||u.password)return null;
     const seg=u.pathname.split('/').filter(Boolean);
+    if(['fanqienovel.com','www.fanqienovel.com'].includes(u.hostname)&&!u.port&&seg.length===2&&seg[0]==='page'&&/^\d{10,30}$/.test(seg[1]))return {source:'fanqie',id:seg[1],host:'fanqienovel.com',root:'https://fanqienovel.com/page/'+seg[1],chapter:false};
     if(['webtruyendich.com','www.webtruyendich.com'].includes(u.hostname)
         &&seg[0]==='truyen'&&seg[1]){
       return {source:'webtruyendich',id:seg[1],host:u.hostname,
@@ -254,9 +258,15 @@ function novelNameFromURL(link){
 }
 function persistForm(){
   const url=$('urlInput').value.trim();
+  const profile=sourceProfile(url);
+  if(profile?.source==='fanqie'){
+    let b=books.find(x=>x.source==='fanqie'&&x.fanqieId===profile.id);
+    if(!b){b={id:crypto.randomUUID?.()||('fq-'+Date.now()),type:'epub',source:'fanqie',fanqieId:profile.id,url:profile.root,title:'Fanqie · '+profile.id,chapter:'',body:'',position:0,epubIndex:0,epubChapters:[],fanqieOriginals:{},aiGlossaryEnabled:true};books.unshift(b);}
+    save();renderBooks();show('library');HbookEpub.fanqieCatalog(b);return;
+  }
   const slug=novelSlugFromURL(url);
   if(!slug){
-    alert('Dán link truyện hoặc chương từ Web Truyện Dịch hoặc TruyenDichAI.');
+    alert('Dán link Fanqie dạng https://fanqienovel.com/page/BookID hoặc liên kết nguồn cũ.');
     return;
   }
   let b=books.find(x=>x.id===formId && x.type!=='epub');
@@ -276,7 +286,7 @@ function persistForm(){
   if(sameCachedChapter)openBook(b.id);
   else openOriginal(url);
 }
-function openOriginal(url){if(!url){alert('Truyện này chưa có URL.');return}window.open(url,'_blank','noopener,noreferrer')}
+function openOriginal(url){if(!url){alert('Truyện này chưa có URL.');return}if(window.HbookEpub?.isFanqieURL(url)){HbookEpub.fanqieOpenWebsite(url);return;}window.open(url,'_blank','noopener,noreferrer')}
 
 function importFromClipboardText(value){
   // Local app only: accept a raw encoded import token, never navigate to GitHub Pages.
@@ -665,7 +675,7 @@ $('dictionaryAdd').onclick=()=>dictionaryRow();
 $('dictionarySave').onclick=saveDictionary;
 $('dictionaryCancel').onclick=closeDictionary;
 $('readerBack').onclick=()=>{menu(false);renderBooks();show('library')};$('menuLibrary').onclick=()=>{menu(false);renderBooks();show('library')};$('readerEdit').onclick=()=>menu($('readerMenu').classList.contains('hidden'));// Both side touch areas always advance a page. Only a rightward swipe goes back.
-$('touchLeft').onclick=next;$('touchRight').onclick=next;$('touchCenter').onclick=()=>menu($('readerMenu').classList.contains('hidden'));$('closeMenu').onclick=()=>menu(false);$('chapterProgress').oninput=e=>setPage(Number(e.target.value)-1);$('fontSize').oninput=reflow;$('lineHeight').oninput=reflow;$('brightnessLevel').oninput=updateBrightness;document.querySelectorAll('.theme-choice').forEach(btn=>btn.addEventListener('click',()=>{settings.theme=btn.dataset.theme;settings.light=settings.theme==='paper';saveSettings();setAppearance()}));$('personalFontBtn').onclick=()=>$('personalFontFile').click();$('personalFontFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>4000000||!file.name.toLowerCase().endsWith('.ttf')){alert('Chỉ chọn tệp Bookerly.ttf (tối đa 4MB), không chọn tệp ZIP.');return}try{await savePersonalFont(file);settings.font='Bookerly';saveSettings();setAppearance();alert('Đã nạp font Bookerly trên thiết bị này. Font không được tải lên GitHub.')}catch(err){alert('Không lưu được font: '+err.message)}finally{e.target.value=''}};$('fontBtn').onclick=()=>{const opts=['Bookerly','Literata','Iowan','Georgia','System'];settings.font=opts[(opts.indexOf(settings.font)+1)%opts.length];saveSettings();setAppearance();requestAnimationFrame(paginate)};$('sourceBtn').onclick=()=>openOriginal(active()?.url);$('editBtn').onclick=()=>{menu(false);edit(activeId)};
+$('touchLeft').onclick=next;$('touchRight').onclick=next;$('touchCenter').onclick=()=>menu($('readerMenu').classList.contains('hidden'));$('closeMenu').onclick=()=>menu(false);$('chapterProgress').oninput=e=>setPage(Number(e.target.value)-1);$('fontSize').oninput=reflow;$('lineHeight').oninput=reflow;$('brightnessLevel').oninput=updateBrightness;document.querySelectorAll('.theme-choice').forEach(btn=>btn.addEventListener('click',()=>{settings.theme=btn.dataset.theme;settings.light=settings.theme==='paper';saveSettings();setAppearance()}));$('personalFontBtn').onclick=()=>$('personalFontFile').click();$('personalFontFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>4000000||!file.name.toLowerCase().endsWith('.ttf')){alert('Chỉ chọn tệp Bookerly.ttf (tối đa 4MB), không chọn tệp ZIP.');return}try{await savePersonalFont(file);settings.font='Bookerly';saveSettings();setAppearance();alert('Đã nạp font Bookerly trên thiết bị này. Font không được tải lên GitHub.')}catch(err){alert('Không lưu được font: '+err.message)}finally{e.target.value=''}};$('fontBtn').onclick=()=>{const opts=['Bookerly','Literata','Iowan','Georgia','System'];settings.font=opts[(opts.indexOf(settings.font)+1)%opts.length];saveSettings();setAppearance();requestAnimationFrame(paginate)};$('sourceBtn').onclick=()=>{const b=active();openOriginal(b?.source==='fanqie'?(b.epubChapters?.[b.epubIndex]?.path||b.url):b?.url);};$('editBtn').onclick=()=>{menu(false);edit(activeId)};
 // Compact iPhone local time in place of the redundant ellipsis icon.
 function updateHeaderClock(){
   const el=$('readerEdit');if(!el)return;

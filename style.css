@@ -600,3 +600,5 @@ body.white .reader-progress-control{background:rgba(0,0,0,.06)}
 #epubAIScreen .ai-text-actions button[data-ai-clear]{color:#e8b6af;border-color:#7b514c}
 #epubAIScreen .ai-field-feedback{margin:5px 0 0;color:#b8dbaf;font-size:12px;line-height:1.4}
 #epubAIScreen .ai-field-feedback[data-error="1"]{color:#ffd0c9}
+
+#fanqieScreen{z-index:100}#fanqieScreen h2{font-size:19px;line-height:1.4}#fanqieStatus{white-space:pre-wrap;color:#ebd19a;background:#292721;padding:10px;border-radius:8px}#fanqieSelected{border:1px solid #575049;border-radius:10px;padding:12px;margin:10px 0}#fanqieUseManual{color:#e8cc90;min-height:44px;padding:8px}

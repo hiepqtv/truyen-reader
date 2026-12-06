@@ -341,6 +341,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         readerScripts.add(self, name: "vibookStorage")
         readerScripts.add(self, name: "hbookEpub")
         readerScripts.add(self, name: "hbookGemini")
+        readerScripts.add(self, name: "hbookFanqie")
         readerScripts.addUserScript(WKUserScript(source: snapshotScript(),
                                                injectionTime: .atDocumentStart,
                                                forMainFrameOnly: true))
@@ -1045,7 +1046,56 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
     }
 
+    // Ordinary public HTML, no private API, font decoding or access bypass.
+    private func fanqiePublicURL(_ input: String) -> URL? {
+        guard let url = URL(string: input), url.scheme == "https",
+              url.host == "fanqienovel.com", url.user == nil, url.password == nil,
+              url.port == nil, url.query == nil, url.fragment == nil,
+              url.path.range(of: "^/(page|reader)/[0-9]{10,30}$", options: .regularExpression) != nil else { return nil }
+        return url
+    }
+    private func fanqieReply(_ payload: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        let encoded = data.base64EncodedString()
+        DispatchQueue.main.async { [weak self] in
+            self?.reader?.evaluateJavaScript("window.HbookEpub?.receiveFanqie('\(encoded)')", completionHandler: nil)
+        }
+    }
+    private func handleFanqie(_ packet: [String: Any]) {
+        guard let action = packet["action"] as? String, let link = packet["url"] as? String,
+              let url = fanqiePublicURL(link) else { return }
+        if action == "open" {
+            UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            return
+        }
+        guard action == "fetch", let id = packet["requestId"] as? String, !id.isEmpty, id.count < 100 else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 25
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            guard let self = self else { return }
+            func fail(_ message: String) { self.fanqieReply(["requestId": id, "error": message]) }
+            if error != nil { fail("Không kết nối được Fanqie. Hãy thử lại hoặc mở trang gốc."); return }
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let final = http.url, self.fanqiePublicURL(final.absoluteString) == url else {
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                fail("Fanqie không trả trang công khai (HTTP \(status))."); return
+            }
+            guard let data = data, data.count <= 5_000_000,
+                  let html = String(data: data, encoding: .utf8), !html.isEmpty else {
+                fail("Không nhận được HTML Unicode hợp lệ."); return
+            }
+            self.fanqieReply(["requestId": id, "html": html])
+        }.resume()
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "hbookFanqie" {
+            guard message.webView === reader, message.frameInfo.isMainFrame, let payload = message.body as? [String: Any] else { return }
+            handleFanqie(payload)
+            return
+        }
         if message.name == "hbookGemini" {
             guard message.webView === reader, message.frameInfo.isMainFrame,
                   let payload = message.body as? [String: Any] else { return }

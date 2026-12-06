@@ -146,3 +146,23 @@ test('Repair only failed paragraphs and preserve validated translations',()=>{
   assert.match(src,/j\.metrics\.calls\+\+/);
   assert.match(native,/"thinkingMode": thinkingMode/);
 });
+
+test('Fanqie public-source adapter preserves IDs and refuses encoded chapter text',()=>{
+  const first=src.indexOf('function fanqieURL('),last=src.indexOf('const fanqieRequests=',first);
+  const a=vm.runInNewContext(src.slice(first,last)+'\n({fanqieURL,fanqiePlainText,fanqieParseCatalog,fanqieParseChapter,fanqieMergeCatalog})',{aiIsChinese:f.aiIsChinese});
+  assert.equal(a.fanqieURL('https://fanqienovel.com/page/7488955435421010968','page').id,'7488955435421010968');
+  assert.equal(a.fanqieURL('https://evil.test/page/7488955435421010968'),null);
+  assert.equal(a.fanqieURL('http://fanqienovel.com/page/7488955435421010968'),null);
+  const clean='陈野看着远方，缓缓走向车队。'.repeat(20);
+  assert.equal(a.fanqiePlainText(clean),clean);
+  assert.throws(()=>a.fanqiePlainText(clean+'\uE001'),/font riêng/);
+  assert.throws(()=>a.fanqiePlainText(clean+'请下载番茄小说APP继续阅读'));
+  const make=(id,title)=>({getAttribute:()=>'/reader/'+id,textContent:title});
+  const anchors=[make('7488958465990197784','第1章 车队第一铁律'),make('7488958465990197784','第1章 重复'),make('7488958465990197785','第2章 自行车变三轮车')];
+  const cat=a.fanqieParseCatalog({querySelector:k=>k==='h1'?{textContent:'序列公路求生'}:null,querySelectorAll:()=>anchors});
+  assert.equal(cat.chapters.length,2);assert.equal(cat.title,'序列公路求生');
+  assert.equal(a.fanqieMergeCatalog({epubChapters:[cat.chapters[0]]},cat.chapters)[0].id,cat.chapters[0].id);
+  assert.equal(a.fanqieParseChapter({querySelector:()=>({querySelectorAll:()=>[{textContent:clean}]})},'第1章'),clean);
+  assert.match(native,/message.name == "hbookFanqie"/);
+  assert.match(html,/id="fanqieScreen"/);
+});
