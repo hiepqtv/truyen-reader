@@ -236,3 +236,23 @@ test('Short translation probe isolates prompts and uses non-streaming generation
   assert.match(native,/"stage": "HTTP/);
   assert.match(html,/id="epubAITransport"/);
 });
+
+test('Project metadata edits preserve provider cooldown and credentials, and display unknown quota honestly',()=>{
+  assert.match(native,/case "updateProject":/);
+  assert.match(native,/let inherited = groups\["project:" \+ old\.project\]/);
+  assert.match(native,/groups\[target\] = max\(groups\[target\] \?\? 0, inherited\)/);
+  assert.match(native,/GeminiCredential\(id: old\.id, label: old\.label, project: project, key: old\.key\)/);
+  assert.match(native,/groups\[scope\] = max/);
+  assert.match(native,/credential\.project\.isEmpty \? "unknown" : "project"/);
+  assert.match(html,/id="epubAIUpdateProject"/);
+  assert.match(html,/id="epubAIExistingProject"/);
+  const a=src.indexOf('function aiRetryTime('),b=src.indexOf('function aiRenderKeyPool(',a);
+  const h=vm.runInNewContext(src.slice(a,b)+'\n({aiRetryTime,aiQuotaLabel})');
+  const retryAt=Date.now()/1000+600;
+  assert.equal(h.aiQuotaLabel({retryAt,quotaScope:'unknown'}),'Chưa rõ hạn mức · chờ');
+  assert.equal(h.aiQuotaLabel({retryAt,quotaScope:'project',project:'my-project'}),'Tạm dừng dự án');
+  assert.equal(h.aiQuotaLabel({retryAt:0,project:''}),'Chưa khai báo dự án');
+  assert.equal(h.aiQuotaLabel({retryAt:0,project:'my-project'}),'Chưa bị Hbook tạm dừng');
+  assert.ok(h.aiRetryTime(retryAt));
+  assert.equal(h.aiRetryTime(0),'');
+});

@@ -889,18 +889,38 @@ function aiCloseConfig(){
   aiEl('epubAIScreen').classList.add('hidden');
   aiBook=null;
 }
+let aiKeySnapshot=null;
+function aiRetryTime(value){
+  const n=Number(value||0);
+  if(!Number.isFinite(n)||n<=Date.now()/1000)return '';
+  return new Date(n*1000).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit',year:'numeric'});
+}
+function aiQuotaLabel(key){
+  if(aiRetryTime(key.retryAt)){
+    if(key.quotaScope==='unknown')return 'Chưa rõ hạn mức · chờ';
+    if(key.quotaScope==='billing')return 'Tạm dừng thanh toán';
+    return 'Tạm dừng dự án';
+  }
+  return key.project?'Chưa bị Hbook tạm dừng':'Chưa khai báo dự án';
+}
 function aiRenderKeyPool(d){
   const select=aiEl('epubAIKeyList');if(!select||!Array.isArray(d.keys))return;
+  const edit=aiEl('epubAIExistingProject'),changed=aiKeySnapshot?.selectedId!==d.selectedId||d.action==='updatedProject';
+  aiKeySnapshot=d;
   select.textContent='';
   if(!d.keys.length){const o=document.createElement('option');o.value='';o.textContent='Chưa có khóa';select.appendChild(o);}
   for(const key of d.keys){
     const o=document.createElement('option');o.value=key.id;
-    const waiting=Number(key.retryAt||0)>Date.now()/1000;
-    o.textContent=key.label+' '+key.masked+' · '+(waiting?'Tạm dừng':'Khả dụng')+' · '+(key.tokens||0)+' token';
+    o.textContent=key.label+' '+key.masked+' · '+aiQuotaLabel(key)+' · '+(key.tokens||0)+' token đã ghi nhận';
     select.appendChild(o);
   }
   select.value=d.selectedId||'';
-  aiEl('epubAIKeyInfo').textContent=d.keys.length+' API key trong Keychain. HTTP 429 tạm dừng theo hạn mức dự án; không tự lặp yêu cầu.';
+  const selected=d.keys.find(k=>k.id===d.selectedId);
+  if(changed)edit.value=selected?.project||'';
+  edit.disabled=!selected;aiEl('epubAIUpdateProject').disabled=!selected;
+  const time=aiRetryTime(selected?.retryAt),unknown=d.keys.filter(k=>!k.project).length;
+  aiEl('epubAIProjectStatus').textContent=selected?(selected.project?'Project: '+selected.project:'Chưa khai báo Google Project ID.')+(time?' · '+aiQuotaLabel(selected)+' đến '+time:' · '+aiQuotaLabel(selected)):'Chưa chọn khóa.';
+  aiEl('epubAIKeyInfo').textContent=d.keys.length+' khóa trong Keychain · '+unknown+' khóa chưa khai báo dự án. Token là số ghi nhận tại Hbook, không phải hạn mức Google.';
 }
 function aiSetBusy(){
   aiEl('epubAICancel').disabled=!aiJob;
@@ -1021,9 +1041,9 @@ function aiBeginPending(){
 function aiReceive(encoded){
   let d;try{d=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))));}catch{return;}
   if(d.action==='pasteText'){aiReceivePaste(d);return;}
-  if(['keyStatus','savedKey','deletedKey'].includes(d.action)){
+  if(['keyStatus','savedKey','deletedKey','updatedProject'].includes(d.action)){
     aiRenderKeyPool(d);aiHasKey=!!d.hasKey;
-    if(d.action!=='keyStatus'){aiBlock='';aiEl('epubAIKey').value='';aiStatus(d.ok?'Đã cập nhật danh sách khóa.':d.error||'Không cập nhật được khóa.');}
+    if(d.action!=='keyStatus'){if(d.ok&&d.action!=='updatedProject')aiBlock='';if(d.action==='savedKey'&&d.ok)aiEl('epubAIKey').value='';aiStatus(d.ok?(d.action==='updatedProject'?'Đã cập nhật Project ID. Giữ thời hạn tạm dừng hiện có.':'Đã cập nhật danh sách khóa.'):d.error||'Không cập nhật được khóa.');}
     if(!aiHasKey){aiPending=null;if(aiJob)aiCancel(false);}
     else aiBeginPending();return;
   }
@@ -1047,7 +1067,7 @@ function aiReceive(encoded){
     return;
   }
   if(d.action!=='translated')return;
-  if(d.error){aiJobError(d.error+' · '+j.received+' ký tự · '+(j.stage||'chưa có phản hồi'),Number(d.errorCode||0));return;}
+  if(d.error){const retry=aiRetryTime(d.retryAt);aiJobError(d.error+(retry?' Thử lại sau '+retry+'.':'')+' · '+j.received+' ký tự · '+(j.stage||'chưa có phản hồi'),Number(d.errorCode||0));return;}
   j.received=String(d.text||'').length;
   j.metrics.calls++;j.metrics.tokens+=Number(d.tokens||0);j.metrics.thoughts+=Number(d.thoughtTokens||0);
   aiEl('epubAIMetrics').textContent=(d.modelUsed||j.model)+' · '+j.metrics.calls+' phản hồi · '+j.metrics.tokens+' token · suy luận '+j.metrics.thoughts+' · '+(d.thinkingMode||'mặc định')+' · '+(d.transport==='full'?'Nhận một lần':'Streaming')+' · lượt cuối '+(d.elapsedSeconds??'?')+'s';
@@ -1118,6 +1138,8 @@ function setupAi(){
   aiEl('epubAIPrefetch').onchange=()=>{window.hbookAISetPrefs?.({prefetch:aiEl('epubAIPrefetch').checked});if(!aiEl('epubAIPrefetch').checked&&aiJob?.prefetch)aiCancel(false);else if(aiEl('epubAIPrefetch').checked){const b=aiActive();if(b?.epubEdits?.[b.epubIndex]?.translated)aiSchedulePrefetch(b,b.epubIndex);}};
   aiEl('epubAIDictionaryFile').onchange=async e=>{const file=e.target.files?.[0],book=aiBook;if(!file||!book)return;try{if(file.size>500000)throw Error('Tệp lớn hơn 500 KB.');const value=await file.text();if(aiBook!==book||!aiConfigVisible())return;if(!aiBookTerms(value).length)throw Error('Không tìm thấy mục Trung=Việt.');aiEl('epubAIBookDictionary').value=value;aiSaveBookConfig();}catch(error){aiStatus(error.message);}finally{e.target.value='';}};
   aiEl('epubAIKeyList').onchange=()=>{aiBlock='';aiPost({action:'selectKey',id:aiEl('epubAIKeyList').value});};
+  aiEl('epubAIUpdateProject').onclick=()=>{const id=aiEl('epubAIKeyList').value,project=aiEl('epubAIExistingProject').value.trim();if(!id||!project){aiStatus('Chọn khóa và nhập Project ID thật.');return;}aiPost({action:'updateProject',id,project});};
+  aiEl('epubAIRefreshKeys').onclick=()=>aiPost({action:'keyStatus'});
   aiEl('epubAISaveKey').onclick=()=>{const key=aiEl('epubAIKey').value.trim();if(key.length<15){aiStatus('Nhập API key hợp lệ.');return;}aiPost({action:'saveKey',key,label:aiEl('epubAIKeyLabel').value.trim(),project:aiEl('epubAIProject').value.trim()});};
   aiEl('epubAIDeleteKey').onclick=()=>{const id=aiEl('epubAIKeyList').value;if(id&&confirm('Xóa khóa đang chọn?'))aiPost({action:'deleteKey',id});};
   aiEl('epubAITest').onclick=()=>{aiEl('epubAITest').disabled=true;aiStatus('Kiểm tra kết nối...');if(!aiPost({action:'test',requestId:'probe-'+Date.now()}))aiEl('epubAITest').disabled=false;};

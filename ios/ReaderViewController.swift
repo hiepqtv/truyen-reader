@@ -719,14 +719,61 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let id = UserDefaults.standard.string(forKey: geminiSelectedPreference)
         return pool.first(where: { $0.id == id }) ?? pool.first
     }
+    private func geminiQuotaGroups() -> [String: Double] {
+        UserDefaults.standard.dictionary(forKey: geminiQuotaPreference) as? [String: Double] ?? [:]
+    }
     private func geminiCooldown(_ credential: GeminiCredential) -> Double {
-        let groups = UserDefaults.standard.dictionary(forKey: geminiQuotaPreference) as? [String: Double] ?? [:]
+        let groups = geminiQuotaGroups()
         return max(groups["all"] ?? 0, groups["project:" + credential.project] ?? 0)
     }
     private func geminiMarkQuota(_ credential: GeminiCredential, seconds: Double, all: Bool) {
-        var groups = UserDefaults.standard.dictionary(forKey: geminiQuotaPreference) as? [String: Double] ?? [:]
-        groups[all ? "all" : "project:" + credential.project] = Date().timeIntervalSince1970 + seconds
+        var groups = geminiQuotaGroups()
+        let scope = all ? "all" : "project:" + credential.project
+        groups[scope] = max(groups[scope] ?? 0, Date().timeIntervalSince1970 + seconds)
         UserDefaults.standard.set(groups, forKey: geminiQuotaPreference)
+    }
+    private func geminiQuotaScope(_ credential: GeminiCredential) -> String {
+        let groups = geminiQuotaGroups()
+        let now = Date().timeIntervalSince1970
+        if (groups["all"] ?? 0) > now { return "billing" }
+        if (groups["project:" + credential.project] ?? 0) > now {
+            return credential.project.isEmpty ? "unknown" : "project"
+        }
+        return credential.project.isEmpty ? "unverified" : "ready"
+    }
+    private func geminiUpdateProject(_ id: String, project input: String) {
+        var pool = geminiPool()
+        let project = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // Google project ID or project number, not an arbitrary label.
+        guard project.range(of: "^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{6,30})$", options: .regularExpression) != nil,
+              let index = pool.firstIndex(where: { $0.id == id }) else {
+            geminiKeyStatus("updatedProject", ok: false, error: "Nhập Google Project ID hoặc Project Number thật trong AI Studio.")
+            return
+        }
+        guard geminiActiveIDs.isEmpty else {
+            geminiKeyStatus("updatedProject", ok: false, error: "Hãy dừng lượt dịch trước khi sửa Project ID.")
+            return
+        }
+        let old = pool[index]
+        if old.project == project {
+            geminiKeyStatus("updatedProject")
+            return
+        }
+        // An old shared cooldown cannot be attributed to a specific unknown key.
+        // Keep it until it expires: editing metadata never resets a provider limit.
+        var groups = geminiQuotaGroups()
+        let inherited = groups["project:" + old.project] ?? 0
+        if inherited > Date().timeIntervalSince1970 {
+            let target = "project:" + project
+            groups[target] = max(groups[target] ?? 0, inherited)
+        }
+        pool[index] = GeminiCredential(id: old.id, label: old.label, project: project, key: old.key)
+        guard geminiSavePool(pool) else {
+            geminiKeyStatus("updatedProject", ok: false, error: "Không cập nhật được Keychain.")
+            return
+        }
+        UserDefaults.standard.set(groups, forKey: geminiQuotaPreference)
+        geminiKeyStatus("updatedProject")
     }
     private func geminiRespond(_ payload: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
@@ -740,7 +787,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let keys: [[String: Any]] = pool.map { item in
             ["id": item.id, "label": item.label, "project": item.project,
              "masked": "••••" + String(item.key.suffix(4)),
-             "retryAt": geminiCooldown(item),
+             "retryAt": geminiCooldown(item), "quotaScope": geminiQuotaScope(item),
              "tokens": UserDefaults.standard.integer(forKey: "hbook.gemini.tokens." + item.id)]
         }
         geminiRespond(["action": action, "ok": ok, "error": error, "hasKey": !pool.isEmpty,
@@ -780,12 +827,18 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 return
             }
             let rawLabel = (packet["label"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let project = String((packet["project"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
+            let project = String((packet["project"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased().prefix(100))
+            guard project.isEmpty || project.range(of: "^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{6,30})$", options: .regularExpression) != nil else {
+                geminiKeyStatus("savedKey", ok: false, error: "Project ID không hợp lệ. Sao chép ID hoặc số dự án từ AI Studio.")
+                return
+            }
             let item = GeminiCredential(id: UUID().uuidString, label: rawLabel.isEmpty ? "API \(pool.count + 1)" : String(rawLabel.prefix(60)), project: project, key: key)
             pool.append(item)
             let ok = geminiSavePool(pool)
             if ok { UserDefaults.standard.set(item.id, forKey: geminiSelectedPreference) }
             geminiKeyStatus("savedKey", ok: ok, error: ok ? "" : "Không lưu được khóa vào Keychain.")
+        case "updateProject":
+            geminiUpdateProject(packet["id"] as? String ?? "", project: packet["project"] as? String ?? "")
         case "selectKey":
             let id = packet["id"] as? String ?? ""
             guard geminiPool().contains(where: { $0.id == id }) else { return }
@@ -848,8 +901,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 return
             }
             guard geminiCooldown(first) <= Date().timeIntervalSince1970 else {
+                let until = geminiCooldown(first)
+                let scope = geminiQuotaScope(first)
+                let message = scope == "unknown" ? "Chưa xác định dự án của khóa; đang giữ thời hạn tạm dừng chung cũ." : scope == "billing" ? "Hạn mức thanh toán đang tạm dừng." : "Dự án đang tạm dừng theo hạn mức."
                 geminiRespond(["action": "translated", "requestId": requestID, "errorCode": 429,
-                               "error": "Dự án đang tạm dừng do hạn mức API. Kiểm tra hạn mức trong AI Studio."])
+                               "retryAt": until, "quotaScope": scope,
+                               "error": message])
+                geminiKeyStatus()
                 return
             }
             guard geminiActiveIDs.isEmpty else {
@@ -940,7 +998,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             if daily || billing { delay = max(delay, 3600) }
                             self.geminiMarkQuota(credential, seconds: delay, all: billing)
                             self.geminiKeyStatus()
-                            fail("HTTP 429: dự án tạm dừng \(Int(delay)) giây. Kiểm tra hạn mức API.", code: 429)
+                            let scope = self.geminiQuotaScope(credential)
+                            finish(["errorCode": 429, "retryAt": self.geminiCooldown(credential), "quotaScope": scope,
+                                    "error": "HTTP 429: " + (scope == "unknown" ? "Chưa xác định Project ID; giữ thời hạn tạm dừng chung." : scope == "billing" ? "Hạn mức thanh toán tạm dừng." : "Dự án tạm dừng.")])
                             return
                         case 503, 504:
                             if !overloadRetry {
