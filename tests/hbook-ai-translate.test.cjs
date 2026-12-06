@@ -290,3 +290,30 @@ test('Unscoped legacy cooldown is advisory for named projects; scoped limits rem
   assert.doesNotMatch(quota,/requestGemini\(/);
   assert.match(quota,/return/);
 });
+
+
+test('Temporary app switches keep the current request and silent cancellation clears stale progress',()=>{
+  const a=src.indexOf('function aiCancel('),b=src.indexOf('function aiProgress(',a);
+  const h=vm.runInNewContext(
+    "let aiJob={requestId:'tr-current'},aiPending=null,aiPrefetchEpoch=0,aiTicker=null; const document={hidden:false}; const log=[]; const aiPost=p=>log.push(p); const aiSetBusy=()=>log.push('buttons'); const aiStatus=s=>log.push(s); const aiBanner=s=>log.push(s); const aiFlushConfig=()=>log.push('flush'); const aiProgress=()=>log.push('progress');\n"
+    +src.slice(a,b)
+    +"\n({document,log,aiHandleVisibility,aiCancel,job:()=>aiJob,epoch:()=>aiPrefetchEpoch})");
+  h.document.hidden=true;
+  h.aiHandleVisibility();
+  assert.equal(h.job().requestId,'tr-current');
+  assert.equal(h.epoch(),1);
+  assert.equal(h.log.some(x=>x?.action==='cancel'),false);
+  h.document.hidden=false;
+  h.aiHandleVisibility();
+  assert.equal(h.job().requestId,'tr-current');
+  assert.ok(h.job().resumeGraceUntil>Date.now());
+  assert.ok(h.log.includes('progress'));
+  assert.equal(h.log.some(x=>x?.action==='cancel'),false);
+  h.aiCancel(false);
+  assert.equal(h.job(),null);
+  assert.ok(h.log.some(x=>x?.action==='cancel'&&x.requestId==='tr-current'));
+  assert.ok(h.log.some(x=>typeof x==='string'&&x.startsWith('Đã dừng;')));
+  assert.match(src,/addEventListener\('visibilitychange',aiHandleVisibility\)/);
+  assert.match(src,/!document\.hidden&&Date\.now\(\)>=\(j\.resumeGraceUntil\|\|0\)/);
+  assert.match(src,/if\(document\.hidden\|\|epoch!==aiPrefetchEpoch/);
+});
