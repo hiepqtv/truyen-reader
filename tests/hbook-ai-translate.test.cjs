@@ -71,7 +71,7 @@ test('Structured fallback validates IDs and content without END',()=>{
   assert.match(out.body,/LY2-01/);
   assert.throws(()=>f.aiDecodeTranslation(JSON.stringify({translations:translations.slice(0,2)}),parts[0],'STOP',true));
   assert.throws(()=>f.aiDecodeTranslation(JSON.stringify({translations}),parts[0],'MAX_TOKENS',true));
-  const system=f.aiTranslationInstructions({},data.body,{},true);
+  const system=f.aiTranslationInstructions({},data.body,{translationSystem:'Dịch truyện Trung sang Việt.'},true);
   assert.match(system,/"translations"/);assert.doesNotMatch(system,/Không dùng JSON/);
   assert.match(src,/!j\.structuredRetry\)\{j\.structuredRetry=true/);
   assert.match(native,/generation\["responseJsonSchema"\]/);
