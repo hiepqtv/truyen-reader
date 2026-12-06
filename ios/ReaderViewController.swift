@@ -838,8 +838,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             let requestID = packet["requestId"] as? String ?? ""
             let field = packet["field"] as? String ?? ""
             let limits = ["epubAISystemPrompt": 30000, "epubAIStylePrompt": 20000,
-                          "epubAIBookPrompt": 30000, "epubAIBookDictionary": 500000,
-                          "epubAIBookMemory": 15000]
+                          "epubAIBookPrompt": 30000, "epubAIBookDictionary": 500000]
             guard !requestID.isEmpty, requestID.count < 100, let maxLength = limits[field] else { return }
             guard let value = UIPasteboard.general.string, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 geminiRespond(["action": "pasteText", "requestId": requestID, "field": field,
