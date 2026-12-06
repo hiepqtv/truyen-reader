@@ -828,14 +828,27 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             geminiActiveIDs.insert(requestID)
             let structured = packet["structured"] as? Bool ?? false
             let translating = packet["translating"] as? Bool ?? false
+            let quickTranslation = translating && (packet["fastTranslation"] as? Bool ?? true)
+            let requestedAt = Date()
             let schema: [String: Any] = ["type": "object", "properties": [
                 "edits": ["type": "array", "items": ["type": "object",
                     "properties": ["id": ["type": "integer"], "text": ["type": "string"]],
                     "required": ["id", "text"]]]], "required": ["edits"]]
             var generation: [String: Any] = ["temperature": 0.25, "maxOutputTokens": translating ? 16384 : 8192]
+            // Keep the paragraph-ID JSON contract, but avoid constrained schema
+            // decoding in fast mode. The reader still validates every paragraph ID.
             if structured {
                 generation["responseMimeType"] = "application/json"
-                generation["responseJsonSchema"] = schema
+                if !quickTranslation { generation["responseJsonSchema"] = schema }
+            }
+            if quickTranslation {
+                let minimalModels = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.1-flash-lite"]
+                let lowModels = ["gemini-3.7-flash", "gemini-3.8-flash"]
+                if minimalModels.contains(model) {
+                    generation["thinkingConfig"] = ["thinkingLevel": "MINIMAL"]
+                } else if lowModels.contains(model) {
+                    generation["thinkingConfig"] = ["thinkingLevel": "LOW"]
+                }
             }
             let body: [String: Any] = ["contents": [["role": "user", "parts": [["text": prompt]]]], "generationConfig": generation]
             guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else {
@@ -942,7 +955,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         let usageKey = "hbook.gemini.tokens." + credential.id
                         UserDefaults.standard.set(UserDefaults.standard.integer(forKey: usageKey) + max(0, tokens), forKey: usageKey)
                         UserDefaults.standard.set(credential.id, forKey: self.geminiSelectedPreference)
-                        finish(["modelUsed": model, "text": result, "structured": structured, "tokens": tokens, "keyLabel": credential.label])
+                        finish(["modelUsed": model, "text": result, "structured": structured, "tokens": tokens, "keyLabel": credential.label, "elapsedSeconds": Int(Date().timeIntervalSince(requestedAt)), "thoughtTokens": usage["thoughtsTokenCount"] as? Int ?? 0])
                     }
                 }
                 self.geminiActiveTasks[requestID] = task

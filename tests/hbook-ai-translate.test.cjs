@@ -23,3 +23,14 @@ test('Native key pool retains secure storage and respects rate limits',()=>{
   assert.match(html,/id="epubAIKeyList"/);
   assert.match(src,/第\\s\*\\d\+\\s\*章/);
 });
+
+test('Fast Chinese translation requests supported thinking levels without strict schema, and preserves validation',()=>{
+  assert.match(native,/if !quickTranslation \{ generation\["responseJsonSchema"\] = schema \}/);
+  assert.match(native,/generation\["thinkingConfig"\] = \["thinkingLevel": "MINIMAL"\]/);
+  assert.match(native,/generation\["thinkingConfig"\] = \["thinkingLevel": "LOW"\]/);
+  assert.match(src,/fastTranslation:job\.fastTranslation/);
+  assert.match(src,/aiDecodeStructuredBatch\(String\(d\.text\|\|''\),job\.parts\[index\],job\.nameMasks\[index\],job\.translating\)/);
+  assert.match(html,/id="epubAITranslationSpeed"/);
+  assert.match(html,/id="epubAIProbe"/);
+  assert.match(native,/"elapsedSeconds": Int\(Date\(\)\.timeIntervalSince\(requestedAt\)\)/);
+});

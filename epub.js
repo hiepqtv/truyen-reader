@@ -687,7 +687,7 @@ function aiAutoSaveResult(value){
 
 function aiFinish(){
   aiBusy=false;aiChunkJob=null;aiAutoJob=false;
-  aiEl('epubAIRun').disabled=false;aiEl('epubAITrial').disabled=false;
+  aiEl('epubAIRun').disabled=false;aiEl('epubAITrial').disabled=false;aiEl('epubAIProbe').disabled=false;
   aiEl('epubAICancel').classList.add('hidden');
   if(aiTicker!==null){clearInterval(aiTicker);aiTicker=null;}
 }
@@ -802,7 +802,7 @@ function aiLaunchChunks(){
       JSON.stringify(payload)
     ].filter(Boolean).join('\n\n');
     job.pending.set(requestId,index);
-    if(!aiPost({action:'edit',requestId,model:job.model,prompt,structured:true,translating:job.translating})){
+    if(!aiPost({action:'edit',requestId,model:job.model,prompt,structured:true,translating:job.translating,fastTranslation:job.fastTranslation})){
       aiCancel();aiStatus('Không kết nối được Gemini trên iPhone.');return;
     }
   }
@@ -840,31 +840,33 @@ function aiRun(shortTest=false,auto=false){
   const terms=(Array.isArray(rules)?rules:[]).slice(0,200).filter(r=>r?.from&&r?.to)
     .map(r=>String(r.from).slice(0,120)+' -> '+String(r.to).slice(0,120)).join('\n');
   const translating=aiIsChinese(aiOriginal);
-  const instructions=translating?aiTranslationInstructions(aiBook,aiOriginal):(aiEl('epubAIPrompt').value||aiDefaultPrompt);
+  const fastTranslation=aiEl('epubAITranslationSpeed').value!=='quality';
+  const sampleSource=shortTest&&translating?aiOriginal.slice(0,250):aiOriginal;
+  const instructions=translating?aiTranslationInstructions(aiBook,sampleSource):(aiEl('epubAIPrompt').value||aiDefaultPrompt);
   const model=aiEl('epubAIModel').value;
   aiBusy=true;aiAutoJob=auto;aiShortTest=shortTest;aiPreviewIsSample=true;
   aiRequest='r'+Date.now()+Math.random().toString(36).slice(2,6);aiStartedAt=Date.now();
-  aiEl('epubAIRun').disabled=true;aiEl('epubAITrial').disabled=true;aiEl('epubAICancel').classList.remove('hidden');
+  aiEl('epubAIRun').disabled=true;aiEl('epubAITrial').disabled=true;aiEl('epubAIProbe').disabled=true;aiEl('epubAICancel').classList.remove('hidden');
   aiTicker=setInterval(aiTick,1000);
   if(shortTest){
-    const prompt=translating?[instructions,'Chỉ dịch đoạn tiếng Trung sau sang tiếng Việt, không giải thích.',aiOriginal.slice(0,1250)].join('\n\n'):[instructions,aiMechaPrompt,aiDialoguePrompt,aiTerminologyPrompt,terms?'TỪ ĐIỂN ƯU TIÊN:\n'+terms:'',
+    const prompt=translating?[instructions,'Chỉ dịch đoạn tiếng Trung sau sang tiếng Việt, không giải thích.',sampleSource].join('\n\n'):[instructions,aiMechaPrompt,aiDialoguePrompt,aiTerminologyPrompt,terms?'TỪ ĐIỂN ƯU TIÊN:\n'+terms:'',
       'CHỈ BIÊN TẬP ĐOẠN THỬ SAU, KHÔNG PHẢI CẢ CHƯƠNG.',
       'CONVERT GỐC:\n'+aiOriginal.slice(0,1250)].filter(Boolean).join('\n\n');
-    aiStatus('Đang biên tập 1.250 ký tự mẫu...');
-    if(!aiPost({action:'edit',requestId:aiRequest,model,prompt,translating}))aiFinish();
+    aiStatus(translating?'Đang thử dịch 250 chữ tiếng Trung bằng '+model+'...':'Đang biên tập 1.250 ký tự mẫu...');
+    if(!aiPost({action:'edit',requestId:aiRequest,model,prompt,translating,fastTranslation}))aiFinish();
     return;
   }
   const parts=translating?aiBuildStructuredParts(aiOriginal,6500,150):aiBuildStructuredParts(aiOriginal);
   if(!parts.length||parts.length>100){aiFinish();aiStatus('Độ dài chương không phù hợp để xử lý.');return;}
   const style=aiCombinedStyles();
-  const signature=aiFingerprint(JSON.stringify({source:aiOriginal,model,instructions,terms,style,translating,version:5}));
+  const signature=aiFingerprint(JSON.stringify({source:aiOriginal,model,instructions,terms,style,translating,fastTranslation,version:6}));
   const work=aiBook.epubAIWork;
   const results=work?.index===aiIndex&&work.signature===signature&&
     Array.isArray(work.results)&&work.results.length===parts.length
     ?work.results.slice():Array(parts.length).fill(null);
   const cached=results.filter(x=>typeof x==='string'&&x.length>0).length;
   aiChunkJob={parts,results,pending:new Map(),completed:cached,next:0,
-    instructions,terms:translating?'':terms,model,style,signature,translating,book:aiBook,chapterIndex:aiIndex,
+    instructions,terms:translating?'':terms,model,style,signature,translating,fastTranslation,book:aiBook,chapterIndex:aiIndex,
     title:aiBook.chapter,names:aiSpeakerNames(aiOriginal),nameMasks:Array(parts.length)};
   aiBook.epubAIWork={index:aiIndex,signature,results:results.slice()};
   window.hbookAISaveBooks?.();
@@ -960,7 +962,7 @@ function aiReceive(base64){
       const pendingIDs=[...job.pending.keys()];
       for(const requestId of pendingIDs)aiPost({action:'cancel',requestId});
       const wasAuto=aiAutoJob;aiFinish();
-      const message='Tên riêng bị AI thay đổi ở đoạn '+(index+1)+': '+error.message+' Giữ bản cũ và EPUB gốc.';
+      const message='Kết quả nhóm '+(index+1)+' không vượt qua kiểm tra: '+error.message+' Giữ bản cũ và EPUB gốc.';
       aiStatus(message);if(wasAuto)aiBanner(message,'error');return;
     }
     if(text.length<Math.max(job.translating?1:60,job.parts[index].source.length*0.35)){
@@ -971,6 +973,7 @@ function aiReceive(base64){
       aiFinish();if(wasAuto)aiBanner('Gemini trả về thiếu văn bản; vẫn giữ bản gốc.','error');aiStatus('Phần '+(index+1)+' trả về quá ngắn. Đã dừng để tránh mất nội dung.');return;
     }
     job.results[index]=text;job.completed++;
+    aiEl('epubAIProbeResult').textContent=(d.modelUsed||job.model)+' · '+(d.elapsedSeconds??'?')+' giây · '+(d.tokens??0)+' token · suy luận '+(d.thoughtTokens??0)+' token.';
     job.book.epubAIWork={index:job.chapterIndex,signature:job.signature,results:job.results.slice()};
     window.hbookAISaveBooks?.();
     if(job.completed===job.parts.length){aiCompleteChunks(job);return;}
@@ -979,12 +982,13 @@ function aiReceive(base64){
   }
   if(d.requestId!==aiRequest)return;
   aiFinish();
-  if(d.error){aiStatus('Gemini: '+d.error);return;}
-  const text=String(d.text||'').trim();
-  if(text.length<120){aiStatus('Đoạn thử trả về quá ngắn; không lưu.');return;}
-  aiEl('epubAIPreview').value=aiNormalizeMechaCounters(text);
+  if(d.error){aiStatus('Gemini: '+d.error);aiEl('epubAIProbeResult').textContent=d.error;return;}
+  const text=String(d.text||'').trim(),isTranslation=aiIsChinese(aiOriginal);
+  if(text.length<(isTranslation?12:120)||(isTranslation&&/\p{Script=Han}/u.test(text))){aiStatus('Đoạn thử chưa đủ hoặc còn chữ Hán; không lưu.');return;}
+  aiEl('epubAIPreview').value=isTranslation?text:aiNormalizeMechaCounters(text);
+  aiEl('epubAIProbeResult').textContent='Thử thành công · '+(d.modelUsed||'Gemini')+' · '+(d.elapsedSeconds??'?')+' giây · '+(d.tokens??0)+' token. '+text.slice(0,360);
   aiPreviewIsSample=true;
-  aiStatus('Đã biên tập đoạn mẫu ('+text.length+' ký tự) bằng '+(d.modelUsed||'Gemini')+'. Không lưu như toàn chương.');
+  aiStatus('Đã xử lý đoạn mẫu, không lưu như toàn chương.');
 }
 function aiSave(){
   if(!aiBook||aiBusy||aiIndex!==aiBook.epubIndex)return;
@@ -1005,6 +1009,8 @@ function setupAi(){
   if(!aiEl('epubAIOpen'))return;
   const pref=window.hbookAIGetPrefs?.()||{};
   aiEl('epubAIAuto').checked=pref.auto!==false;
+  aiEl('epubAITranslationSpeed').value=pref.translationSpeed==='quality'?'quality':'fast';
+  aiEl('epubAITranslationSpeed').onchange=()=>window.hbookAISetPrefs?.({translationSpeed:aiEl('epubAITranslationSpeed').value});
   aiEl('epubAISystemPrompt').value=pref.translationSystem||aiDefaultTranslation;
   aiEl('epubAIStylePrompt').value=pref.translationStyle||'';
   aiEl('epubAISystemPrompt').onchange=()=>window.hbookAISetPrefs?.({translationSystem:aiEl('epubAISystemPrompt').value});
@@ -1058,6 +1064,7 @@ function setupAi(){
   aiEl('epubAIChapterOne').onclick=aiFirst;
   aiEl('epubAIRun').onclick=()=>aiRun(false);
   aiEl('epubAITrial').onclick=()=>aiRun(true);
+  aiEl('epubAIProbe').onclick=async()=>{if(aiBusy){aiStatus('Đang xử lý chương. Hãy hủy hoặc chờ hoàn tất trước khi thử đoạn.');return;}await aiRefresh();aiEl('epubAIProbeResult').textContent='';aiRun(true);};
   aiEl('epubAICancel').onclick=aiCancel;
   aiEl('epubAIReviewTerms').onclick=()=>{
     if(aiBusy){aiStatus('Đang biên tập, hãy đợi kết quả.');return;}
