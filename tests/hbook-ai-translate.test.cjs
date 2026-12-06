@@ -225,8 +225,8 @@ test('Short translation probe isolates prompts and uses non-streaming generation
   const job={parts,book,index:1,prefs:{translationSystem:'SYSTEM_SENTINEL',translationStyle:'STYLE_SENTINEL'},sample:true};
   const p=f.aiPromptFor(job,0);
   assert.doesNotMatch(p.system+p.prompt,/SENTINEL/);
-  assert.match(p.prompt,/秦铮/);
-  assert.match(p.system,/\[P0000\]/);
+  assert.match(p.prompt,/今天天气很好/);
+  assert.doesNotMatch(p.system+p.prompt,/\[P0000\]|秦铮/);
   assert.match(src,/j\.sample\|\|j\.prefs\.translationTransport==='full'/);
   assert.match(src,/transport,sample:!!j\.sample/);
   assert.match(native,/if #available\(iOS 15.0, \*\), !useFull/);
@@ -316,4 +316,18 @@ test('Temporary app switches keep the current request and silent cancellation cl
   assert.match(src,/addEventListener\('visibilitychange',aiHandleVisibility\)/);
   assert.match(src,/!document\.hidden&&Date\.now\(\)>=\(j\.resumeGraceUntil\|\|0\)/);
   assert.match(src,/if\(document\.hidden\|\|epoch!==aiPrefetchEpoch/);
+});
+
+test('Minimal generation probe uses fixed text, one selected credential and skips chapter-format validation',()=>{
+  assert.match(native,/let body: \[String: Any\] = sample\s*\? \["contents":/);
+  assert.match(native,/let fast = !sample &&/);
+  assert.match(native,/if !sample && !overloadRetry/);
+  assert.match(native,/if invalidKey \{\s*if sample \{/);
+  assert.match(native,/payload\["httpStatus"\] = status/);
+  assert.match(native,/let ns = error as NSError/);
+  assert.match(native,/HTTP 403: Gemini từ chối quyền truy cập/);
+  assert.match(src,/if\(job\.sample\)return \{system:/);
+  assert.match(src,/const data=sample\?\{index:book\.epubIndex/);
+  assert.match(src,/if\(j\.sample\)\{\s*const value=String\(d\.text/);
+  assert.match(src,/Kết quả thử:/);
 });

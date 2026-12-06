@@ -964,7 +964,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             let sample = packet["sample"] as? Bool ?? false
             let useFull = sample || packet["transport"] as? String == "full"
             let transport = useFull ? "full" : "stream"
-            let fast = sample || (packet["fastTranslation"] as? Bool ?? true)
+            let fast = !sample && (packet["fastTranslation"] as? Bool ?? true)
             var generation: [String: Any] = ["temperature": 0.25, "maxOutputTokens": sample ? 2048 : 16384]
             if packet["structured"] as? Bool == true {
                 generation["responseMimeType"] = "application/json"
@@ -986,11 +986,12 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             }
             let thinking = generation["thinkingConfig"] as? [String: Any] ?? [:]
             let thinkingMode = (thinking["thinkingLevel"] as? String) ?? ((thinking["thinkingBudget"] as? Int).map { "budget:\($0)" }) ?? "mặc định"
-            let body: [String: Any] = [
-                "systemInstruction": ["parts": [["text": system]]],
-                "contents": [["role": "user", "parts": [["text": prompt]]]],
-                "generationConfig": generation
-            ]
+            // Minimal probe: no chapter protocol, system prompt, schema or thinking options.
+            let body: [String: Any] = sample
+                ? ["contents": [["role": "user", "parts": [["text": "请将下面这句话翻译成越南语，只输出译文：今天天气很好。"]]]]]
+                : ["systemInstruction": ["parts": [["text": system]]],
+                   "contents": [["role": "user", "parts": [["text": prompt]]]],
+                   "generationConfig": generation]
             guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else {
                 geminiActiveIDs.remove(requestID)
                 geminiRespond(["action": "translated", "requestId": requestID, "error": "Không tạo được yêu cầu dịch."])
@@ -1005,6 +1006,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 func handleResponse(_ data: Data?, _ response: URLResponse?, _ error: Error?) {
                     DispatchQueue.main.async { [weak self] in
                         guard let self = self, self.geminiActiveIDs.contains(requestID) else { return }
+                        let http = response as? HTTPURLResponse
+                        let status = http?.statusCode ?? 0
                         func finish(_ result: [String: Any]) {
                             self.geminiActiveTasks.removeValue(forKey: requestID)
                             self.geminiStreamTasks.removeValue(forKey: requestID)
@@ -1012,14 +1015,20 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             var payload = result
                             payload["action"] = "translated"
                             payload["requestId"] = requestID
+                            payload["httpStatus"] = status
+                            payload["modelUsed"] = model
+                            payload["keyLabel"] = credential.label
+                            payload["elapsedSeconds"] = Int(Date().timeIntervalSince(requestedAt))
                             self.geminiRespond(payload)
                         }
                         func fail(_ message: String, code: Int = 0) {
-                            finish(["errorCode": code, "error": String(message.prefix(400))])
+                            finish(["errorCode": code, "error": String(message.replacingOccurrences(of: credential.key, with: "••••").prefix(900))])
                         }
-                        if let error = error { fail("Kết nối Gemini: \(error.localizedDescription)"); return }
-                        let http = response as? HTTPURLResponse
-                        let status = http?.statusCode ?? 0
+                        if let error = error {
+                            let ns = error as NSError
+                            fail("Kết nối Gemini (\(ns.domain) \(ns.code)): \(error.localizedDescription)")
+                            return
+                        }
                         self.geminiRespond(["action": "translationState", "requestId": requestID,
                                             "stage": "HTTP \(status) · xử lý kết quả"])
                         let json = data.flatMap { bytes -> [String: Any]? in
@@ -1050,20 +1059,24 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                     "error": "HTTP \(status): \(label)" + (safe.isEmpty ? "" : "\nGoogle: " + safe)])
                             return
                         case 503, 504:
-                            if !overloadRetry {
+                            if !sample && !overloadRetry {
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { requestGemini(credential, true) }
-                            } else { fail("Gemini tạm quá tải (HTTP \(status)).", code: status) }
+                            } else { fail("Gemini tạm quá tải (HTTP \(status)). \(message)", code: status) }
                             return
                         case 401:
                             break
                         case 403:
-                            fail("Gemini từ chối quyền truy cập (403). Kiểm tra quyền API.", code: status)
+                            fail("HTTP 403: Gemini từ chối quyền truy cập. \(message)", code: status)
                             return
                         default:
                             break
                         }
                         let invalidKey = status == 401 || (status == 400 && (message.lowercased().contains("api key") || String(describing: apiError["details"] ?? "").contains("API_KEY_INVALID")))
                         if invalidKey {
+                            if sample {
+                                fail("HTTP \(status): Khóa đang chọn không hợp lệ. \(message)", code: status)
+                                return
+                            }
                             if let next = pool.first(where: { !attempted.contains($0.id) && self.geminiCooldown($0) <= Date().timeIntervalSince1970 }) {
                                 requestGemini(next, false); return
                             }
@@ -1073,7 +1086,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             fail("HTTP \(status): \(message.replacingOccurrences(of: credential.key, with: "••••"))", code: status); return
                         }
                         guard let candidate = (json["candidates"] as? [[String: Any]])?.first else {
-                            fail("Gemini không trả bản dịch."); return
+                            let feedback = json["promptFeedback"] as? [String: Any] ?? [:]
+                            let block = feedback["blockReason"] as? String ?? ""
+                            fail("HTTP \(status): Gemini không trả nội dung." + (block.isEmpty ? "" : " blockReason=\(block)")); return
                         }
                         let reason = candidate["finishReason"] as? String ?? ""
                         guard reason == "STOP" else {

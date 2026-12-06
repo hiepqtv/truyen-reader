@@ -66,7 +66,7 @@
   <label class="ai-field">Google Project ID của khóa mới (cùng dự án dùng cùng ID) <input id="epubAIProject" type="text" placeholder="Để trống nếu không rõ"></label>
   <label class="ai-field">API Key mới <input id="epubAIKey" type="password" autocomplete="off" placeholder="Dán khóa Gemini"></label>
   <div class="controls"><button id="epubAISaveKey" type="button">Thêm khóa</button><button id="epubAIDeleteKey" type="button">Xóa khóa đã chọn</button></div>
-  <div class="controls"><button id="epubAITest" type="button">Kiểm tra kết nối</button><button id="epubAIProbe" type="button">Thử dịch đoạn ngắn</button></div><p class="hint">Phép thử dùng tối đa 320 ký tự nguyên tác, prompt tối giản, không dùng từ điển hay prompt riêng, nhận một lần và không lưu.</p>
+  <div class="controls"><button id="epubAITest" type="button">Kiểm tra kết nối</button><button id="epubAIProbe" type="button">Thử dịch đoạn ngắn</button></div><p class="hint">Phép thử chỉ gửi câu cố định “今天天气很好。” bằng model và khóa đang chọn; không dùng nguyên tác, từ điển, prompt riêng, mã đoạn hay tự gửi lại. Hiển thị kết quả HTTP hoặc lỗi mạng, không lưu vào truyện.</p>
   </details>
   <details><summary>Prompt dùng chung</summary><p class="hint">Áp dụng cho mọi truyện. Tự lưu khi chỉnh sửa.</p>
   <div class="ai-field ai-editable"><label for="epubAISystemPrompt">Prompt hệ thống</label><div class="ai-text-actions"><button type="button" data-ai-clear="epubAISystemPrompt" aria-label="Xóa Prompt hệ thống">Xóa</button><button type="button" data-ai-paste="epubAISystemPrompt" aria-label="Dán thay thế Prompt hệ thống">Dán thay thế</button></div><textarea id="epubAISystemPrompt" rows="5" maxlength="30000" placeholder="Để trống để dùng prompt mặc định của Hbook"></textarea><p id="epubAISystemPromptFeedback" class="ai-field-feedback hidden" role="status" aria-live="polite"></p></div>
@@ -100,4 +100,4 @@
 <details><summary>Nhập nguyên tác có quyền sử dụng</summary><p class="hint">Dán văn bản tiếng Trung Unicode đọc được; không sử dụng ký tự font bị mã hóa.</p><label class="ai-field">Nguyên tác <textarea id="fanqieManualText" rows="7" maxlength="200000"></textarea></label><button id="fanqieUseManual" type="button">Đọc và dịch văn bản đã nhập</button></details></div>
 <p class="hint">Hiển thị 100 chương gần nhất; tìm theo số để chọn chương khác.</p><div id="fanqieChapters"></div>
 </section>
-<script src="jszip.min.js" defer></script><script src="epub.js" defer></script><script src="app.js?v=194translationLifecycle" defer></script></body></html>
+<script src="jszip.min.js" defer></script><script src="epub.js" defer></script><script src="app.js?v=195minimalProbe" defer></script></body></html>
