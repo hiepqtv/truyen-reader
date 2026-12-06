@@ -897,8 +897,11 @@ function aiRetryTime(value){
 }
 function aiQuotaLabel(key){
   if(aiRetryTime(key.retryAt)){
+    if(key.quotaScope==='legacy')return 'Chờ hạn mức cũ · chưa rõ nguyên nhân';
     if(key.quotaScope==='unknown')return 'Chưa rõ hạn mức · chờ';
-    if(key.quotaScope==='billing')return 'Tạm dừng thanh toán';
+    if(key.quotaScope==='billing')return 'Lỗi thanh toán · kiểm tra Billing';
+    if(key.quotaScope==='daily')return 'Tạm dừng hạn mức ngày';
+    if(key.quotaScope==='minute')return 'Tạm dừng hạn mức phút';
     return 'Tạm dừng dự án';
   }
   return key.project?'Chưa bị Hbook tạm dừng':'Chưa khai báo dự án';
@@ -952,7 +955,7 @@ function aiProgress(){
 function aiJobError(message,code=0){
   const j=aiJob;aiJob=null;
   if(aiTicker){clearInterval(aiTicker);aiTicker=null;}
-  if(code===401||code===403||code===429)aiBlock=message;
+  if(code===401||code===402||code===403||code===429)aiBlock=message;
   aiSetBusy();aiStatus(message);
   if(j&&!j.prefetch&&!j.sample)aiBanner(message,'error');
   else if(j?.prefetch)aiBanner('Dịch trước tạm dừng: '+message,'error');

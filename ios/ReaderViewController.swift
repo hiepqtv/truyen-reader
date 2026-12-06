@@ -726,17 +726,44 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let groups = geminiQuotaGroups()
         return max(groups["all"] ?? 0, groups["project:" + credential.project] ?? 0)
     }
-    private func geminiMarkQuota(_ credential: GeminiCredential, seconds: Double, all: Bool) {
+    private let geminiQuotaReasonPreference = "hbook.gemini.quotaReasons"
+    private func geminiMarkQuota(_ credential: GeminiCredential, seconds: Double, kind: String) {
         var groups = geminiQuotaGroups()
-        let scope = all ? "all" : "project:" + credential.project
-        groups[scope] = max(groups[scope] ?? 0, Date().timeIntervalSince1970 + seconds)
+        let scope = "project:" + credential.project
+        let deadline = Date().timeIntervalSince1970 + seconds
+        groups[scope] = max(groups[scope] ?? 0, deadline)
+        var reasons = UserDefaults.standard.dictionary(forKey: geminiQuotaReasonPreference) as? [String: String] ?? [:]
+        reasons[scope] = kind
         UserDefaults.standard.set(groups, forKey: geminiQuotaPreference)
+        UserDefaults.standard.set(reasons, forKey: geminiQuotaReasonPreference)
+    }
+    // A generic "check your plan and billing details" is not a payment failure.
+    // Only explicit payment/spend-cap evidence can be labelled as billing.
+    private func geminiQuotaKind(_ status: Int, message: String, details: [[String: Any]]) -> String {
+        if status == 402 { return "payment" }
+        let reason = details.compactMap { $0["reason"] as? String }.joined(separator: " ").uppercased()
+        let billingReasons = ["BILLING_DISABLED", "BILLING_ACCOUNT_DISABLED", "BILLING_ACCOUNT_SUSPENDED", "SPEND_CAP_EXCEEDED", "BILLING_ACCOUNT_SPEND_CAP_EXCEEDED", "PREPAY_CREDITS_DEPLETED", "PAYMENT_REQUIRED"]
+        let lower = message.lowercased()
+        let explicit = ["prepayment credits are depleted", "prepay balance is depleted", "spend cap exceeded", "spend cap has been exceeded", "billing account is suspended", "payment required", "billing is disabled", "billing account is disabled"]
+        if billingReasons.contains(where: { reason.split(separator: " ").contains(Substring($0)) }) || explicit.contains(where: { lower.contains($0) }) { return "payment" }
+        let quotaIDs = details.flatMap { ($0["violations"] as? [[String: Any]] ?? []).compactMap { $0["quotaId"] as? String } }.joined(separator: " ").lowercased()
+        let evidence = lower + " " + quotaIDs
+        if evidence.contains("per day") || evidence.contains("daily") || evidence.contains("requestsperday") { return "daily" }
+        if evidence.contains("per minute") || evidence.contains("perminute") { return "minute" }
+        return "quota"
     }
     private func geminiQuotaScope(_ credential: GeminiCredential) -> String {
         let groups = geminiQuotaGroups()
         let now = Date().timeIntervalSince1970
-        if (groups["all"] ?? 0) > now { return "billing" }
-        if (groups["project:" + credential.project] ?? 0) > now {
+        // Older builds stored a global cooldown without evidence of its scope.
+        // Preserve that deadline, but do not present it as a confirmed billing issue.
+        if (groups["all"] ?? 0) > now { return "legacy" }
+        let scope = "project:" + credential.project
+        if (groups[scope] ?? 0) > now {
+            let reasons = UserDefaults.standard.dictionary(forKey: geminiQuotaReasonPreference) as? [String: String] ?? [:]
+            if reasons[scope] == "payment" { return "billing" }
+            if reasons[scope] == "daily" { return "daily" }
+            if reasons[scope] == "minute" { return "minute" }
             return credential.project.isEmpty ? "unknown" : "project"
         }
         return credential.project.isEmpty ? "unverified" : "ready"
@@ -765,6 +792,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let inherited = groups["project:" + old.project] ?? 0
         if inherited > Date().timeIntervalSince1970 {
             let target = "project:" + project
+            if inherited >= (groups[target] ?? 0) {
+                var reasons = UserDefaults.standard.dictionary(forKey: geminiQuotaReasonPreference) as? [String: String] ?? [:]
+                reasons[target] = reasons["project:" + old.project] ?? "quota"
+                UserDefaults.standard.set(reasons, forKey: geminiQuotaReasonPreference)
+            }
             groups[target] = max(groups[target] ?? 0, inherited)
         }
         pool[index] = GeminiCredential(id: old.id, label: old.label, project: project, key: old.key)
@@ -903,7 +935,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             guard geminiCooldown(first) <= Date().timeIntervalSince1970 else {
                 let until = geminiCooldown(first)
                 let scope = geminiQuotaScope(first)
-                let message = scope == "unknown" ? "Chưa xác định dự án của khóa; đang giữ thời hạn tạm dừng chung cũ." : scope == "billing" ? "Hạn mức thanh toán đang tạm dừng." : "Dự án đang tạm dừng theo hạn mức."
+                let message = scope == "legacy" ? "Thời hạn tạm dừng chung từ bản cũ; chưa xác định nguyên nhân. Kiểm tra từng dự án trên AI Studio." : scope == "unknown" ? "Chưa xác định dự án của khóa; giữ thời hạn tạm dừng." : scope == "billing" ? "Dự án có lỗi thanh toán rõ ràng; kiểm tra Billing." : "Dự án đang tạm dừng theo hạn mức."
                 geminiRespond(["action": "translated", "requestId": requestID, "errorCode": 429,
                                "retryAt": until, "quotaScope": scope,
                                "error": message])
@@ -984,23 +1016,25 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         let apiError = json["error"] as? [String: Any] ?? [:]
                         let message = apiError["message"] as? String ?? ""
                         switch status {
-                        case 429:
-                            // Respect project and billing limits; do not rotate keys to evade quota.
-                            let lower = message.lowercased()
-                            let billing = lower.contains("billing") || lower.contains("spend cap") || lower.contains("prepay") || lower.contains("payment")
-                            let daily = lower.contains("per day") || lower.contains("daily") || lower.contains("requestsperday")
+                        case 402, 429:
+                            // Stop, preserve the provider cooldown, and never retry against another
+                            // project to evade the provider's usage restrictions.
+                            let details = apiError["details"] as? [[String: Any]] ?? []
+                            let kind = self.geminiQuotaKind(status, message: message, details: details)
                             var delay = max(60, Double(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60)
-                            for detail in apiError["details"] as? [[String: Any]] ?? [] {
-                                if let value = detail["retryDelay"] as? String, let seconds = Double(value.replacingOccurrences(of: "s", with: "")) {
+                            for detail in details {
+                                if let value = detail["retryDelay"] as? String, let seconds = Double(value.replacingOccurrences(of: "s", with: "")), seconds.isFinite {
                                     delay = max(delay, seconds)
                                 }
                             }
-                            if daily || billing { delay = max(delay, 3600) }
-                            self.geminiMarkQuota(credential, seconds: delay, all: billing)
+                            if kind == "daily" || kind == "payment" { delay = max(delay, 3600) }
+                            self.geminiMarkQuota(credential, seconds: delay, kind: kind)
                             self.geminiKeyStatus()
                             let scope = self.geminiQuotaScope(credential)
-                            finish(["errorCode": 429, "retryAt": self.geminiCooldown(credential), "quotaScope": scope,
-                                    "error": "HTTP 429: " + (scope == "unknown" ? "Chưa xác định Project ID; giữ thời hạn tạm dừng chung." : scope == "billing" ? "Hạn mức thanh toán tạm dừng." : "Dự án tạm dừng.")])
+                            let label = kind == "payment" ? "Lỗi thanh toán được Google xác nhận; kiểm tra Billing." : kind == "daily" ? "Chạm hạn mức ngày." : kind == "minute" ? "Chạm hạn mức theo phút." : "Chạm hạn mức API; chưa rõ loại."
+                            let safe = String(message.replacingOccurrences(of: credential.key, with: "••••").prefix(650))
+                            finish(["errorCode": status, "retryAt": self.geminiCooldown(credential), "quotaScope": scope,
+                                    "error": "HTTP \(status): \(label)" + (safe.isEmpty ? "" : "\nGoogle: " + safe)])
                             return
                         case 503, 504:
                             if !overloadRetry {

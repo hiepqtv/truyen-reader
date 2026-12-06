@@ -256,3 +256,20 @@ test('Project metadata edits preserve provider cooldown and credentials, and dis
   assert.ok(h.aiRetryTime(retryAt));
   assert.equal(h.aiRetryTime(0),'');
 });
+
+test('Generic quota messages do not become global billing suspensions',()=>{
+  const a=src.indexOf('function aiRetryTime('),b=src.indexOf('function aiRenderKeyPool(',a);
+  const h=vm.runInNewContext(src.slice(a,b)+'\n({aiRetryTime,aiQuotaLabel})');
+  const retryAt=Date.now()/1000+3600;
+  assert.equal(h.aiQuotaLabel({retryAt,quotaScope:'legacy'}),'Chờ hạn mức cũ · chưa rõ nguyên nhân');
+  assert.equal(h.aiQuotaLabel({retryAt,quotaScope:'daily'}),'Tạm dừng hạn mức ngày');
+  assert.equal(h.aiQuotaLabel({retryAt,quotaScope:'minute'}),'Tạm dừng hạn mức phút');
+  assert.equal(h.aiQuotaLabel({retryAt,quotaScope:'billing'}),'Lỗi thanh toán · kiểm tra Billing');
+  assert.doesNotMatch(native,/lower\.contains\("billing"\)/);
+  assert.doesNotMatch(native,/let scope = all \? "all"/);
+  assert.match(native,/if status == 402 \{ return "payment" \}/);
+  assert.match(native,/case 402, 429:/);
+  assert.match(native,/if \(groups\["all"\] \?\? 0\) > now \{ return "legacy" \}/);
+  assert.match(native,/let scope = "project:" \+ credential\.project/);
+  assert.match(native,/message\.replacingOccurrences\(of: credential\.key, with: "••••"\)/);
+});
