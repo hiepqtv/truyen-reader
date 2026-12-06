@@ -870,6 +870,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     generation["thinkingConfig"] = ["thinkingBudget": 0]
                 }
             }
+            let thinking = generation["thinkingConfig"] as? [String: Any] ?? [:]
+            let thinkingMode = (thinking["thinkingLevel"] as? String) ?? ((thinking["thinkingBudget"] as? Int).map { "budget:\($0)" }) ?? "mặc định"
             let body: [String: Any] = [
                 "systemInstruction": ["parts": [["text": system]]],
                 "contents": [["role": "user", "parts": [["text": prompt]]]],
@@ -967,7 +969,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         UserDefaults.standard.set(UserDefaults.standard.integer(forKey: usageKey) + max(0, tokens), forKey: usageKey)
                         UserDefaults.standard.set(credential.id, forKey: self.geminiSelectedPreference)
                         finish(["modelUsed": model, "text": result, "tokens": tokens, "finishReason": reason,
-                                "keyLabel": credential.label, "elapsedSeconds": Int(Date().timeIntervalSince(requestedAt)),
+                                "keyLabel": credential.label, "thinkingMode": thinkingMode, "elapsedSeconds": Int(Date().timeIntervalSince(requestedAt)),
                                 "thoughtTokens": usage["thoughtsTokenCount"] as? Int ?? 0])
                     }
                 }

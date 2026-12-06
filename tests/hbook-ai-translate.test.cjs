@@ -8,7 +8,7 @@ const native=fs.readFileSync('ios/ReaderViewController.swift','utf8');
 const html=fs.readFileSync('index.html','utf8');
 const workflow=fs.readFileSync('.github/workflows/build-safari-extension.yml','utf8');
 const start=src.indexOf('function aiIsChinese('),end=src.indexOf('let aiBook=null',start);
-const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor})');
+const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair})');
 const data={index:0,chapter:'第1章 从矿星开始',body:'第1章 从矿星开始\n\n秦铮看着曦辉LY2-01机甲。\n\n“开始！”'};
 test('Chinese detection, glossary and chapter-sized request',()=>{
   assert.equal(f.aiIsChinese(data.body),true);
@@ -73,7 +73,7 @@ test('Structured fallback validates IDs and content without END',()=>{
   assert.throws(()=>f.aiDecodeTranslation(JSON.stringify({translations}),parts[0],'MAX_TOKENS',true));
   const system=f.aiTranslationInstructions({},data.body,{translationSystem:'Dịch truyện Trung sang Việt.'},true);
   assert.match(system,/"translations"/);assert.doesNotMatch(system,/Không dùng JSON/);
-  assert.match(src,/!j\.structuredRetry\)\{j\.structuredRetry=true/);
+  assert.match(src,/!j\.structuredRetry&&!j\.repair\)\{j\.structuredRetry=true/);
   assert.match(native,/generation\["responseJsonSchema"\]/);
   assert.match(native,/"finishReason": reason/);
 });
@@ -123,4 +123,26 @@ test('Global prompts restore after app.js and persist independently from the sel
   ctx.aiBook=first;c.aiLoadBookConfig(first);
   assert.equal(fields.epubAIBookDictionary.value,'秦铮=Tần Tranh');assert.equal(fields.epubAIUseGlossary.checked,false);
   assert.ok(writes>=2);
+});
+
+test('Repair only failed paragraphs and preserve validated translations',()=>{
+  const g=f.aiBuildTranslationParts(data)[0];
+  const raw='[P0000] Chương 1: Từ khoáng tinh bắt đầu\n[P0001] 秦铮 LY2-01\n[P0002] “Bắt đầu!”';
+  const checked=f.aiInspectTranslation(raw,g,'STOP'),plan=f.aiPlanRepair(g,checked);
+  assert.equal(checked.accepted.length,2);
+  assert.equal(plan.group.entries.length,1);
+  assert.equal(plan.group.entries[0].id,1);
+  const repaired=f.aiDecodeTranslation(JSON.stringify({translations:[{id:1,text:'Tần Tranh nhìn Hi Huy LY2-01.'}]}),plan.group,'STOP',true);
+  const result=f.aiMergeRepair(g,plan.accepted,repaired);
+  assert.equal(result.length,3);
+  assert.equal(result[0].text,checked.accepted[0].text);
+  assert.equal(result[2].text,checked.accepted[1].text);
+  assert.throws(()=>f.aiMergeRepair(g,plan.accepted,[]));
+  assert.throws(()=>f.aiInspectTranslation(raw.replace('[P0001]','[P0002]'),g,'STOP'));
+  assert.throws(()=>f.aiInspectTranslation(raw,g,'MAX_TOKENS'));
+  const prompt=f.aiPromptFor({parts:[g],repair:plan,book:{},index:0,prefs:{translationSystem:'Dịch Trung Việt'}},0);
+  assert.match(prompt.prompt,/"id":1/);assert.doesNotMatch(prompt.prompt,/"id":2/);
+  assert.match(prompt.system,/"translations"/);
+  assert.match(src,/j\.metrics\.calls\+\+/);
+  assert.match(native,/"thinkingMode": thinkingMode/);
 });
