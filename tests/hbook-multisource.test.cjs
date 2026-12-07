@@ -146,3 +146,34 @@ test('Single chapter-list button routes by active book and does not inject a dup
   assert.match(app,/HbookEpub\.fanqieCatalog\(book\)/);
   assert.match(app,/HbookEpub\.chapterPageFor\(pages,book\.epubIndex/);
 });
+
+
+test('Library info sheet routes sources correctly and keeps metadata edits separate from book identity',()=>{
+  const a=app.indexOf('function libraryBookSource('),b=app.indexOf('function renderBooks(){',a);
+  const profiles=vm.runInNewContext(app.slice(begin,end)+'\n({sourceProfile,onlineBookProfile,isOnlineBook})',{URL});
+  const h=vm.runInNewContext(app.slice(a,b)+'\n({libraryBookSummary,libraryBookSource,applyBookInfoEdit})',{...profiles,URL});
+  const local={id:'e',type:'epub',title:'Original',author:'Author',epubIndex:72,epubChapters:Array.from({length:100},()=>({title:'章'})),position:1,readPageCount:4,epubEdits:{70:{translated:true},72:{translated:true},99:{translated:false},101:{translated:true}},lastReadAt:1700000000000};
+  const s=h.libraryBookSummary(local);
+  assert.equal(s.total,100);assert.equal(s.percent,72);assert.equal(s.translated,2);assert.equal(s.source,null);assert.equal(s.author,'Author');assert.ok(s.lastRead);
+  const book={id:'web',type:'epub',source:'ixdzs',url:'https://ixdzs.tw/read/644064/',title:'中文',epubChapters:[{id:'chapter-a'}],epubEdits:{0:{translated:true}},aiPrompt:'KEEP'};
+  const before=JSON.stringify(book);
+  assert.equal(h.libraryBookSource(book),'https://ixdzs.tw/read/644064/');
+  assert.equal(h.libraryBookSource({url:'https://webtruyendich.com/truyen/abc/fanqie/chuong-3'}),'https://webtruyendich.com/truyen/abc');
+  assert.equal(h.libraryBookSource({url:'https://truyendichai.top/abc/0/chuong-3'}),'https://truyendichai.top/abc');
+  assert.equal(h.libraryBookSource({url:'javascript:alert(1)'}),null);
+  assert.equal(h.libraryBookSummary({title:'TXT'}).total,null);
+  assert.equal(h.libraryBookSummary({type:'epub',epubChapters:[{}],epubIndex:0,position:3,readPageCount:4}).percent,100);
+  assert.equal(h.applyBookInfoEdit(book,'','x'),false);
+  assert.equal(JSON.stringify(book),before);
+  assert.equal(h.applyBookInfoEdit(book,'Tên tiếng Việt','Tác giả'),true);
+  assert.equal(h.libraryBookSummary(book).author,'Tác giả');
+  assert.equal(JSON.stringify(Object.fromEntries(Object.entries(book).filter(([k])=>!['libraryTitle','libraryAuthor'].includes(k)))),before);
+  const html=fs.readFileSync('index.html','utf8'),css=fs.readFileSync('style.css','utf8');
+  for(const id of ['bookInfoOverlay','bookInfoClose','bookInfoRead','bookInfoSource','bookInfoEdit','bookInfoDelete','bookInfoEditForm'])assert.match(html,new RegExp('id="'+id+'"'));
+  const render=app.slice(app.indexOf('function renderBooks(){'),app.indexOf('function edit(id){'));
+  assert.match(render,/book-more-btn/);assert.match(render,/read\.onclick=\(\)=>openBook\(b\.id\)/);
+  assert.doesNotMatch(render,/book-delete-btn|web-read-btn/);
+  assert.match(app,/bookInfoDelete'\)\.onclick=.*deleteLibraryBook\(b\.id\)/);
+  assert.match(app,/b\.libraryTitle=clean;b\.libraryAuthor=/);
+  assert.match(css,/\.book-info-overlay\{[^}]*align-items:flex-end/);
+});

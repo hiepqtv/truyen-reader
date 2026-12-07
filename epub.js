@@ -36,6 +36,7 @@ async function parse(bytes){
   const pkg=parseXML(await opfFile.async('text'));
   if(pkg.querySelector('parsererror'))throw Error('EPUB có XML không hợp lệ.');
   const title=nodes(pkg,'title')[0]?.textContent?.trim()||'Sách EPUB';
+  const author=nodes(pkg,'creator').map(el=>String(el.textContent||'').trim()).filter(Boolean).join(', ').slice(0,200);
   const items=new Map();
   for(const el of nodes(pkg,'item')){
     const id=el.getAttribute('id'),href=el.getAttribute('href');
@@ -84,7 +85,7 @@ async function parse(bytes){
     }
     for(const item of chapters)if(labels.has(item.path))item.title=labels.get(item.path);
   }catch(error){console.warn('EPUB navigation:',error)}
-  return {zip,title,chapters,coverPath};
+  return {zip,title,author,chapters,coverPath};
 }
 // Store a compressed offline thumbnail rather than entire EPUB artwork.
 async function thumbnailCover(zip,path){
@@ -179,6 +180,7 @@ async function getZip(book){
   if(zips.has(book.id))return zips.get(book.id);
   const bytes=await restoreFile(book.id);
   const parsed=await parse(bytes);
+  if(!book.author&&parsed.author)book.author=parsed.author;
   zips.set(book.id,parsed.zip);
   return parsed.zip;
 }
@@ -188,7 +190,7 @@ async function importFile(file,openAfter=true){
   const bytes=new Uint8Array(await file.arrayBuffer());
   const parsed=await parse(bytes);
   const id=crypto.randomUUID?.()||'epub-'+Date.now();
-  const book={id,type:'epub',aiGlossaryEnabled:true,title:parsed.title,chapter:'',body:'',position:0,epubIndex:0,epubChapters:parsed.chapters};
+  const book={id,type:'epub',aiGlossaryEnabled:true,title:parsed.title,author:parsed.author,chapter:'',body:'',position:0,epubIndex:0,epubChapters:parsed.chapters};
   book.coverData=await thumbnailCover(parsed.zip,parsed.coverPath);
   const first=await readableChapter(parsed.zip,book,0,1);
   book.epubIndex=first.index;
@@ -204,7 +206,7 @@ async function importNative(id,name){
   if(!/^[A-Za-z0-9_-]{1,96}$/.test(id))throw Error('Mã sách không hợp lệ.');
   const bytes=await restoreFile(id);
   const parsed=await parse(bytes);
-  const book={id,type:'epub',aiGlossaryEnabled:true,title:parsed.title||name.replace(/\.epub$/i,''),
+  const book={id,type:'epub',aiGlossaryEnabled:true,title:parsed.title||name.replace(/\.epub$/i,''),author:parsed.author,
     chapter:'',body:'',position:0,epubIndex:0,epubChapters:parsed.chapters};
   book.coverData=await thumbnailCover(parsed.zip,parsed.coverPath);
   const first=await readableChapter(parsed.zip,book,0,1);
