@@ -208,3 +208,23 @@ test('Compact library badges remain within the top of each cover and keep a larg
   assert.match(html,/aria-label="Sắp xếp theo lần đọc gần nhất"/);
   assert.match(app,/s\.total\.toLocaleString\('vi-VN'\)\+' mục'/);
 });
+
+
+test('Hbook containing app is portrait-only and the packaged IPA orientation is verified',()=>{
+  const workflow=fs.readFileSync('.github/workflows/build-safari-extension.yml','utf8');
+  const manifest=JSON.parse(fs.readFileSync('manifest.webmanifest','utf8'));
+  assert.match(swift,/override var supportedInterfaceOrientations: UIInterfaceOrientationMask \{ \.portrait \}/);
+  assert.match(swift,/override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation \{ \.portrait \}/);
+  assert.equal(manifest.orientation,'portrait-primary');
+  for(const key of ['UISupportedInterfaceOrientations','UISupportedInterfaceOrientations~iphone','UISupportedInterfaceOrientations~ipad']){
+    assert.ok(workflow.includes('info["'+key+'"] = orientations'));
+  }
+  assert.match(workflow,/orientations = \["UIInterfaceOrientationPortrait"\]/);
+  const patch=workflow.indexOf('info["UISupportedInterfaceOrientations"] = orientations');
+  const copy=workflow.indexOf('cp -R "$APP" build/ipa/Payload/');
+  const zip=workflow.indexOf('zip -q -r -y');
+  const verify=workflow.indexOf('with zipfile.ZipFile(sys.argv[1]) as archive:');
+  const release=workflow.indexOf('gh release create');
+  assert.ok(patch>=0&&patch<copy&&copy<zip&&zip<verify&&verify<release);
+  assert.match(workflow,/if info\.get\(key\) != \["UIInterfaceOrientationPortrait"\]:/);
+});

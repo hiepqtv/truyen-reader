@@ -142,9 +142,38 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string vibook' "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" "$APP/Info.plist"
           find "$APP/PlugIns" -name Info.plist -maxdepth 2 -print0 | while IFS= read -r -d '' plist; do /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" "$plist"; done
+          # Lock the containing app (not the Safari extension) to portrait.
+          # Patch the actual unsigned bundle, regardless of Xcode template defaults.
+          python3 - "$APP/Info.plist" <<'PY'
+          import pathlib, plistlib, sys
+          path = pathlib.Path(sys.argv[1])
+          info = plistlib.loads(path.read_bytes())
+          orientations = ["UIInterfaceOrientationPortrait"]
+          info["UISupportedInterfaceOrientations"] = orientations
+          info["UISupportedInterfaceOrientations~iphone"] = orientations
+          info["UISupportedInterfaceOrientations~ipad"] = orientations
+          with path.open("wb") as out:
+              plistlib.dump(info, out, sort_keys=False)
+          PY
           cp -R "$APP" build/ipa/Payload/
           cd build/ipa
           zip -q -r -y "Hbook-Build${GITHUB_RUN_NUMBER}.ipa" Payload
+          # Verify the portrait-only configuration in the IPA itself before release.
+          python3 - "Hbook-Build${GITHUB_RUN_NUMBER}.ipa" <<'PY'
+          import plistlib, re, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              paths = [name for name in archive.namelist()
+                       if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", name)]
+              if len(paths) != 1:
+                  raise SystemExit("Cannot identify the containing app Info.plist")
+              info = plistlib.loads(archive.read(paths[0]))
+              for key in ("UISupportedInterfaceOrientations",
+                          "UISupportedInterfaceOrientations~iphone",
+                          "UISupportedInterfaceOrientations~ipad"):
+                  if info.get(key) != ["UIInterfaceOrientationPortrait"]:
+                      raise SystemExit("Portrait lock missing: " + key)
+              print("Verified portrait-only containing app in IPA")
+          PY
           unzip -l "Hbook-Build${GITHUB_RUN_NUMBER}.ipa" | grep '\.appex/'
       # GitHub Releases assets are not Actions artifacts and do not consume
       # the Actions artifact-storage quota. The repository remains private.

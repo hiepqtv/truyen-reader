@@ -31,6 +31,11 @@ private final class HbookPublicPageDelegate: NSObject, URLSessionTaskDelegate {
 }
 
 final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIDocumentPickerDelegate {
+    // The paginated reader is designed for portrait. Keep all reader screens
+    // in the same orientation even when the device is turned sideways.
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .portrait }
+
     private let groupID = "group.com.hiepqtv.vibook"
     // Reader HTML, JavaScript, CSS and images are packaged in Vibook.app.
     // No GitHub Pages request is necessary to launch or read saved chapters.
