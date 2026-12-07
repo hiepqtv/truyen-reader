@@ -743,6 +743,47 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         UserDefaults.standard.set(proofs, forKey: geminiLegacyProofPreference)
     }
     private let geminiQuotaReasonPreference = "hbook.gemini.quotaReasons"
+    // RPD resets at midnight Pacific time (including daylight saving).
+    // Respect longer provider Retry-After / RetryInfo delays as well.
+    private func geminiQuotaDelay(kind: String, retryAfter: String?, details: [[String: Any]], now: Date = Date()) -> Double {
+        var delay: Double = 60
+        if let header = retryAfter {
+            if let seconds = Double(header), seconds.isFinite, seconds >= 0 {
+                delay = max(delay, seconds)
+            } else {
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.timeZone = TimeZone(secondsFromGMT: 0)
+                formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+                if let date = formatter.date(from: header) {
+                    delay = max(delay, date.timeIntervalSince(now))
+                }
+            }
+        }
+        for detail in details {
+            if let value = detail["retryDelay"] as? String,
+               value.hasSuffix("s"), let seconds = Double(value.dropLast()),
+               seconds.isFinite, seconds >= 0 {
+                delay = max(delay, seconds)
+            }
+        }
+        if kind == "daily" {
+            var calendar = Calendar(identifier: .gregorian)
+            if let pacific = TimeZone(identifier: "America/Los_Angeles") {
+                calendar.timeZone = pacific
+                if let reset = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) {
+                    delay = max(delay, reset.timeIntervalSince(now) + 5)
+                } else {
+                    delay = max(delay, 3600)
+                }
+            } else {
+                delay = max(delay, 3600)
+            }
+        } else if kind == "payment" {
+            delay = max(delay, 3600)
+        }
+        return delay
+    }
     private func geminiMarkQuota(_ credential: GeminiCredential, seconds: Double, kind: String) {
         var groups = geminiQuotaGroups()
         let scope = geminiQuotaStorageScope(credential)
@@ -1086,13 +1127,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             // Billing, shared and unknown-scope limits always stop.
                             let details = apiError["details"] as? [[String: Any]] ?? []
                             let kind = self.geminiQuotaKind(status, message: message, details: details)
-                            var delay = max(60, Double(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60)
-                            for detail in details {
-                                if let value = detail["retryDelay"] as? String, let seconds = Double(value.replacingOccurrences(of: "s", with: "")), seconds.isFinite {
-                                    delay = max(delay, seconds)
-                                }
-                            }
-                            if kind == "daily" || kind == "payment" { delay = max(delay, 3600) }
+                            let delay = self.geminiQuotaDelay(kind: kind, retryAfter: http?.value(forHTTPHeaderField: "Retry-After"), details: details)
                             self.geminiMarkQuota(credential, seconds: delay, kind: kind)
                             self.geminiKeyStatus()
                             let scope = self.geminiQuotaScope(credential)

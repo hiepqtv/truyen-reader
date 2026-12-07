@@ -618,3 +618,55 @@ test('Project-scoped failover respects cooldown, known distinct projects, shared
   assert.equal(job.received,0);assert.equal(job.requestStarted,100);assert.equal(job.started,1);
   assert.match(src,/secs>300/);
 });
+
+
+test('Expired quota blocks release automatically; valid cooldowns and unrelated errors remain in force',()=>{
+  const a=src.indexOf('function aiClearBlock('),b=src.indexOf('function aiSendPart(',a);
+  assert.ok(a>=0&&b>a);
+  const code="let aiBlock='',aiQuotaBlockedUntil=0,aiJob=null,aiTicker=null;const aiSetBusy=()=>{},aiStatus=()=>{},aiBanner=()=>{};\n";
+  const h=vm.runInNewContext(code+src.slice(a,b)+'\n({aiClearBlock,aiReleaseExpiredQuotaBlock,aiJobError,state:()=>({block:aiBlock,until:aiQuotaBlockedUntil})})');
+  h.aiJobError('API 6 hết quota',429,1000);
+  assert.equal(h.state().until,1000);
+  assert.equal(h.aiReleaseExpiredQuotaBlock(999),false);
+  assert.equal(h.state().block,'API 6 hết quota');
+  assert.equal(h.aiReleaseExpiredQuotaBlock(1000),true);
+  assert.equal(h.state().block,'');
+  assert.equal(h.state().until,0);
+  assert.equal(h.aiReleaseExpiredQuotaBlock(1001),false);
+  h.aiJobError('API 7 hết quota',429,2000);
+  assert.equal(h.aiReleaseExpiredQuotaBlock(2001),true);
+  h.aiJobError('API lỗi quyền',403,2500);
+  assert.equal(h.aiReleaseExpiredQuotaBlock(2600),false);
+  assert.equal(h.state().block,'API lỗi quyền');
+  h.aiJobError('API lỗi thanh toán',402,2700);
+  assert.equal(h.aiReleaseExpiredQuotaBlock(2800),false);
+  h.aiJobError('Hạn mức chưa rõ',429,NaN);
+  assert.equal(h.aiReleaseExpiredQuotaBlock(2900),false);
+  h.aiClearBlock();
+  assert.equal(h.state().block,'');
+  assert.match(src,/aiReleaseExpiredQuotaBlock\(\);\s*if\(aiBlock&&!force&&!sample\)/);
+  assert.match(src,/async function aiSchedulePrefetch\(book,index\)\{\s*aiReleaseExpiredQuotaBlock\(\);/);
+  assert.match(src,/function aiOnChapterOpened\(book,data\)\{\s*aiReleaseExpiredQuotaBlock\(\);/);
+  assert.match(src,/d\.quotaKind==='payment'\|\|d\.quotaScope==='billing'\?0:d\.retryAt/);
+  assert.match(src,/if\(aiReleaseExpiredQuotaBlock\(\)&&!aiJob\)aiStatus/);
+  const restart=native.slice(native.indexOf('private func geminiQuotaGroups('),native.indexOf('private func geminiLegacyProofPrefix('));
+  assert.match(restart,/UserDefaults\.standard\.dictionary\(forKey: geminiQuotaPreference\)/);
+  assert.match(native,/UserDefaults\.standard\.set\(groups, forKey: geminiQuotaPreference\)/);
+  assert.match(native,/geminiCooldown\(\$0\) <= now/);
+  assert.match(native,/if max\(scoped, inherited\) > now/);
+});
+
+test('Daily quota waits for the Pacific reset and does not shorten provider retry delays',()=>{
+  const a=native.indexOf('private func geminiQuotaDelay('),b=native.indexOf('private func geminiMarkQuota(',a);
+  assert.ok(a>=0&&b>a);
+  const delay=native.slice(a,b);
+  assert.match(delay,/var delay: Double = 60/);
+  assert.match(delay,/TimeZone\(identifier: "America\/Los_Angeles"\)/);
+  assert.match(delay,/calendar\.date\(byAdding: \.day, value: 1, to: calendar\.startOfDay\(for: now\)\)/);
+  assert.match(delay,/max\(delay, reset\.timeIntervalSince\(now\) \+ 5\)/);
+  assert.match(delay,/max\(delay, date\.timeIntervalSince\(now\)\)/);
+  assert.match(delay,/seconds\.isFinite, seconds >= 0/);
+  assert.match(delay,/else if kind == "payment"/);
+  assert.match(native,/geminiQuotaDelay\(kind: kind, retryAfter: http\?\.value\(forHTTPHeaderField: "Retry-After"\), details: details\)/);
+  assert.match(native,/groups\[scope\] = max\(groups\[scope\] \?\? 0, deadline\)/);
+});
