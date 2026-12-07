@@ -1247,6 +1247,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 geminiRespond(["action": "translated", "requestId": requestID, "error": "Không tạo được yêu cầu dịch."])
                 return
             }
+            // Quality reasoning can take longer before the first HTTP bytes.
+            // Keep probe and fast-mode deadlines unchanged.
+            let requestTimeout: TimeInterval = sample ? 75 : (fast ? 100 : 180)
             var attempted = Set<String>()
             // At most one transport retry for this request, including all
             // credential/overload branches.
@@ -1307,13 +1310,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             let ns = error as NSError
                             if !sample && !networkRetryUsed &&
                                 ns.domain == NSURLErrorDomain &&
-                                ns.code == NSURLErrorNetworkConnectionLost &&
+                                (ns.code == NSURLErrorNetworkConnectionLost || ns.code == NSURLErrorTimedOut) &&
                                 (status == 0 || (200...299).contains(status)) &&
                                 self.geminiCooldown(credential) <= Date().timeIntervalSince1970 {
                                 networkRetryUsed = true
+                                let retryReason = ns.code == NSURLErrorTimedOut ? "Hết thời gian chờ" : "Mất kết nối"
                                 self.geminiRespond(["action": "translationState", "requestId": requestID,
                                                     "networkRetry": true,
-                                                    "stage": credential.label + " · Mất kết nối, thử lại 1/1"])
+                                                    "stage": credential.label + " · " + retryReason + ", thử lại 1/1"])
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                                     guard self.geminiActiveIDs.contains(requestID) else { return }
                                     requestGemini(credential, overloadRetry)
@@ -1428,7 +1432,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     var request = URLRequest(url: url)
                     request.httpMethod = "POST"
                     request.httpBody = bodyData
-                    request.timeoutInterval = sample ? 75 : 100
+                    request.timeoutInterval = requestTimeout
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
                     request.setValue(credential.key, forHTTPHeaderField: "x-goog-api-key")
@@ -1499,7 +1503,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     var request = URLRequest(url: url)
                     request.httpMethod = "POST"
                     request.httpBody = bodyData
-                    request.timeoutInterval = sample ? 75 : 100
+                    request.timeoutInterval = requestTimeout
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     request.setValue("application/json", forHTTPHeaderField: "Accept")
                     request.setValue(credential.key, forHTTPHeaderField: "x-goog-api-key")

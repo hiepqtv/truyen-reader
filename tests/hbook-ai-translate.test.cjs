@@ -233,7 +233,7 @@ test('Short translation probe isolates prompts and uses streaming generation',()
   assert.match(src,/transport,sample:!!j\.sample/);
   assert.match(native,/if #available\(iOS 15.0, \*\), !useFull/);
   assert.match(native,/endpoint \+ ":generateContent"/);
-  assert.match(src,/j\.sample\?90:120/);
+  assert.match(src,/j\.sample\?90:quality\?200:120/);
   assert.match(src,/d\.action==='translationState'/);
   assert.match(native,/"stage": "HTTP/);
   assert.match(html,/id="epubAITransport"/);
@@ -344,7 +344,8 @@ test('Streaming probe honors minimum thinking, preserves HTTP status on transpor
   const a=native.indexOf('let body: [String: Any] = sample'),b=native.indexOf('guard let bodyData',a);
   assert.ok(a>=0&&b>a);
   assert.match(native.slice(a,b),/\? \["contents":[\s\S]*?"generationConfig": generation\]/);
-  assert.match(native,/request\.timeoutInterval = sample \? 75 : 100/);
+  assert.match(native,/let requestTimeout: TimeInterval = sample \? 75 : \(fast \? 100 : 180\)/);
+  assert.equal((native.match(/request\.timeoutInterval = requestTimeout/g)||[]).length,2);
   assert.match(native,/upstreamResponse = response/);
   assert.match(native,/handleResponse\(nil, upstreamResponse, error\)/);
   const start=src.indexOf("if(d.action==='test'){"),end=src.indexOf('const j=aiJob;',start);
@@ -540,8 +541,9 @@ test('Network connection loss retries only the same credential once, preserves H
   assert.equal(job.received,15);assert.equal(job.requestStarted,300);
   accept(job,{stage:'HTTP 200'},500);
   assert.equal(job.requestStarted,300);
-  assert.match(src,/j\.sample\?90:120/);
-  assert.match(src,/secs>300/);
+  assert.match(src,/j\.sample\?90:quality\?200:120/);
+  assert.match(src,/const jobTimeout=quality\?420:300/);
+  assert.match(src,/secs>jobTimeout/);
   assert.match(src,/j\.networkRetried=false/);
   assert.match(src,/aiAcceptTranslationState\(j,d\);aiProgress\(\)/);
   assert.match(native,/var networkRetryUsed = false/);
@@ -550,7 +552,8 @@ test('Network connection loss retries only the same credential once, preserves H
   assert.ok(n>=0&&end>n);
   const retry=native.slice(n,end);
   assert.match(retry,/ns\.domain == NSURLErrorDomain/);
-  assert.match(retry,/ns\.code == NSURLErrorNetworkConnectionLost/);
+  assert.match(retry,/ns\.code == NSURLErrorNetworkConnectionLost \|\| ns\.code == NSURLErrorTimedOut/);
+  assert.match(retry,/ns\.code == NSURLErrorTimedOut \? "Hết thời gian chờ" : "Mất kết nối"/);
   assert.match(retry,/\(status == 0 \|\| \(200\.\.\.299\)\.contains\(status\)\)/);
   assert.match(retry,/geminiCooldown\(credential\) <= Date\(\)\.timeIntervalSince1970/);
   assert.match(retry,/networkRetryUsed = true/);
@@ -616,7 +619,8 @@ test('Project-scoped failover respects cooldown, known distinct projects, shared
   assert.equal(job.received,10);assert.equal(job.requestStarted,80);
   accept(job,{fallbackCount:2,fallbackNotice:'API 7 hết quota · API 1',stage:'API 1'},100);
   assert.equal(job.received,0);assert.equal(job.requestStarted,100);assert.equal(job.started,1);
-  assert.match(src,/secs>300/);
+  assert.match(src,/const jobTimeout=quality\?420:300/);
+  assert.match(src,/secs>jobTimeout/);
 });
 
 
@@ -728,4 +732,27 @@ test('Key-only quota management learns project identities only from explicit Goo
   assert.ok(q.indexOf('geminiProjectQuotaEvidence')<q.indexOf('geminiProjectQuotaFallback'));
   assert.match(q,/geminiProjectQuotaFallback\(self\.geminiPool\(\), from: resolved/);
   assert.doesNotMatch(html,/id="epubAIProject"|id="epubAIUpdateProject"/);
+});
+
+
+test('Quality watchdog allows the native 180s timeout and one retry while keeping fast and sample limits',()=>{
+  const start=src.indexOf('function aiProgress(){'),end=src.indexOf('function aiClearBlock(){',start);
+  assert.ok(start>=0&&end>start);
+  function check({quality=true,sample=false,elapsed,attemptElapsed,hidden=false}){
+    const cancelled=[],errors=[];
+    const now=500000;
+    const j={started:now-elapsed*1000,requestStarted:now-attemptElapsed*1000,requestId:'tr-test',received:0,partNo:0,parts:[{}],prefetch:true,sample,prefs:{translationSpeed:quality?'quality':'fast'},stage:'POST SSE · chờ HTTP'};
+    const sandbox={aiJob:j,Date:{now:()=>now},Math,document:{hidden},aiStatus(){},aiVisible(){return false;},aiPost:p=>cancelled.push(p),aiJobError:m=>errors.push(m)};
+    vm.runInNewContext(src.slice(start,end)+'\naiProgress();',sandbox);
+    return {cancelled:cancelled.length,errors:errors.length};
+  }
+  assert.equal(check({elapsed:120,attemptElapsed:120}).cancelled,0);
+  assert.equal(check({elapsed:180,attemptElapsed:180}).cancelled,0);
+  assert.equal(check({elapsed:200,attemptElapsed:200}).cancelled,1);
+  assert.equal(check({elapsed:362,attemptElapsed:180}).cancelled,0);
+  assert.equal(check({elapsed:421,attemptElapsed:10}).cancelled,1);
+  assert.equal(check({quality:false,elapsed:120,attemptElapsed:120}).cancelled,1);
+  assert.equal(check({sample:true,elapsed:90,attemptElapsed:90}).cancelled,1);
+  assert.equal(check({elapsed:210,attemptElapsed:210,hidden:true}).cancelled,0);
+  assert.match(src,/aiProgress\(\);\s*if\(aiJob!==j\)return;\s*if\(!aiPost\(\{action:'translate'/);
 });

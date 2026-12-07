@@ -1103,8 +1103,11 @@ function aiProgress(){
   aiStatus(message);
   if(!j.prefetch&&!j.sample&&aiVisible()&&aiActive()?.id===j.book.id)aiBanner(message,'progress');
   const requestSeconds=j.requestStarted?Math.floor((Date.now()-j.requestStarted)/1000):0;
-  const timeout=j.sample?90:120;
-  if((requestSeconds>=timeout||secs>300)&&!document.hidden&&Date.now()>=(j.resumeGraceUntil||0)){
+  // Give the native timeout and its one retry time to finish.
+  const quality=!j.sample&&j.prefs?.translationSpeed==='quality';
+  const timeout=j.sample?90:quality?200:120;
+  const jobTimeout=quality?420:300;
+  if((requestSeconds>=timeout||secs>jobTimeout)&&!document.hidden&&Date.now()>=(j.resumeGraceUntil||0)){
     const reason=j.stage||'chưa nhận xác nhận từ ứng dụng';
     const message='Hết thời gian chờ Gemini · '+j.received+' ký tự · '+reason+'. Không tự gửi lại.';
     aiPost({action:'cancel',requestId:j.requestId});aiJobError(message);
@@ -1143,6 +1146,7 @@ function aiSendPart(){
   j.transport=transport;
   aiEl('epubAIMetrics').textContent=(transport==='full'?'Non-streaming':'Streaming')+' · nguyên tác '+(j.repair?j.repair.group.source:j.parts[j.partNo].source).length+' ký tự · yêu cầu '+(system.length+prompt.length)+' ký tự · chỉ dẫn '+system.length;
   aiProgress();
+  if(aiJob!==j)return;
   if(!aiPost({action:'translate',requestId:j.requestId,system,prompt,model:j.model,fastTranslation:j.sample||j.prefs.translationSpeed!=='quality',structured:!!j.structuredRetry||!!j.repair,transport,sample:!!j.sample,manual:!!j.manual}))aiJobError('Không gửi được yêu cầu Gemini.');
 }
 function aiStart(book,data,{prefetch=false,force=false,sample=false}={}){
@@ -1216,8 +1220,8 @@ function aiBeginPending(){
   if(p.cached)aiSchedulePrefetch(p.book,p.data.index);else aiStart(p.book,p.data);
 }
 function aiAcceptTranslationState(j,d,now=Date.now()){
-  // Native retries only once with the same key. Give that new attempt its
-  // normal deadline without extending the overall 300-second job deadline.
+  // Native retries only once with the same key. Reset the per-attempt
+  // deadline without extending the bounded overall job deadline.
   if(d.networkRetry===true&&!j.networkRetried){
     j.networkRetried=true;j.received=0;j.requestStarted=now;
   }
