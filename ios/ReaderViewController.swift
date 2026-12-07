@@ -982,6 +982,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 return
             }
             var attempted = Set<String>()
+            // At most one transport retry for this request, including all
+            // credential/overload branches. No quota rotation.
+            var networkRetryUsed = false
             func requestGemini(_ credential: GeminiCredential, _ overloadRetry: Bool) {
                 guard self.geminiActiveIDs.contains(requestID) else { return }
                 attempted.insert(credential.id)
@@ -1003,14 +1006,32 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             payload["modelUsed"] = model
                             payload["keyLabel"] = credential.label
                             payload["elapsedSeconds"] = Int(Date().timeIntervalSince(requestedAt))
+                            payload["networkRetried"] = networkRetryUsed
                             self.geminiRespond(payload)
                         }
                         func fail(_ message: String, code: Int = 0) {
                             finish(["errorCode": code, "error": String(message.replacingOccurrences(of: credential.key, with: "••••").prefix(900))])
                         }
-                        if let error = error {
+                        // If quota/payment headers were already received, honor them
+                        // even when reading the error body itself lost connection.
+                        if let error = error, status != 402 && status != 429 {
                             let ns = error as NSError
-                            fail("Kết nối Gemini (\(ns.domain) \(ns.code)): \(error.localizedDescription)")
+                            if !sample && !networkRetryUsed &&
+                                ns.domain == NSURLErrorDomain &&
+                                ns.code == NSURLErrorNetworkConnectionLost &&
+                                (status == 0 || (200...299).contains(status)) &&
+                                self.geminiCooldown(credential) <= Date().timeIntervalSince1970 {
+                                networkRetryUsed = true
+                                self.geminiRespond(["action": "translationState", "requestId": requestID,
+                                                    "networkRetry": true,
+                                                    "stage": credential.label + " · Mất kết nối, thử lại 1/1"])
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                                    guard self.geminiActiveIDs.contains(requestID) else { return }
+                                    requestGemini(credential, overloadRetry)
+                                }
+                                return
+                            }
+                            fail("Kết nối Gemini (\(ns.domain) \(ns.code)): \(error.localizedDescription)", code: status)
                             return
                         }
                         self.geminiRespond(["action": "translationState", "requestId": requestID,

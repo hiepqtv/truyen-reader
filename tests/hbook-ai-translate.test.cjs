@@ -318,7 +318,7 @@ test('Temporary app switches keep the current request and silent cancellation cl
   h.aiCancel(false);
   assert.equal(h.job(),null);
   assert.ok(h.log.some(x=>x?.action==='cancel'&&x.requestId==='tr-current'));
-  assert.ok(h.log.some(x=>typeof x==='string'&&x.startsWith('Đã dừng;')));
+  assert.ok(h.log.some(x=>typeof x==='string'&&x==='Đã hủy dịch.'));
   assert.match(src,/addEventListener\('visibilitychange',aiHandleVisibility\)/);
   assert.match(src,/!document\.hidden&&Date\.now\(\)>=\(j\.resumeGraceUntil\|\|0\)/);
   assert.match(src,/if\(document\.hidden\|\|epoch!==aiPrefetchEpoch/);
@@ -350,7 +350,7 @@ test('Streaming probe honors minimum thinking, preserves HTTP status on transpor
   const start=src.indexOf("if(d.action==='test'){"),end=src.indexOf('const j=aiJob;',start);
   assert.ok(start>=0&&end>start);
   assert.doesNotMatch(src.slice(start,end),/hbookAISetPrefs/);
-  assert.match(src.slice(start,end),/chưa xác nhận dịch được/);
+  assert.match(src.slice(start,end),/Chưa thử dịch/);
 });
 
 test('Simplified settings remove memory and previews without changing stored translations or probe status',()=>{
@@ -499,4 +499,67 @@ test('Compact translation labels preserve persisted values, controls and useful 
   assert.match(src,/system\.length\+prompt\.length/);
   assert.match(src,/d\.error/);
   assert.match(src,/j\.metrics\.tokens/);
+});
+
+
+test('Prompt compaction removes exact duplicated instruction paragraphs without altering distinct rules, source or stored settings',()=>{
+  const rule='Giữ nguyên tên riêng, mã hiệu, số liệu và mọi tình tiết của nguyên tác.';
+  const style='Dùng văn phong tiếng Việt tự nhiên và xưng hô đúng quan hệ nhân vật.';
+  const custom='Tên Tần Tranh giữ nguyên; trong lời kể dùng hắn.';
+  const book={aiPrompt:rule+'\n\n'+custom,aiDictionary:'秦铮=Tần Tranh\n曦辉=Hi Huy\n曦族=Hi tộc\n秦= Tần'};
+  const prefs={translationSystem:rule+'\n\n{style_prompt}\n\n{style_prompt}',translationStyle:style+'\n\n'+rule,glossary:true};
+  const before=JSON.stringify({book,prefs});
+  const parts=f.aiBuildTranslationParts(data);
+  const out=f.aiPromptFor({parts,book,prefs,index:0},0);
+  assert.equal(out.system.split(rule).length-1,1);
+  assert.equal(out.system.split(style).length-1,1);
+  assert.ok(out.system.includes(custom));
+  assert.match(out.system,/秦铮 = Tần Tranh/);
+  assert.match(out.system,/曦辉 = Hi Huy/);
+  assert.match(out.system,/秦 = Tần/);
+  assert.doesNotMatch(out.system,/曦族|Hi tộc|\{style_prompt\}/);
+  for(const e of parts[0].entries)assert.ok(out.prompt.includes(e.text));
+  assert.equal(JSON.stringify({book,prefs}),before);
+  const a=src.indexOf('function aiCompactInstructions('),b=src.indexOf('function aiTranslationInstructions(',a);
+  const compact=vm.runInNewContext(src.slice(a,b)+'\naiCompactInstructions');
+  const fenced='~~~txt\n'+rule+'\n\n'+rule+'\n~~~';
+  assert.equal(compact(fenced),fenced);
+  assert.equal(compact(rule+'\n\n'+style+'\n\n'+rule),rule+'\n\n'+style);
+  assert.equal(compact(rule+'\n\nKhông đổi tên.\n\n'+custom),rule+'\n\nKhông đổi tên.\n\n'+custom);
+});
+
+test('Network connection loss retries only the same credential once, preserves HTTP quota and cancellation, and refreshes the per-attempt deadline',()=>{
+  const a=src.indexOf('function aiAcceptTranslationState('),b=src.indexOf('function aiReceive(',a);
+  const accept=vm.runInNewContext(src.slice(a,b)+'\naiAcceptTranslationState');
+  const job={received:328,requestStarted:100,started:50,networkRetried:false};
+  accept(job,{networkRetry:true,stage:'API 6 · Mất kết nối, thử lại 1/1'},300);
+  assert.equal(job.received,0);assert.equal(job.requestStarted,300);assert.equal(job.started,50);
+  assert.equal(job.networkRetried,true);assert.match(job.stage,/thử lại 1\/1/);
+  job.received=15;
+  accept(job,{networkRetry:true,stage:'Đang nhận'},400);
+  assert.equal(job.received,15);assert.equal(job.requestStarted,300);
+  accept(job,{stage:'HTTP 200'},500);
+  assert.equal(job.requestStarted,300);
+  assert.match(src,/j\.sample\?90:120/);
+  assert.match(src,/secs>300/);
+  assert.match(src,/j\.networkRetried=false/);
+  assert.match(src,/aiAcceptTranslationState\(j,d\);aiProgress\(\)/);
+  assert.match(native,/var networkRetryUsed = false/);
+  assert.match(native,/if let error = error, status != 402 && status != 429/);
+  const n=native.indexOf('if !sample && !networkRetryUsed'),end=native.indexOf('self.geminiRespond(["action": "translationState", "requestId": requestID,',native.indexOf('fail("Kết nối Gemini',n));
+  assert.ok(n>=0&&end>n);
+  const retry=native.slice(n,end);
+  assert.match(retry,/ns\.domain == NSURLErrorDomain/);
+  assert.match(retry,/ns\.code == NSURLErrorNetworkConnectionLost/);
+  assert.match(retry,/\(status == 0 \|\| \(200\.\.\.299\)\.contains\(status\)\)/);
+  assert.match(retry,/geminiCooldown\(credential\) <= Date\(\)\.timeIntervalSince1970/);
+  assert.match(retry,/networkRetryUsed = true/);
+  assert.match(retry,/"networkRetry": true/);
+  assert.match(retry,/guard self\.geminiActiveIDs\.contains\(requestID\) else \{ return \}/);
+  assert.match(retry,/requestGemini\(credential, overloadRetry\)/);
+  assert.doesNotMatch(retry,/requestGemini\(next|pool\.first/);
+  assert.match(native,/payload\["networkRetried"\] = networkRetryUsed/);
+  assert.match(src,/d\.networkRetried\?' · thử lại 1':''/);
+  const q=native.slice(native.indexOf('case 402, 429:'),native.indexOf('case 503, 504:'));
+  assert.match(q,/geminiMarkQuota/);assert.doesNotMatch(q,/requestGemini\(/);
 });
