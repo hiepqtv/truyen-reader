@@ -764,9 +764,31 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         if billingReasons.contains(where: { reason.split(separator: " ").contains(Substring($0)) }) || explicit.contains(where: { lower.contains($0) }) { return "payment" }
         let quotaIDs = details.flatMap { ($0["violations"] as? [[String: Any]] ?? []).compactMap { $0["quotaId"] as? String } }.joined(separator: " ").lowercased()
         let evidence = lower + " " + quotaIDs
+        // Spend-based and account/organization-wide limits are not ordinary project RPM/RPD.
+        let shared = ["spend-based", "spend based", "spend rate limit", "spend limit", "spend-based rate limit", "spendrate", "account-wide", "account wide", "organization-wide", "organization wide", "per account", "per organization", "per user", "per billing account"]
+        if shared.contains(where: { evidence.contains($0) }) { return "shared" }
         if evidence.contains("per day") || evidence.contains("daily") || evidence.contains("requestsperday") { return "daily" }
         if evidence.contains("per minute") || evidence.contains("perminute") { return "minute" }
         return "quota"
+    }
+    // Failover only between explicitly identified, distinct projects that are
+    // authorized for the workload. Unknown/shared limits and billing stops
+    // are not eligible. Never clear or shorten a recorded cooldown.
+    private func geminiProjectQuotaFallback(_ pool: [GeminiCredential], from current: GeminiCredential,
+                                            attempted: Set<String>, model: String, kind: String) -> GeminiCredential? {
+        guard (kind == "daily" || kind == "minute"), !current.project.isEmpty else { return nil }
+        let now = Date().timeIntervalSince1970
+        let groups = geminiQuotaGroups()
+        // Do not route around an active shared or unclassified legacy limit.
+        guard (groups["all"] ?? 0) <= now, (groups["project:"] ?? 0) <= now else { return nil }
+        guard let i = pool.firstIndex(where: { $0.id == current.id }) else { return nil }
+        let ordered = Array(pool.dropFirst(i + 1)) + Array(pool.prefix(i))
+        return ordered.first(where: {
+            !attempted.contains($0.id) &&
+            !$0.project.isEmpty && $0.project != current.project &&
+            geminiCooldown($0) <= now &&
+            !geminiLegacyNeedsConfirmation($0, model: model)
+        })
     }
     private func geminiQuotaScope(_ credential: GeminiCredential) -> String {
         let groups = geminiQuotaGroups()
@@ -781,6 +803,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             let reasons = UserDefaults.standard.dictionary(forKey: geminiQuotaReasonPreference) as? [String: String] ?? [:]
             let reasonScope = inherited > scoped ? "project:" : scope
             if reasons[reasonScope] == "payment" { return "billing" }
+            if reasons[reasonScope] == "shared" { return "shared" }
             if reasons[reasonScope] == "daily" { return "daily" }
             if reasons[reasonScope] == "minute" { return "minute" }
             return credential.project.isEmpty ? "unknown" : "project"
@@ -909,10 +932,20 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 return
             }
             let pool = geminiPool()
-            guard let first = geminiSelected(pool) else {
+            guard let selected = geminiSelected(pool) else {
                 geminiRespond(["action": "translated", "requestId": requestID, "error": "Chưa có Gemini API key."])
                 return
             }
+            let sample = packet["sample"] as? Bool ?? false
+            var initialCredential = selected
+            var initialFallbackNotice = ""
+            if !sample && geminiCooldown(selected) > Date().timeIntervalSince1970,
+               let next = geminiProjectQuotaFallback(pool, from: selected, attempted: [selected.id],
+                                                     model: model, kind: geminiQuotaScope(selected)) {
+                initialCredential = next
+                initialFallbackNotice = selected.label + " hết quota · " + next.label
+            }
+            let first = initialCredential
             guard geminiCooldown(first) <= Date().timeIntervalSince1970 else {
                 let until = geminiCooldown(first)
                 let scope = geminiQuotaScope(first)
@@ -939,7 +972,6 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             }
             geminiActiveIDs.insert(requestID)
             let requestedAt = Date()
-            let sample = packet["sample"] as? Bool ?? false
             let useFull: Bool
             if #available(iOS 15.0, *) {
                 useFull = !sample && packet["transport"] as? String == "full"
@@ -984,12 +1016,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             }
             var attempted = Set<String>()
             // At most one transport retry for this request, including all
-            // credential/overload branches. No quota rotation.
+            // credential/overload branches.
             var networkRetryUsed = false
+            var fallbackCount = initialFallbackNotice.isEmpty ? 0 : 1
+            var fallbackNotice = initialFallbackNotice
             func requestGemini(_ credential: GeminiCredential, _ overloadRetry: Bool) {
                 guard self.geminiActiveIDs.contains(requestID) else { return }
                 attempted.insert(credential.id)
                 self.geminiRespond(["action": "translationState", "requestId": requestID,
+                                    "fallbackCount": fallbackCount, "fallbackNotice": fallbackNotice,
                                     "stage": credential.label + " · " + (useFull ? "POST · chờ bản dịch hoàn chỉnh" : "POST SSE · chờ HTTP") + " · " + thinkingMode])
                 func handleResponse(_ data: Data?, _ response: URLResponse?, _ error: Error?) {
                     DispatchQueue.main.async { [weak self] in
@@ -1008,6 +1043,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             payload["keyLabel"] = credential.label
                             payload["elapsedSeconds"] = Int(Date().timeIntervalSince(requestedAt))
                             payload["networkRetried"] = networkRetryUsed
+                            payload["fallbackCount"] = fallbackCount
+                            payload["fallbackNotice"] = fallbackNotice
                             self.geminiRespond(payload)
                         }
                         func fail(_ message: String, code: Int = 0) {
@@ -1045,8 +1082,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         let message = apiError["message"] as? String ?? ""
                         switch status {
                         case 402, 429:
-                            // Stop, preserve the provider cooldown, and never retry against another
-                            // project to evade the provider's usage restrictions.
+                            // Record the actual quota before considering an eligible distinct project.
+                            // Billing, shared and unknown-scope limits always stop.
                             let details = apiError["details"] as? [[String: Any]] ?? []
                             let kind = self.geminiQuotaKind(status, message: message, details: details)
                             var delay = max(60, Double(http?.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60)
@@ -1059,6 +1096,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             self.geminiMarkQuota(credential, seconds: delay, kind: kind)
                             self.geminiKeyStatus()
                             let scope = self.geminiQuotaScope(credential)
+                            if !sample && status == 429,
+                               let next = self.geminiProjectQuotaFallback(pool, from: credential,
+                                                                          attempted: attempted, model: model, kind: kind) {
+                                fallbackCount += 1
+                                fallbackNotice = credential.label + " hết quota · " + next.label
+                                requestGemini(next, false)
+                                return
+                            }
                             let label = kind == "payment" ? "Lỗi thanh toán được Google xác nhận; kiểm tra Billing." : kind == "daily" ? "Chạm hạn mức ngày." : kind == "minute" ? "Chạm hạn mức theo phút." : "Chạm hạn mức API; chưa rõ loại."
                             let safe = String(message.replacingOccurrences(of: credential.key, with: "••••").prefix(650))
                             finish(["errorCode": status, "retryAt": self.geminiCooldown(credential), "quotaScope": scope, "quotaKind": kind,
@@ -1083,7 +1128,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                 fail("HTTP \(status): Khóa đang chọn không hợp lệ. \(message)", code: status)
                                 return
                             }
-                            if let next = pool.first(where: { !attempted.contains($0.id) && self.geminiCooldown($0) <= Date().timeIntervalSince1970 }) {
+                            if let next = pool.first(where: { !attempted.contains($0.id) && self.geminiCooldown($0) <= Date().timeIntervalSince1970 && !self.geminiLegacyNeedsConfirmation($0, model: model) }) {
                                 requestGemini(next, false); return
                             }
                             fail("Không còn khóa Gemini hợp lệ.", code: 401); return

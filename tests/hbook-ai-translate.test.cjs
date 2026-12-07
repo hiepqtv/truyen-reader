@@ -293,7 +293,7 @@ test('Unscoped legacy cooldown is advisory for named projects; scoped limits rem
   assert.ok(start>=0&&end>start);
   const quota=native.slice(start,end);
   assert.match(quota,/geminiMarkQuota\(credential, seconds: delay, kind: kind\)/);
-  assert.doesNotMatch(quota,/requestGemini\(/);
+  assert.match(quota,/if !sample && status == 429,\s*let next = self\.geminiProjectQuotaFallback/);
   assert.match(quota,/return/);
 });
 
@@ -431,7 +431,7 @@ test('TXT import is available for every prompt, accepts UTF-8 and BOM-marked UTF
   assert.doesNotMatch(src,/khóa trong Keychain ·/);
 });
 
-test('One successful request confirms only the selected credential and model for the old advisory; actual quota limits still stop',()=>{
+test('One successful request confirms only the selected credential and model for the old advisory; shared quota limits still stop',()=>{
   const a=src.indexOf('function aiRetryTime('),b=src.indexOf('function aiRenderKeyPool(',a);
   const {aiLegacyPending}=vm.runInNewContext(src.slice(a,b)+'\n({aiLegacyPending})');
   const model='gemini-3.6-flash',old=Date.now()/1000+3600;
@@ -459,7 +459,7 @@ test('One successful request confirms only the selected credential and model for
   assert.match(native.slice(success,success+400),/self\.geminiKeyStatus\(\)[\s\S]*finish\(/);
   const quota=native.slice(native.indexOf('case 402, 429:'),native.indexOf('case 503, 504:'));
   assert.match(quota,/geminiMarkQuota/);
-  assert.doesNotMatch(quota,/geminiConfirmLegacyAfterSuccess|requestGemini\(/);
+  assert.doesNotMatch(quota,/geminiConfirmLegacyAfterSuccess/);
 });
 
 
@@ -561,7 +561,7 @@ test('Network connection loss retries only the same credential once, preserves H
   assert.match(native,/payload\["networkRetried"\] = networkRetryUsed/);
   assert.match(src,/d\.networkRetried\?' · thử lại 1':''/);
   const q=native.slice(native.indexOf('case 402, 429:'),native.indexOf('case 503, 504:'));
-  assert.match(q,/geminiMarkQuota/);assert.doesNotMatch(q,/requestGemini\(/);
+  assert.match(q,/geminiMarkQuota/);assert.match(q,/if !sample && status == 429,\s*let next = self\.geminiProjectQuotaFallback/);
 });
 
 
@@ -581,5 +581,40 @@ test('Quota status shows the actual API label and no verbose message or retry ti
   assert.match(native,/"retryAt": until, "quotaScope": scope,\s*"keyLabel": first.label/);
   assert.match(native,/geminiMarkQuota\(credential, seconds: delay, kind: kind\)/);
   const q=native.slice(native.indexOf('case 402, 429:'),native.indexOf('case 503, 504:'));
-  assert.doesNotMatch(q,/requestGemini\(/);
+  assert.match(q,/if !sample && status == 429,\s*let next = self\.geminiProjectQuotaFallback/);
+});
+
+
+test('Project-scoped failover respects cooldown, known distinct projects, shared limits, sample isolation, and attempt bounds',()=>{
+  const a=native.indexOf('private func geminiProjectQuotaFallback('),b=native.indexOf('private func geminiQuotaScope(',a);
+  assert.ok(a>=0&&b>a);
+  const helper=native.slice(a,b);
+  assert.match(helper,/kind == "daily" \|\| kind == "minute"/);
+  assert.match(helper,/!current\.project\.isEmpty/);
+  assert.match(helper,/groups\["all"\].*<= now, \(groups\["project:"\] \?\? 0\) <= now/);
+  assert.match(helper,/Array\(pool\.dropFirst\(i \+ 1\)\) \+ Array\(pool\.prefix\(i\)\)/);
+  assert.match(helper,/!attempted\.contains\(\$0\.id\)/);
+  assert.match(helper,/!\$0\.project\.isEmpty && \$0\.project != current\.project/);
+  assert.match(helper,/geminiCooldown\(\$0\) <= now/);
+  assert.match(helper,/!geminiLegacyNeedsConfirmation\(\$0, model: model\)/);
+  const q=native.slice(native.indexOf('case 402, 429:'),native.indexOf('case 503, 504:'));
+  assert.ok(q.indexOf('geminiMarkQuota')<q.indexOf('geminiProjectQuotaFallback'));
+  assert.match(q,/if !sample && status == 429,/);
+  assert.match(q,/attempted: attempted, model: model, kind: kind/);
+  assert.match(q,/requestGemini\(next, false\)/);
+  assert.match(native,/attempted\.insert\(credential\.id\)/);
+  assert.match(native,/if !sample && geminiCooldown\(selected\) > Date\(\)\.timeIntervalSince1970,/);
+  assert.match(native,/if shared\.contains\(where: \{ evidence\.contains\(\$0\) \}\) \{ return "shared" \}/);
+  assert.match(native,/UserDefaults\.standard\.set\(credential\.id, forKey: self\.geminiSelectedPreference\)/);
+  const x=src.indexOf('function aiAcceptTranslationState('),y=src.indexOf('function aiReceive(',x);
+  const accept=vm.runInNewContext(src.slice(x,y)+'\naiAcceptTranslationState');
+  const job={received:5,requestStarted:10,started:1,fallbackCount:0};
+  accept(job,{fallbackCount:1,fallbackNotice:'API 6 hết quota · API 7',stage:'API 7'},80);
+  assert.equal(job.received,0);assert.equal(job.requestStarted,80);assert.equal(job.started,1);
+  assert.equal(job.fallbackNotice,'API 6 hết quota · API 7');
+  job.received=10;accept(job,{fallbackCount:1,stage:'HTTP 200'},90);
+  assert.equal(job.received,10);assert.equal(job.requestStarted,80);
+  accept(job,{fallbackCount:2,fallbackNotice:'API 7 hết quota · API 1',stage:'API 1'},100);
+  assert.equal(job.received,0);assert.equal(job.requestStarted,100);assert.equal(job.started,1);
+  assert.match(src,/secs>300/);
 });
