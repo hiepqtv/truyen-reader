@@ -729,6 +729,36 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         // It is unscoped evidence, not a confirmed limit on every named project.
         return credential.project.isEmpty ? max(groups["all"] ?? 0, scoped) : scoped
     }
+    // A successful generation confirms only this credential, project and model
+    // during this exact legacy advisory window. It never changes a real quota deadline.
+    private let geminiLegacyProofPreference = "hbook.gemini.legacyConfirmedModels"
+    private func geminiLegacyProofPrefix(_ credential: GeminiCredential) -> String {
+        credential.id + "|" + credential.project + "|"
+    }
+    private func geminiLegacyProofs() -> [String: Double] {
+        UserDefaults.standard.dictionary(forKey: geminiLegacyProofPreference) as? [String: Double] ?? [:]
+    }
+    private func geminiConfirmedLegacyModels(_ credential: GeminiCredential) -> [String] {
+        let legacy = geminiQuotaGroups()["all"] ?? 0
+        guard legacy > Date().timeIntervalSince1970, !credential.project.isEmpty else { return [] }
+        let prefix = geminiLegacyProofPrefix(credential)
+        return geminiLegacyProofs().compactMap { key, deadline in
+            guard deadline == legacy, key.hasPrefix(prefix) else { return nil }
+            return String(key.dropFirst(prefix.count))
+        }.sorted()
+    }
+    private func geminiLegacyNeedsConfirmation(_ credential: GeminiCredential, model: String) -> Bool {
+        let legacy = geminiQuotaGroups()["all"] ?? 0
+        return legacy > Date().timeIntervalSince1970 && !geminiConfirmedLegacyModels(credential).contains(model)
+    }
+    private func geminiConfirmLegacyAfterSuccess(_ credential: GeminiCredential, model: String) {
+        let legacy = geminiQuotaGroups()["all"] ?? 0
+        guard legacy > Date().timeIntervalSince1970, !credential.project.isEmpty,
+              geminiCooldown(credential) <= Date().timeIntervalSince1970 else { return }
+        var proofs = geminiLegacyProofs().filter { $0.value == legacy }
+        proofs[geminiLegacyProofPrefix(credential) + model] = legacy
+        UserDefaults.standard.set(proofs, forKey: geminiLegacyProofPreference)
+    }
     private let geminiQuotaReasonPreference = "hbook.gemini.quotaReasons"
     private func geminiMarkQuota(_ credential: GeminiCredential, seconds: Double, kind: String) {
         var groups = geminiQuotaGroups()
@@ -823,6 +853,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             ["id": item.id, "label": item.label, "project": item.project,
              "masked": "••••" + String(item.key.suffix(4)),
              "retryAt": geminiCooldown(item), "quotaScope": geminiQuotaScope(item),
+             "legacyConfirmedModels": geminiConfirmedLegacyModels(item),
              "tokens": UserDefaults.standard.integer(forKey: "hbook.gemini.tokens." + item.id)]
         }
         geminiRespond(["action": action, "ok": ok, "error": error, "hasKey": !pool.isEmpty,
@@ -948,13 +979,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 geminiKeyStatus()
                 return
             }
-            // During the legacy unscoped cooldown, do not start speculative
-            // generation automatically. A user may initiate a normal request
-            // for their selected, authorized project. Never chain quota retries.
-            if (geminiQuotaGroups()["all"] ?? 0) > Date().timeIntervalSince1970,
+            // Unscoped legacy evidence is advisory for a named project after
+            // successful generation with this same key and model. The real
+            // project cooldown above remains authoritative for every request.
+            if geminiLegacyNeedsConfirmation(first, model: model),
                packet["manual"] as? Bool != true {
                 geminiRespond(["action": "translated", "requestId": requestID,
-                               "error": "Có trạng thái hạn mức chung từ bản cũ chưa rõ phạm vi. Chọn đúng dự án được phép sử dụng rồi bấm Dịch lại chương. Hbook không tự gửi yêu cầu trong thời gian này."])
+                               "error": "Trạng thái cũ: bấm Dịch lại chương một lần để xác nhận khóa và model đang chọn."])
                 return
             }
             guard geminiActiveIDs.isEmpty else {
@@ -1114,6 +1145,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         let usageKey = "hbook.gemini.tokens." + credential.id
                         UserDefaults.standard.set(UserDefaults.standard.integer(forKey: usageKey) + max(0, tokens), forKey: usageKey)
                         UserDefaults.standard.set(credential.id, forKey: self.geminiSelectedPreference)
+                        self.geminiConfirmLegacyAfterSuccess(credential, model: model)
+                        // Publish confirmation before JS completes the chapter and schedules prefetch.
+                        self.geminiKeyStatus()
                         finish(["modelUsed": model, "transport": transport, "text": result, "tokens": tokens, "finishReason": reason,
                                 "keyLabel": credential.label, "thinkingMode": thinkingMode, "elapsedSeconds": Int(Date().timeIntervalSince(requestedAt)),
                                 "thoughtTokens": usage["thoughtsTokenCount"] as? Int ?? 0])

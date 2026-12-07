@@ -284,7 +284,7 @@ test('Unscoped legacy cooldown is advisory for named projects; scoped limits rem
   assert.match(native,/packet\["manual"\] as\? Bool != true/);
   assert.match(src,/manual:force\|\|sample/);
   assert.match(src,/manual:!!j\.manual/);
-  assert.match(src,/if\(aiRetryTime\(aiKeySnapshot\?\.legacyRetryAt\)\|\|!aiAutoEnabled\(\)/);
+  assert.match(src,/if\(aiLegacyPending\(aiKeySnapshot,aiPrefs\(\)\.model\|\|aiDefaultModel\)\|\|!aiAutoEnabled\(\)/);
   const start=native.indexOf('case 402, 429:'),end=native.indexOf('case 503, 504:',start);
   assert.ok(start>=0&&end>start);
   const quota=native.slice(start,end);
@@ -425,4 +425,35 @@ test('TXT import is available for every prompt, accepts UTF-8 and BOM-marked UTF
   assert.match(native,/guard project\.isEmpty \|\| project\.range/);
   assert.doesNotMatch(html,/Không cần nhập lại API Key|Lưu trong Keychain iPhone/);
   assert.doesNotMatch(src,/khóa trong Keychain ·/);
+});
+
+test('One successful request confirms only the selected credential and model for the old advisory; actual quota limits still stop',()=>{
+  const a=src.indexOf('function aiRetryTime('),b=src.indexOf('function aiRenderKeyPool(',a);
+  const {aiLegacyPending}=vm.runInNewContext(src.slice(a,b)+'\n({aiLegacyPending})');
+  const model='gemini-3.6-flash',old=Date.now()/1000+3600;
+  const selected={id:'a',project:'project-a',retryAt:0,legacyConfirmedModels:[]};
+  const other={id:'b',project:'project-b',legacyConfirmedModels:[]};
+  const snapshot={legacyRetryAt:old,selectedId:'a',keys:[selected,other]};
+  assert.equal(aiLegacyPending(snapshot,model),true);
+  selected.legacyConfirmedModels=[model];
+  assert.equal(aiLegacyPending(snapshot,model),false);
+  assert.equal(aiLegacyPending(snapshot,'gemini-3.5-flash-lite'),true);
+  assert.equal(aiLegacyPending({...snapshot,selectedId:'b'},model),true);
+  assert.equal(aiLegacyPending({...snapshot,legacyRetryAt:0},model),false);
+  assert.equal(aiLegacyPending({...snapshot,keys:[{...selected,project:''}]},model),true);
+  assert.equal(aiLegacyPending(null,model),false);
+  assert.match(native,/credential\.id \+ "\|" \+ credential\.project \+ "\|"/);
+  assert.match(native,/guard deadline == legacy, key\.hasPrefix\(prefix\)/);
+  assert.match(native,/guard legacy > Date\(\)\.timeIntervalSince1970, !credential\.project\.isEmpty,/);
+  assert.match(native,/proofs\[geminiLegacyProofPrefix\(credential\) \+ model\] = legacy/);
+  assert.match(native,/"legacyConfirmedModels": geminiConfirmedLegacyModels\(item\)/);
+  const guardPos=native.indexOf('guard geminiCooldown(first) <= Date()');
+  const legacyPos=native.indexOf('if geminiLegacyNeedsConfirmation(first, model: model)');
+  assert.ok(guardPos>=0&&legacyPos>guardPos);
+  const success=native.indexOf('self.geminiConfirmLegacyAfterSuccess(credential, model: model)');
+  assert.ok(success>native.indexOf('guard reason == "STOP"'));
+  assert.match(native.slice(success,success+400),/self\.geminiKeyStatus\(\)[\s\S]*finish\(/);
+  const quota=native.slice(native.indexOf('case 402, 429:'),native.indexOf('case 503, 504:'));
+  assert.match(quota,/geminiMarkQuota/);
+  assert.doesNotMatch(quota,/geminiConfirmLegacyAfterSuccess|requestGemini\(/);
 });
