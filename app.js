@@ -295,12 +295,12 @@ function renderBooks(){
     const title=document.createElement('span');title.className='book-title';title.textContent=bookDisplayTitle(b);title.title=bookDisplayTitle(b);
     const sub=document.createElement('span');sub.className='book-chapter';sub.textContent=b.chapter||'Chưa có chương';sub.title=b.chapter||'';
     info.append(title,sub);read.append(cover,info);read.onclick=()=>openBook(b.id);
-    const actions=document.createElement('div');actions.className='book-actions';
     const more=document.createElement('button');more.type='button';more.className='book-more-btn';more.title='Thông tin truyện';
     const symbol=document.createElement('span');symbol.className='book-info-symbol';symbol.textContent='i';symbol.setAttribute('aria-hidden','true');more.append(symbol);
     more.setAttribute('aria-label','Thông tin '+bookDisplayTitle(b));more.setAttribute('aria-haspopup','dialog');
     more.onclick=e=>{e.stopPropagation();openBookInfo(b.id,more);};
-    actions.append(more);row.append(read,actions);host.append(row);
+    // A direct sibling avoids the legacy div minimum-width rule and nested buttons.
+    row.append(read,more);host.append(row);
   }
 }
 function edit(id){

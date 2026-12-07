@@ -202,8 +202,11 @@ test('Compact library badges remain within the top of each cover and keep a larg
   const render=app.slice(app.indexOf('function renderBooks(){'),app.indexOf('function edit(id){'));
   assert.match(render,/symbol\.textContent='i'/);
   assert.match(render,/openBookInfo\(b\.id,more\)/);
-  assert.match(css,/#books \.book-actions\{position:absolute;top:0;right:0;left:auto;bottom:auto;width:44px;height:44px;aspect-ratio:auto/);
-  assert.match(css,/#books \.book-info-symbol\{[^}]*width:26px;height:26px/);
+  assert.doesNotMatch(render,/className='book-actions'/);
+  assert.match(render,/row\.append\(read,more\)/);
+  assert.match(css,/#books \.book > \.book-more-btn\{position:absolute;top:0;right:0;left:auto;bottom:auto;[^}]*min-width:44px;min-height:44px;width:44px;height:44px/);
+  assert.match(css,/#books \.book-info-symbol\{[^}]*width:20px;height:20px/);
+  assert.match(css,/#books \.book\{overflow:hidden;border-radius:6px;isolation:isolate\}/);
   assert.match(css,/#books \.book-percent\{position:absolute;top:4px;left:4px;right:auto/);
   assert.match(html,/aria-label="Sắp xếp theo lần đọc gần nhất"/);
   assert.match(app,/s\.total\.toLocaleString\('vi-VN'\)\+' mục'/);
@@ -227,4 +230,29 @@ test('Hbook containing app is portrait-only and the packaged IPA orientation is 
   const release=workflow.indexOf('gh release create');
   assert.ok(patch>=0&&patch<copy&&copy<zip&&zip<verify&&verify<release);
   assert.match(workflow,/if info\.get\(key\) != \["UIInterfaceOrientationPortrait"\]:/);
+});
+
+test('Each library card owns exactly one information button after sorting and filtering',()=>{
+  const a=app.indexOf('function sortRecentLibrary('),b=app.indexOf('function edit(id){',a);
+  function element(tag){
+    return {tag,children:[],style:{setProperty(){}},append(...items){this.children.push(...items);},replaceChildren(){this.children=[];},setAttribute(k,v){this[k]=v;}};
+  }
+  const host=element('div'),sortBtn=element('button'),opened=[],read=[];
+  const books=[{id:'web',title:'Danh Sách',lastReadAt:1},{id:'epub',title:'Cơ Giáp',lastReadAt:2},{id:'legacy',title:'Mạt Thế',lastReadAt:3}];
+  const ctx={books,librarySort:'added',libraryQuery:'',document:{createElement:element},$:id=>id==='books'?host:sortBtn,bookDisplayTitle:b=>b.title,makeLibraryCover:()=>element('span'),libraryBookSummary:()=>({}),openBookInfo:id=>opened.push(id),openBook:id=>read.push(id)};
+  const render=vm.runInNewContext(app.slice(a,b)+'\nrenderBooks',ctx);
+  function verify(ids){
+    assert.equal(host.children.length,ids.length);
+    for(let i=0;i<ids.length;i++){
+      const card=host.children[i];
+      assert.equal(card.children.length,2);
+      const [reader,info]=card.children;
+      assert.equal(reader.className,'book-open');assert.equal(info.className,'book-more-btn');assert.equal(info.children.length,1);assert.equal(info.children[0].textContent,'i');
+      info.onclick({stopPropagation(){}});assert.equal(opened.at(-1),ids[i]);
+      reader.onclick();assert.equal(read.at(-1),ids[i]);
+    }
+  }
+  render();verify(['web','epub','legacy']);
+  ctx.librarySort='recent';render();verify(['legacy','epub','web']);
+  ctx.libraryQuery='Mạt Thế';render();verify(['legacy']);
 });
