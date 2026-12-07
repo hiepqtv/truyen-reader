@@ -896,7 +896,7 @@ function aiPromptFor(job,partNo){
       structured?'Trả đủ '+group.entries.length+' phần tử JSON đúng ID.':'Trả đủ '+group.entries.length+' đoạn có mốc, từ '+aiMarker(group.entries[0].id)+' đến '+aiMarker(group.entries[group.entries.length-1].id)+'.'].filter(Boolean).join('\n\n')};
 }
 let aiBook=null,aiJob=null,aiPending=null,aiHasKey=null,aiBlock='',aiBannerTimer=null,aiTicker=null,aiPrefetchEpoch=0;
-let aiQuotaBlockedUntil=0;
+let aiQuotaBlockedUntil=0,aiQuotaRefreshTimer=null;
 const aiAutoEnabled=()=>aiPrefs().auto!==false;
 function aiBanner(message,kind='info'){
   const el=aiEl('epubAIReaderStatus');if(!el)return;
@@ -1130,6 +1130,16 @@ function aiRenderKeyPool(d){
   info.textContent=time?selected.label+' · '+aiQuotaLabel(selected):legacy?'Cần xác nhận API: Dịch lại chương.':'';
   info.classList.toggle('hidden',!info.textContent);
 }
+// Refresh only local key state at the next recorded deadline; never send a
+// generation probe or revive a provider limit early.
+function aiScheduleQuotaRefresh(snapshot){
+  if(aiQuotaRefreshTimer!==null){clearTimeout(aiQuotaRefreshTimer);aiQuotaRefreshTimer=null;}
+  const now=Date.now()/1000;
+  const deadlines=[snapshot?.legacyRetryAt,...(snapshot?.keys||[]).map(k=>k.retryAt)].map(Number).filter(t=>Number.isFinite(t)&&t>now);
+  if(!deadlines.length)return;
+  const delay=Math.max(250,Math.min(2147483000,Math.ceil((Math.min(...deadlines)-now)*1000)+250));
+  aiQuotaRefreshTimer=setTimeout(()=>{aiQuotaRefreshTimer=null;aiPost({action:'keyStatus'});},delay);
+}
 function aiSetBusy(){
   aiEl('epubAICancel').disabled=!aiJob;
   aiEl('epubAIRun').disabled=!!aiJob&&!aiJob.prefetch;
@@ -1297,7 +1307,10 @@ function aiAcceptTranslationState(j,d,now=Date.now()){
   // Native retries only once with the same key. Reset the per-attempt
   // deadline without extending the bounded overall job deadline.
   if(d.networkRetry===true&&!j.networkRetried){
-    j.networkRetried=true;j.received=0;j.requestStarted=now;
+    j.networkRetried=true;j.received=0;
+    // A provider-directed capacity backoff is not time spent awaiting HTTP.
+    const delay=Math.max(0,Math.min(31,Number(d.retryDelaySeconds)||0));
+    j.requestStarted=now+delay*1000;
   }
   const count=Number(d.fallbackCount||0);
   if(Number.isFinite(count)&&count>(j.fallbackCount||0)){
@@ -1310,7 +1323,7 @@ function aiReceive(encoded){
   let d;try{d=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))));}catch{return;}
   if(d.action==='pasteText'){aiReceivePaste(d);return;}
   if(['keyStatus','savedKey','deletedKey'].includes(d.action)){
-    aiRenderKeyPool(d);aiHasKey=!!d.hasKey;
+    aiRenderKeyPool(d);aiScheduleQuotaRefresh(d);aiHasKey=!!d.hasKey;
     if(aiReleaseExpiredQuotaBlock()&&!aiJob)aiStatus('Sẵn sàng thử lại.');
     if(d.action!=='keyStatus'){if(d.ok)aiClearBlock();if(d.action==='savedKey'&&d.ok)aiEl('epubAIKey').value='';aiStatus(d.ok?'Đã cập nhật API.':d.error||'Không cập nhật được khóa.');}
     if(!aiHasKey){aiPending=null;if(aiJob)aiCancel(false);}
@@ -1345,7 +1358,7 @@ function aiReceive(encoded){
   aiClearBlock();
   j.received=String(d.text||'').length;
   j.metrics.calls++;j.metrics.tokens+=Number(d.tokens||0);j.metrics.thoughts+=Number(d.thoughtTokens||0);
-  aiEl('epubAIMetrics').textContent=(d.modelUsed||j.model)+' · '+j.metrics.calls+' phản hồi · '+j.metrics.tokens+' token · suy luận '+j.metrics.thoughts+' · '+(d.thinkingMode||'mặc định')+' · '+(d.transport==='full'?'Non-streaming':'Streaming')+(d.keyLabel?' · '+d.keyLabel:'')+' · lượt cuối '+(d.elapsedSeconds??'?')+'s'+(d.networkRetried?' · thử lại 1':'')+(d.fallbackNotice?' · '+d.fallbackNotice:'');
+  aiEl('epubAIMetrics').textContent=(d.modelUsed||j.model)+' · '+j.metrics.calls+' phản hồi · '+j.metrics.tokens+' token · suy luận '+j.metrics.thoughts+' · '+(d.thinkingMode||'mặc định')+' · '+(d.transport==='full'?'Non-streaming':'Streaming')+(d.keyLabel?' · '+d.keyLabel:'')+' · lượt cuối '+(d.elapsedSeconds??'?')+'s'+(d.networkRetried?' · thử lại 1':'')+(d.recoveryKind==='stream'?' · phục hồi Non-streaming':d.recoveryKind==='overload'?' · phục hồi quá tải':'')+(d.fallbackNotice?' · '+d.fallbackNotice:'');
   // A connectivity probe tests generation itself, not the chapter parser.
   if(j.sample){
     const value=String(d.text||'').trim();

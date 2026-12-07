@@ -891,6 +891,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     // Respect longer provider Retry-After / RetryInfo delays as well.
     private func geminiQuotaDelay(kind: String, retryAfter: String?, details: [[String: Any]], now: Date = Date()) -> Double {
         var delay: Double = 60
+        if kind == "overload" { delay = 10 }
         if let header = retryAfter {
             if let seconds = Double(header), seconds.isFinite, seconds >= 0 {
                 delay = max(delay, seconds)
@@ -928,6 +929,25 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         return delay
     }
+    // Service capacity is independent of credential quota. Persist a
+    // model-wide pause so manual attempts, prefetch and key changes cannot
+    // repeatedly submit requests while the model is overloaded.
+    private let geminiOverloadPreference = "hbook.gemini.modelOverloadUntil"
+    private func geminiOverloadUntil(_ model: String) -> Double {
+        let deadlines = UserDefaults.standard.dictionary(forKey: geminiOverloadPreference) as? [String: Double] ?? [:]
+        return deadlines[model] ?? 0
+    }
+    private func geminiRecordOverload(_ model: String, retryAfter: String?, details: [[String: Any]], final: Bool) -> Double {
+        let now = Date()
+        let delay = geminiQuotaDelay(kind: "overload", retryAfter: retryAfter, details: details, now: now)
+        let floor: Double = final ? 60 : 10
+        let deadline = now.timeIntervalSince1970 + max(floor, delay) + Double.random(in: 1...3)
+        var deadlines = (UserDefaults.standard.dictionary(forKey: geminiOverloadPreference) as? [String: Double] ?? [:]).filter { $0.value > now.timeIntervalSince1970 }
+        let until = max(deadlines[model] ?? 0, deadline)
+        deadlines[model] = until
+        UserDefaults.standard.set(deadlines, forKey: geminiOverloadPreference)
+        return until
+    }
     private func geminiMarkQuota(_ credential: GeminiCredential, seconds: Double, kind: String) {
         var groups = geminiQuotaGroups()
         let scope = geminiQuotaStorageScope(credential)
@@ -964,8 +984,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let evidence = lower + " " + quotaIDs
         // Spend-based and account/organization-wide limits are not ordinary project RPM/RPD.
         let shared = ["spend-based", "spend based", "spend rate limit", "spend limit", "spend-based rate limit", "spendrate", "account-wide", "account wide", "organization-wide", "organization wide", "per account", "per organization", "per user", "per billing account"]
-        if shared.contains(where: { evidence.contains($0) }) { return "shared" }
-        if evidence.contains("per day") || evidence.contains("daily") || evidence.contains("requestsperday") { return "daily" }
+        let sharedReasons = ["ACCOUNT_RATE_LIMIT_EXCEEDED", "ORGANIZATION_RATE_LIMIT_EXCEEDED", "TIER_DOWNGRADE", "TIER_DOWNGRADED", "ACCOUNT_RESTRICTED"]
+        if shared.contains(where: { evidence.contains($0) }) ||
+            sharedReasons.contains(where: { reason.split(separator: " ").contains(Substring($0)) }) ||
+            lower.contains("tier drop") || lower.contains("tier downgrade") { return "shared" }
+        if evidence.contains("per day") || evidence.contains("daily") || evidence.contains("perday") { return "daily" }
         if evidence.contains("per minute") || evidence.contains("perminute") { return "minute" }
         return "quota"
     }
@@ -1203,15 +1226,21 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 geminiRespond(["action": "translated", "requestId": requestID, "error": "Đang có yêu cầu dịch khác."])
                 return
             }
+            let overloadUntil = geminiOverloadUntil(model)
+            guard overloadUntil <= Date().timeIntervalSince1970 else {
+                geminiRespond(["action": "translated", "requestId": requestID, "errorCode": 503,
+                               "retryAt": overloadUntil, "keyLabel": first.label, "modelUsed": model,
+                               "error": "Gemini tạm quá tải. Model đang nghỉ; chưa gửi yêu cầu mới."])
+                return
+            }
             geminiActiveIDs.insert(requestID)
             let requestedAt = Date()
-            let useFull: Bool
+            var useFull: Bool
             if #available(iOS 15.0, *) {
                 useFull = !sample && packet["transport"] as? String == "full"
             } else {
                 useFull = true
             }
-            let transport = useFull ? "full" : "stream"
             let fast = sample || (packet["fastTranslation"] as? Bool ?? true)
             var generation: [String: Any] = ["temperature": 0.25, "maxOutputTokens": sample ? 2048 : 16384]
             if !sample && packet["structured"] as? Bool == true {
@@ -1254,6 +1283,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             // At most one transport retry for this request, including all
             // credential/overload branches.
             var networkRetryUsed = false
+            var recoveryKind = ""
             var fallbackCount = initialFallbackNotice.isEmpty ? 0 : 1
             var fallbackNotice = initialFallbackNotice
             func requestGemini(_ credential: GeminiCredential, _ overloadRetry: Bool) {
@@ -1276,7 +1306,25 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                         "error": "API đã xóa. Không còn khóa khả dụng."])
                     return
                 }
+                // Re-check the authoritative quota immediately before a delayed retry.
+                let quotaUntil = self.geminiCooldown(credential)
+                let capacityUntil = self.geminiOverloadUntil(model)
+                let now = Date().timeIntervalSince1970
+                if max(quotaUntil, capacityUntil) > now {
+                    self.geminiActiveTasks.removeValue(forKey: requestID)?.cancel()
+                    self.geminiStreamTasks.removeValue(forKey: requestID)?.cancel()
+                    self.geminiActiveIDs.remove(requestID)
+                    let quota = quotaUntil > now
+                    self.geminiRespond(["action": "translated", "requestId": requestID,
+                                        "errorCode": quota ? 429 : 503, "retryAt": quota ? quotaUntil : capacityUntil,
+                                        "quotaScope": quota ? self.geminiQuotaScope(credential) : "",
+                                        "keyLabel": credential.label, "modelUsed": model,
+                                        "error": quota ? "API đang tạm dừng theo hạn mức." : "Gemini tạm quá tải. Model đang nghỉ."])
+                    self.geminiKeyStatus()
+                    return
+                }
                 attempted.insert(credential.id)
+                let transport = useFull ? "full" : "stream"
                 self.geminiRespond(["action": "translationState", "requestId": requestID,
                                     "fallbackCount": fallbackCount, "fallbackNotice": fallbackNotice,
                                     "stage": credential.label + " · " + (useFull ? "POST · chờ bản dịch hoàn chỉnh" : "POST SSE · chờ HTTP") + " · " + thinkingMode])
@@ -1284,7 +1332,17 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     DispatchQueue.main.async { [weak self] in
                         guard let self = self, self.geminiActiveIDs.contains(requestID) else { return }
                         let http = response as? HTTPURLResponse
-                        let status = http?.statusCode ?? 0
+                        let httpStatus = http?.statusCode ?? 0
+                        let json = data.flatMap { bytes -> [String: Any]? in
+                            guard bytes.count < 2_000_000 else { return nil }
+                            return (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any]
+                        } ?? [:]
+                        let apiError = json["error"] as? [String: Any] ?? [:]
+                        let message = apiError["message"] as? String ?? ""
+                        // SSE may carry a structured provider error despite HTTP 200.
+                        // Preserve real non-2xx HTTP statuses; never infer quota from text.
+                        let embeddedCode = apiError["code"] as? Int ?? 0
+                        let status = (200...299).contains(httpStatus) && (400...599).contains(embeddedCode) ? embeddedCode : httpStatus
                         func finish(_ result: [String: Any]) {
                             self.geminiActiveTasks.removeValue(forKey: requestID)
                             self.geminiStreamTasks.removeValue(forKey: requestID)
@@ -1293,10 +1351,12 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             payload["action"] = "translated"
                             payload["requestId"] = requestID
                             payload["httpStatus"] = status
+                            payload["transportHTTPStatus"] = httpStatus
                             payload["modelUsed"] = model
                             payload["keyLabel"] = credential.label
                             payload["elapsedSeconds"] = Int(Date().timeIntervalSince(requestedAt))
                             payload["networkRetried"] = networkRetryUsed
+                            payload["recoveryKind"] = recoveryKind
                             payload["fallbackCount"] = fallbackCount
                             payload["fallbackNotice"] = fallbackNotice
                             self.geminiRespond(payload)
@@ -1304,16 +1364,35 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         func fail(_ message: String, code: Int = 0) {
                             finish(["errorCode": code, "error": String(message.replacingOccurrences(of: credential.key, with: "••••").prefix(900))])
                         }
+                        // One shared recovery budget for transport, incomplete SSE
+                        // and capacity errors. Keep the same credential, model and body.
+                        func recoverIncompleteStream() -> Bool {
+                            guard !sample, !useFull, !networkRetryUsed,
+                                  self.geminiCooldown(credential) <= Date().timeIntervalSince1970 else { return false }
+                            networkRetryUsed = true
+                            recoveryKind = "stream"
+                            useFull = true
+                            self.geminiRespond(["action": "translationState", "requestId": requestID,
+                                                "networkRetry": true, "recoveryKind": recoveryKind,
+                                                "stage": credential.label + " · Streaming bị ngắt, thử Non-streaming 1/1"])
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                                guard self.geminiActiveIDs.contains(requestID) else { return }
+                                requestGemini(credential, overloadRetry)
+                            }
+                            return true
+                        }
                         // If quota/payment headers were already received, honor them
                         // even when reading the error body itself lost connection.
-                        if let error = error, status != 402 && status != 429 {
+                        if let error = error, status != 402 && status != 429 && status != 503 && status != 504 {
                             let ns = error as NSError
                             if !sample && !networkRetryUsed &&
                                 ns.domain == NSURLErrorDomain &&
                                 (ns.code == NSURLErrorNetworkConnectionLost || ns.code == NSURLErrorTimedOut) &&
                                 (status == 0 || (200...299).contains(status)) &&
                                 self.geminiCooldown(credential) <= Date().timeIntervalSince1970 {
+                                if (200...299).contains(status) && recoverIncompleteStream() { return }
                                 networkRetryUsed = true
+                                recoveryKind = "network"
                                 let retryReason = ns.code == NSURLErrorTimedOut ? "Hết thời gian chờ" : "Mất kết nối"
                                 self.geminiRespond(["action": "translationState", "requestId": requestID,
                                                     "networkRetry": true,
@@ -1329,12 +1408,6 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         }
                         self.geminiRespond(["action": "translationState", "requestId": requestID,
                                             "stage": "HTTP \(status) · xử lý kết quả"])
-                        let json = data.flatMap { bytes -> [String: Any]? in
-                            guard bytes.count < 2_000_000 else { return nil }
-                            return (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any]
-                        } ?? [:]
-                        let apiError = json["error"] as? [String: Any] ?? [:]
-                        let message = apiError["message"] as? String ?? ""
                         switch status {
                         case 402, 429:
                             // Record the actual quota before considering an eligible distinct project.
@@ -1361,9 +1434,28 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                     "error": "HTTP \(status): \(label)" + (safe.isEmpty ? "" : "\nGoogle: " + safe)])
                             return
                         case 503, 504:
-                            if !sample && !overloadRetry {
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { requestGemini(credential, true) }
-                            } else { fail("Gemini tạm quá tải (HTTP \(status)). \(message)", code: status) }
+                            let details = apiError["details"] as? [[String: Any]] ?? []
+                            let canRetry = !sample && !overloadRetry && !networkRetryUsed
+                            let until = self.geminiRecordOverload(model, retryAfter: http?.value(forHTTPHeaderField: "Retry-After"),
+                                                                  details: details, final: !canRetry)
+                            let wait = max(0, until - Date().timeIntervalSince1970)
+                            // Do not hold a reading job indefinitely for a long provider delay.
+                            if !sample && !overloadRetry && !networkRetryUsed && wait <= 30,
+                               self.geminiCooldown(credential) <= Date().timeIntervalSince1970 {
+                                networkRetryUsed = true
+                                recoveryKind = "overload"
+                                self.geminiRespond(["action": "translationState", "requestId": requestID,
+                                                    "networkRetry": true, "recoveryKind": recoveryKind,
+                                                    "retryDelaySeconds": Int(ceil(wait)) + 1,
+                                                    "stage": credential.label + " · Gemini quá tải, nghỉ \(Int(ceil(wait)))s rồi thử 1/1"])
+                                DispatchQueue.main.asyncAfter(deadline: .now() + wait + 0.25) {
+                                    guard self.geminiActiveIDs.contains(requestID) else { return }
+                                    requestGemini(credential, true)
+                                }
+                            } else {
+                                finish(["errorCode": status, "retryAt": until,
+                                        "error": "Gemini tạm quá tải (HTTP \(status)). Model tạm nghỉ."])
+                            }
                             return
                         case 401:
                             break
@@ -1392,13 +1484,18 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         guard (200...299).contains(status) else {
                             fail("HTTP \(status): \(message.replacingOccurrences(of: credential.key, with: "••••"))", code: status); return
                         }
+                        let feedback = json["promptFeedback"] as? [String: Any] ?? [:]
+                        let block = feedback["blockReason"] as? String ?? ""
+                        guard apiError.isEmpty, block.isEmpty || block == "BLOCK_REASON_UNSPECIFIED" else {
+                            fail("Gemini trả lỗi hoặc chặn nội dung. " + block); return
+                        }
                         guard let candidate = (json["candidates"] as? [[String: Any]])?.first else {
-                            let feedback = json["promptFeedback"] as? [String: Any] ?? [:]
-                            let block = feedback["blockReason"] as? String ?? ""
-                            fail("HTTP \(status): Gemini không trả nội dung." + (block.isEmpty ? "" : " blockReason=\(block)")); return
+                            if recoverIncompleteStream() { return }
+                            fail("HTTP \(status): Gemini không trả nội dung."); return
                         }
                         let reason = candidate["finishReason"] as? String ?? ""
                         guard reason == "STOP" else {
+                            if (reason.isEmpty || reason == "FINISH_REASON_UNSPECIFIED") && recoverIncompleteStream() { return }
                             fail("Bản dịch chưa hoàn thành (\(reason.isEmpty ? "mất kết nối" : reason)). Không lưu."); return
                         }
                         let content = candidate["content"] as? [String: Any] ?? [:]
@@ -1465,6 +1562,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             var combined = "", reason = ""
                             var events = 0
                             var usage: [String: Any] = [:]
+                            var feedback: [String: Any] = [:]
                             var lastPreview = Date.distantPast
                             for try await line in bytes.lines {
                                 try Task.checkCancellation()
@@ -1473,6 +1571,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                 guard raw != "[DONE]", let data = raw.data(using: .utf8),
                                       let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
                                 events += 1
+                                // Do not mistake a provider error inside the stream for a
+                                // truncated successful answer; route its real status normally.
+                                if let error = event["error"] as? [String: Any], !error.isEmpty {
+                                    handleResponse(try JSONSerialization.data(withJSONObject: ["error": error]), response, nil)
+                                    return
+                                }
+                                if let value = event["promptFeedback"] as? [String: Any] { feedback = value }
                                 if let meta = event["usageMetadata"] as? [String: Any] { usage = meta }
                                 if let candidate = (event["candidates"] as? [[String: Any]])?.first {
                                     if let finished = candidate["finishReason"] as? String { reason = finished }
@@ -1490,7 +1595,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             }
                             let merged: [String: Any] = [
                                 "candidates": [["finishReason": reason, "content": ["parts": [["text": combined]]]]],
-                                "usageMetadata": usage
+                                "usageMetadata": usage,
+                                "promptFeedback": feedback
                             ]
                             handleResponse(try JSONSerialization.data(withJSONObject: merged), response, nil)
                         } catch {

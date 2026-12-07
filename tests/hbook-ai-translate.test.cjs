@@ -608,7 +608,8 @@ test('Project-scoped failover respects cooldown, known distinct projects, shared
   assert.match(q,/requestGemini\(next, false\)/);
   assert.match(native,/attempted\.insert\(credential\.id\)/);
   assert.match(native,/if !sample && geminiCooldown\(selected\) > Date\(\)\.timeIntervalSince1970,/);
-  assert.match(native,/if shared\.contains\(where: \{ evidence\.contains\(\$0\) \}\) \{ return "shared" \}/);
+  assert.match(native,/if shared\.contains\(where: \{ evidence\.contains\(\$0\) \}\) \|\|/);
+  assert.match(native,/lower\.contains\("tier drop"\) \|\| lower\.contains\("tier downgrade"\) \{ return "shared" \}/);
   assert.match(native,/UserDefaults\.standard\.set\(credential\.id, forKey: self\.geminiSelectedPreference\)/);
   const x=src.indexOf('function aiAcceptTranslationState('),y=src.indexOf('function aiReceive(',x);
   const accept=vm.runInNewContext(src.slice(x,y)+'\naiAcceptTranslationState');
@@ -820,4 +821,79 @@ test('Partial repair retains even a small valid subset rather than retranslating
   assert.equal(plan.accepted.length,1);
   assert.equal(plan.group.entries.length,19);
   assert.equal(plan.group.entries[0].id,1);
+});
+
+
+test('Overload uses a separate persistent model pause, provider delay, and a single bounded same-key retry',()=>{
+  const h=native.slice(native.indexOf('private let geminiOverloadPreference'),native.indexOf('private func geminiMarkQuota('));
+  assert.match(h,/hbook\.gemini\.modelOverloadUntil/);
+  assert.match(h,/geminiQuotaDelay\(kind: "overload"/);
+  assert.match(h,/final \? 60 : 10/);
+  assert.match(h,/Double\.random\(in: 1\.\.\.3\)/);
+  assert.match(h,/max\(deadlines\[model\] \?\? 0, deadline\)/);
+  assert.match(h,/UserDefaults\.standard\.set\(deadlines, forKey: geminiOverloadPreference\)/);
+  assert.doesNotMatch(h,/geminiMarkQuota|geminiSelectedPreference/);
+  const q=native.slice(native.indexOf('case 503, 504:'),native.indexOf('case 401:',native.indexOf('case 503, 504:')));
+  assert.match(q,/geminiRecordOverload\(model, retryAfter: http\?\.value\(forHTTPHeaderField: "Retry-After"\)/);
+  assert.match(q,/!sample && !overloadRetry && !networkRetryUsed && wait <= 30/);
+  assert.match(q,/networkRetryUsed = true/);
+  assert.match(q,/recoveryKind = "overload"/);
+  assert.match(q,/asyncAfter\(deadline: \.now\(\) \+ wait \+ 0\.25\)/);
+  assert.match(q,/guard self\.geminiActiveIDs\.contains\(requestID\)/);
+  assert.match(q,/requestGemini\(credential, true\)/);
+  assert.match(q,/"retryAt": until/);
+  assert.doesNotMatch(q,/geminiMarkQuota|requestGemini\(next|geminiProjectQuotaFallback/);
+  assert.match(native,/guard overloadUntil <= Date\(\)\.timeIntervalSince1970/);
+  assert.match(native,/let capacityUntil = self\.geminiOverloadUntil\(model\)/);
+  assert.match(native,/if max\(quotaUntil, capacityUntil\) > now/);
+});
+
+test('Incomplete SSE recovers through Non-streaming once and honors provider error and content-stop reasons',()=>{
+  const a=native.indexOf('func recoverIncompleteStream()'),b=native.indexOf('// If quota/payment headers',a);
+  const recover=native.slice(a,b);
+  assert.match(recover,/guard !sample, !useFull, !networkRetryUsed/);
+  assert.match(recover,/networkRetryUsed = true/);
+  assert.match(recover,/recoveryKind = "stream"/);
+  assert.match(recover,/useFull = true/);
+  assert.match(recover,/requestGemini\(credential, overloadRetry\)/);
+  assert.doesNotMatch(recover,/geminiMarkQuota|requestGemini\(next/);
+  assert.match(native,/let embeddedCode = apiError\["code"\] as\? Int \?\? 0/);
+  assert.match(native,/\(200\.\.\.299\)\.contains\(httpStatus\) && \(400\.\.\.599\)\.contains\(embeddedCode\) \? embeddedCode : httpStatus/);
+  assert.match(native,/if let error = event\["error"\] as\? \[String: Any\], !error\.isEmpty/);
+  assert.match(native,/handleResponse\(try JSONSerialization\.data\(withJSONObject: \["error": error\]\), response, nil\)/);
+  assert.match(native,/"promptFeedback": feedback/);
+  assert.match(native,/guard apiError\.isEmpty, block\.isEmpty \|\| block == "BLOCK_REASON_UNSPECIFIED"/);
+  assert.match(native,/guard reason == "STOP" else \{\s*if \(reason\.isEmpty \|\| reason == "FINISH_REASON_UNSPECIFIED"\) && recoverIncompleteStream\(\)/);
+  assert.match(native,/let transport = useFull \? "full" : "stream"/);
+  assert.match(native,/status != 402 && status != 429 && status != 503 && status != 504/);
+  assert.match(native,/payload\["recoveryKind"\] = recoveryKind/);
+});
+
+test('Capacity backoff does not consume the UI attempt timeout and duplicate states do not reset it',()=>{
+  const a=src.indexOf('function aiAcceptTranslationState('),b=src.indexOf('function aiReceive(',a);
+  const accept=vm.runInNewContext(src.slice(a,b)+'\naiAcceptTranslationState');
+  const job={received:33,requestStarted:100,started:50,networkRetried:false};
+  accept(job,{networkRetry:true,recoveryKind:'overload',retryDelaySeconds:13,stage:'Nghỉ 13s'},500);
+  assert.equal(job.requestStarted,13500);assert.equal(job.received,0);
+  accept(job,{networkRetry:true,retryDelaySeconds:30,stage:'Đang kết nối'},1000);
+  assert.equal(job.requestStarted,13500);assert.equal(job.started,50);
+  const stream={received:33,requestStarted:100,networkRetried:false};
+  accept(stream,{networkRetry:true,recoveryKind:'stream',stage:'Thử Non-streaming'},200);
+  assert.equal(stream.requestStarted,200);assert.equal(stream.received,0);
+});
+
+test('Quota expiry refreshes local key status once without sending generation probes',()=>{
+  const a=src.indexOf('function aiScheduleQuotaRefresh('),b=src.indexOf('function aiSetBusy(',a);
+  let timer=null,wait=0,calls=0,cleared=0;
+  const h=vm.runInNewContext('let aiQuotaRefreshTimer=null;\n'+src.slice(a,b)+'\naiScheduleQuotaRefresh',{
+    Date:{now:()=>1000000},Math,Number,
+    clearTimeout(){cleared++;},setTimeout(fn,ms){timer=fn;wait=ms;return 1;},
+    aiPost(packet){assert.equal(packet.action,'keyStatus');calls++;}
+  });
+  h({legacyRetryAt:1010,keys:[{retryAt:1003},{retryAt:1008},{retryAt:999}]});
+  assert.equal(wait,3250);
+  h({legacyRetryAt:1010,keys:[{retryAt:1004}]});assert.equal(cleared,1);assert.equal(wait,4250);
+  timer();assert.equal(calls,1);
+  h({legacyRetryAt:999,keys:[{retryAt:1000}]});assert.equal(calls,1);
+  assert.match(src,/aiRenderKeyPool\(d\);aiScheduleQuotaRefresh\(d\);aiHasKey/);
 });
