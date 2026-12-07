@@ -483,3 +483,20 @@ test('Simplified key manager renders stored credentials without retired fields o
   assert.equal(select.options.length,1);
   assert.equal(select.options[0].textContent,'Chưa có khóa');
 });
+
+
+test('Compact translation labels preserve persisted values, controls and useful diagnostics',()=>{
+  const a=html.indexOf('<section id="epubAIScreen"'),b=html.indexOf('<div id="epubAIReaderStatus"',a),ui=html.slice(a,b);
+  assert.match(ui,/<option value="stream">Streaming<\/option><option value="full">Non-streaming<\/option>/);
+  assert.match(ui,/<option value="fast">Nhanh<\/option><option value="quality">Chất lượng<\/option>/);
+  assert.match(ui,/Hbook Build __HBOOK_BUILD__/);
+  assert.doesNotMatch(ui,/hiện ký tự đang nhận|mặc định model|Áp dụng cho mọi truyện|Các truyện khác có thiết lập riêng|Bản dịch được lưu để đọc offline/);
+  for(const id of ['epubAIModel','epubAITranslationSpeed','epubAITransport','epubAIAuto','epubAIPrefetch','epubAIRun','epubAICancel','epubAIKeyList','epubAIKeyInfo','epubAITest','epubAIProbe','epubAIStatus','epubAIMetrics','epubAIConfigBook','epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary']){
+    assert.ok(ui.includes('id="'+id+'"'),id+' retained');
+  }
+  assert.match(src,/translationTransport:aiEl\('epubAITransport'\)\.value/);
+  assert.match(src,/j\.sample\?'stream':j\.prefs\.translationTransport==='full'\?'full':'stream'/);
+  assert.match(src,/system\.length\+prompt\.length/);
+  assert.match(src,/d\.error/);
+  assert.match(src,/j\.metrics\.tokens/);
+});
