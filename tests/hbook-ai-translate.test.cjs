@@ -243,7 +243,7 @@ test('API key-only settings preserve existing credentials and display unknown qu
   assert.doesNotMatch(native,/case "updateProject":|private func geminiUpdateProject/);
   assert.match(native,/GeminiCredential\(id: UUID\(\)\.uuidString, label: "API \\\(number\)", project: "", key: key\)/);
   assert.match(native,/credential\.project\.isEmpty \? "key:" \+ credential\.id : "project:" \+ credential\.project/);
-  assert.match(native,/groups\[scope\] = max/);
+  assert.match(native,/for record in Set\(scopes\) where deadline >= \(groups\[record\] \?\? 0\)/);
   assert.match(native,/credential\.project\.isEmpty \? "unknown" : "project"/);
   assert.match(native,/private let geminiPoolAccount = "personal-keys-v2"/);
   assert.match(native,/JSONDecoder\(\)\.decode\(\[GeminiCredential\]\.self, from: data\)/);
@@ -668,5 +668,28 @@ test('Daily quota waits for the Pacific reset and does not shorten provider retr
   assert.match(delay,/seconds\.isFinite, seconds >= 0/);
   assert.match(delay,/else if kind == "payment"/);
   assert.match(native,/geminiQuotaDelay\(kind: kind, retryAfter: http\?\.value\(forHTTPHeaderField: "Retry-After"\), details: details\)/);
-  assert.match(native,/groups\[scope\] = max\(groups\[scope\] \?\? 0, deadline\)/);
+  assert.match(native,/for record in Set\(scopes\) where deadline >= \(groups\[record\] \?\? 0\) \{\s*groups\[record\] = deadline/);
+});
+
+
+test('Gemini key replacement keeps only the correct credential and project quota history',()=>{
+  assert.match(native,/SHA256\.hash\(data: Data\(key\.utf8\)\)/);
+  const clean=native.slice(native.indexOf('private func geminiRemoveKeyState('),native.indexOf('private func geminiQuotaGroups('));
+  assert.match(clean,/geminiTransferQuota\(from: scope, to: fingerprint\)/);
+  assert.match(clean,/if credential\.project\.isEmpty \{[\s\S]*?groups\.removeValue\(forKey: scope\)/);
+  assert.match(clean,/projects\[fingerprint\] = credential\.project/);
+  assert.match(clean,/removeObject\(forKey: "hbook\.gemini\.tokens\." \+ credential\.id\)/);
+  const add=native.slice(native.indexOf('case "saveKey":'),native.indexOf('case "selectKey":'));
+  assert.match(add,/geminiRemovedProject\(key\)/);
+  assert.match(add,/geminiTransferQuota\(from: geminiFingerprint\(key\), to: geminiQuotaStorageScope\(item\)\)/);
+  assert.match(add,/geminiCooldown\(item\) <= now/);
+  const del=native.slice(native.indexOf('case "deleteKey":'),native.indexOf('case "test":'));
+  assert.ok(del.indexOf('geminiSavePool(pool)')<del.indexOf('geminiRemoveKeyState(removed)'));
+  assert.match(del,/if wasSelected/);
+  assert.match(del,/pool\.first\(where: \{ geminiCooldown\(\$0\) <= now \}\)/);
+  assert.match(native,/guard self\.geminiPool\(\)\.contains\(where: \{ \$0\.id == credential\.id \}\)/);
+  assert.match(native,/geminiProjectQuotaFallback\(self\.geminiPool\(\), from: credential/);
+  assert.match(native,/if self\.geminiPool\(\)\.contains\(where: \{ \$0\.id == credential\.id \}\) \{\s*let usageKey/);
+  assert.match(native,/currentSelection == nil \|\| currentSelection == selected\.id/);
+  assert.match(native,/for record in Set\(scopes\) where deadline >= \(groups\[record\] \?\? 0\)/);
 });

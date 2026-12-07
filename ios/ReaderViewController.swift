@@ -2,6 +2,7 @@ import UIKit
 import WebKit
 import UniformTypeIdentifiers
 import Security
+import CryptoKit
 
 // Container app: full-screen Kindle-style reader. No Safari address bar.
 // The existing PWA renderer is reused in a dedicated WKWebView; its storage is
@@ -698,6 +699,49 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let id = UserDefaults.standard.string(forKey: geminiSelectedPreference)
         return pool.first(where: { $0.id == id }) ?? pool.first
     }
+    // Remember an exact removed key by its digest, not by API number or raw secret.
+    private let geminiRemovedProjectPreference = "hbook.gemini.removedKeyProjects"
+    private func geminiFingerprint(_ key: String) -> String {
+        "fingerprint:" + SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    private func geminiRemovedProject(_ key: String) -> String {
+        let projects = UserDefaults.standard.dictionary(forKey: geminiRemovedProjectPreference) as? [String: String] ?? [:]
+        return projects[geminiFingerprint(key)] ?? ""
+    }
+    private func geminiTransferQuota(from source: String, to target: String) {
+        guard source != target else { return }
+        var groups = geminiQuotaGroups()
+        var reasons = UserDefaults.standard.dictionary(forKey: geminiQuotaReasonPreference) as? [String: String] ?? [:]
+        if let deadline = groups[source], deadline > Date().timeIntervalSince1970,
+           deadline > (groups[target] ?? 0) {
+            groups[target] = deadline
+            reasons[target] = reasons[source]
+            UserDefaults.standard.set(groups, forKey: geminiQuotaPreference)
+            UserDefaults.standard.set(reasons, forKey: geminiQuotaReasonPreference)
+        }
+    }
+    private func geminiRemoveKeyState(_ credential: GeminiCredential) {
+        let defaults = UserDefaults.standard
+        let scope = geminiQuotaStorageScope(credential)
+        let fingerprint = geminiFingerprint(credential.key)
+        geminiTransferQuota(from: scope, to: fingerprint)
+        if credential.project.isEmpty {
+            var groups = geminiQuotaGroups()
+            var reasons = defaults.dictionary(forKey: geminiQuotaReasonPreference) as? [String: String] ?? [:]
+            groups.removeValue(forKey: scope)
+            reasons.removeValue(forKey: scope)
+            defaults.set(groups, forKey: geminiQuotaPreference)
+            defaults.set(reasons, forKey: geminiQuotaReasonPreference)
+        } else {
+            // A named project's limit must survive removing any of its keys.
+            var projects = defaults.dictionary(forKey: geminiRemovedProjectPreference) as? [String: String] ?? [:]
+            projects[fingerprint] = credential.project
+            defaults.set(projects, forKey: geminiRemovedProjectPreference)
+        }
+        defaults.removeObject(forKey: "hbook.gemini.tokens." + credential.id)
+        let prefix = geminiLegacyProofPrefix(credential)
+        defaults.set(geminiLegacyProofs().filter { !$0.key.hasPrefix(prefix) }, forKey: geminiLegacyProofPreference)
+    }
     private func geminiQuotaGroups() -> [String: Double] {
         UserDefaults.standard.dictionary(forKey: geminiQuotaPreference) as? [String: Double] ?? [:]
     }
@@ -788,9 +832,21 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         var groups = geminiQuotaGroups()
         let scope = geminiQuotaStorageScope(credential)
         let deadline = Date().timeIntervalSince1970 + seconds
-        groups[scope] = max(groups[scope] ?? 0, deadline)
         var reasons = UserDefaults.standard.dictionary(forKey: geminiQuotaReasonPreference) as? [String: String] ?? [:]
-        reasons[scope] = kind
+        let live = geminiPool()
+        let fingerprint = geminiFingerprint(credential.key)
+        // Even a late response from a removed credential must retain its limit.
+        var scopes = [fingerprint]
+        if !credential.project.isEmpty || live.contains(where: { $0.id == credential.id }) {
+            scopes.append(scope)
+        }
+        if let readded = live.first(where: { $0.key == credential.key }) {
+            scopes.append(geminiQuotaStorageScope(readded))
+        }
+        for record in Set(scopes) where deadline >= (groups[record] ?? 0) {
+            groups[record] = deadline
+            reasons[record] = kind
+        }
         UserDefaults.standard.set(groups, forKey: geminiQuotaPreference)
         UserDefaults.standard.set(reasons, forKey: geminiQuotaReasonPreference)
     }
@@ -822,8 +878,12 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let groups = geminiQuotaGroups()
         // Do not route around an active shared or unclassified legacy limit.
         guard (groups["all"] ?? 0) <= now, (groups["project:"] ?? 0) <= now else { return nil }
-        guard let i = pool.firstIndex(where: { $0.id == current.id }) else { return nil }
-        let ordered = Array(pool.dropFirst(i + 1)) + Array(pool.prefix(i))
+        let ordered: [GeminiCredential]
+        if let i = pool.firstIndex(where: { $0.id == current.id }) {
+            ordered = Array(pool.dropFirst(i + 1)) + Array(pool.prefix(i))
+        } else {
+            ordered = pool
+        }
         return ordered.first(where: {
             !attempted.contains($0.id) &&
             !$0.project.isEmpty && $0.project != current.project &&
@@ -908,10 +968,20 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             var number = 1
             let usedLabels = Set(pool.map { $0.label })
             while usedLabels.contains("API \(number)") { number += 1 }
-            let item = GeminiCredential(id: UUID().uuidString, label: "API \(number)", project: "", key: key)
+            let project = geminiRemovedProject(key)
+            let item = project.isEmpty
+                ? GeminiCredential(id: UUID().uuidString, label: "API \(number)", project: "", key: key)
+                : GeminiCredential(id: UUID().uuidString, label: "API \(number)", project: project, key: key)
             pool.append(item)
             let ok = geminiSavePool(pool)
-            if ok { UserDefaults.standard.set(item.id, forKey: geminiSelectedPreference) }
+            if ok {
+                geminiTransferQuota(from: geminiFingerprint(key), to: geminiQuotaStorageScope(item))
+                let now = Date().timeIntervalSince1970
+                let next = geminiCooldown(item) <= now ? item :
+                    (geminiSelected(pool).flatMap { geminiCooldown($0) <= now ? $0 : nil }
+                     ?? pool.first(where: { geminiCooldown($0) <= now }) ?? item)
+                UserDefaults.standard.set(next.id, forKey: geminiSelectedPreference)
+            }
             geminiKeyStatus("savedKey", ok: ok, error: ok ? "" : "Không lưu được khóa vào Keychain.")
         case "selectKey":
             let id = packet["id"] as? String ?? ""
@@ -920,12 +990,25 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             geminiKeyStatus()
         case "deleteKey":
             var pool = geminiPool()
-            guard let id = packet["id"] as? String, pool.contains(where: { $0.id == id }) else {
+            guard let id = packet["id"] as? String,
+                  let removed = pool.first(where: { $0.id == id }) else {
                 geminiKeyStatus("deletedKey", ok: false, error: "Chưa chọn khóa cần xóa.")
                 return
             }
+            let wasSelected = geminiSelected(pool)?.id == id
             pool.removeAll(where: { $0.id == id })
             let ok = geminiSavePool(pool)
+            if ok {
+                geminiRemoveKeyState(removed)
+                if wasSelected {
+                    let now = Date().timeIntervalSince1970
+                    if let next = pool.first(where: { geminiCooldown($0) <= now }) ?? pool.first {
+                        UserDefaults.standard.set(next.id, forKey: geminiSelectedPreference)
+                    } else {
+                        UserDefaults.standard.removeObject(forKey: geminiSelectedPreference)
+                    }
+                }
+            }
             geminiKeyStatus("deletedKey", ok: ok, error: ok ? "" : "Không xóa được khóa.")
         case "test":
             let requestID = packet["requestId"] as? String ?? ""
@@ -1063,6 +1146,24 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             var fallbackNotice = initialFallbackNotice
             func requestGemini(_ credential: GeminiCredential, _ overloadRetry: Bool) {
                 guard self.geminiActiveIDs.contains(requestID) else { return }
+                guard self.geminiPool().contains(where: { $0.id == credential.id }) else {
+                    let now = Date().timeIntervalSince1970
+                    if !sample, let next = self.geminiPool().first(where: {
+                        !attempted.contains($0.id) && self.geminiCooldown($0) <= now &&
+                        !self.geminiLegacyNeedsConfirmation($0, model: model)
+                    }) {
+                        fallbackCount += 1
+                        fallbackNotice = credential.label + " đã xóa · " + next.label
+                        requestGemini(next, false)
+                        return
+                    }
+                    self.geminiActiveTasks.removeValue(forKey: requestID)?.cancel()
+                    self.geminiStreamTasks.removeValue(forKey: requestID)?.cancel()
+                    self.geminiActiveIDs.remove(requestID)
+                    self.geminiRespond(["action": "translated", "requestId": requestID,
+                                        "error": "API đã xóa. Không còn khóa khả dụng."])
+                    return
+                }
                 attempted.insert(credential.id)
                 self.geminiRespond(["action": "translationState", "requestId": requestID,
                                     "fallbackCount": fallbackCount, "fallbackNotice": fallbackNotice,
@@ -1132,7 +1233,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             self.geminiKeyStatus()
                             let scope = self.geminiQuotaScope(credential)
                             if !sample && status == 429,
-                               let next = self.geminiProjectQuotaFallback(pool, from: credential,
+                               let next = self.geminiProjectQuotaFallback(self.geminiPool(), from: credential,
                                                                           attempted: attempted, model: model, kind: kind) {
                                 fallbackCount += 1
                                 fallbackNotice = credential.label + " hết quota · " + next.label
@@ -1163,7 +1264,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                 fail("HTTP \(status): Khóa đang chọn không hợp lệ. \(message)", code: status)
                                 return
                             }
-                            if let next = pool.first(where: { !attempted.contains($0.id) && self.geminiCooldown($0) <= Date().timeIntervalSince1970 && !self.geminiLegacyNeedsConfirmation($0, model: model) }) {
+                            if let next = self.geminiPool().first(where: { !attempted.contains($0.id) && self.geminiCooldown($0) <= Date().timeIntervalSince1970 && !self.geminiLegacyNeedsConfirmation($0, model: model) }) {
                                 requestGemini(next, false); return
                             }
                             fail("Không còn khóa Gemini hợp lệ.", code: 401); return
@@ -1188,10 +1289,16 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         }
                         let usage = json["usageMetadata"] as? [String: Any] ?? [:]
                         let tokens = usage["totalTokenCount"] as? Int ?? 0
-                        let usageKey = "hbook.gemini.tokens." + credential.id
-                        UserDefaults.standard.set(UserDefaults.standard.integer(forKey: usageKey) + max(0, tokens), forKey: usageKey)
-                        UserDefaults.standard.set(credential.id, forKey: self.geminiSelectedPreference)
-                        self.geminiConfirmLegacyAfterSuccess(credential, model: model)
+                        // Accept a finished response without resurrecting deleted key state.
+                        if self.geminiPool().contains(where: { $0.id == credential.id }) {
+                            let usageKey = "hbook.gemini.tokens." + credential.id
+                            UserDefaults.standard.set(UserDefaults.standard.integer(forKey: usageKey) + max(0, tokens), forKey: usageKey)
+                            let currentSelection = UserDefaults.standard.string(forKey: self.geminiSelectedPreference)
+                            if currentSelection == nil || currentSelection == selected.id {
+                                UserDefaults.standard.set(credential.id, forKey: self.geminiSelectedPreference)
+                            }
+                            self.geminiConfirmLegacyAfterSuccess(credential, model: model)
+                        }
                         // Publish confirmation before JS completes the chapter and schedules prefetch.
                         self.geminiKeyStatus()
                         finish(["modelUsed": model, "transport": transport, "text": result, "tokens": tokens, "finishReason": reason,
