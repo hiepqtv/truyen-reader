@@ -676,8 +676,36 @@ function aiBuildTranslationParts(data,limit=6500,maxItems=200){
   flush();return groups;
 }
 const aiMarker=id=>'[P'+String(id).padStart(4,'0')+']';
-function aiCodes(text){return String(text).match(/[A-Z]{1,6}\d{0,3}-\d{1,5}(?!\d)/g)||[];}
-function aiCheckCodes(source,translated){for(const code of new Set(aiCodes(source))){if(translated.split(code).length<source.split(code).length)throw Error('Thiếu hoặc sai mã hiệu '+code);}}
+// Protect each original code occurrence independently; never guess an alias.
+function aiCodePattern(){return /(^|[^A-Za-z0-9_])([A-Z]{1,6}\d{0,3}-\d{1,5})(?![A-Za-z0-9_])/g;}
+function aiCodes(text){return Array.from(String(text).matchAll(aiCodePattern()),m=>m[2]);}
+function aiProtectCodes(e){
+  const map=new Map(),original=String(e.text);
+  if(original.includes('[[HBC'))return {text:original,map};
+  let n=0;
+  const text=original.replace(aiCodePattern(),(_,prefix,code)=>{
+    const id=e.id+'_'+n++;map.set(id,code);
+    return prefix+'[[HBC'+id+'|'+code+']]';
+  });
+  return {text,map};
+}
+function aiRestoreCodes(e,text){
+  const {map}=aiProtectCodes(e);
+  if(String(e.text).includes('[[HBC'))return text;
+  const seen=new Set();
+  const restored=String(text).replace(/\[\[HBC(\d+_\d+)\|[A-Z]{1,6}\d{0,3}-\d{1,5}\]\]/g,(_,id)=>{
+    if(!map.has(id)||seen.has(id))throw Error('Đoạn '+e.id+' sai mốc mã hiệu.');
+    seen.add(id);return map.get(id);
+  });
+  if(restored.includes('[[HBC'))throw Error('Đoạn '+e.id+' sai mốc mã hiệu.');
+  return restored;
+}
+function aiCheckCodes(source,translated){
+  const counts=value=>{const m=new Map();for(const c of aiCodes(value))m.set(c,(m.get(c)||0)+1);return m;};
+  const expected=counts(source),actual=counts(translated);
+  for(const [code,n] of expected)if((actual.get(code)||0)<n)throw Error('Thiếu hoặc sai mã hiệu '+code);
+  for(const [code,n] of actual)if(n!==(expected.get(code)||0))throw Error('Thừa hoặc sai mã hiệu '+code);
+}
 // Native Gemini STOP is authoritative. [END] is only an optional text delimiter.
 function aiInspectTranslation(raw,group,finishReason,structured=false){
   if(finishReason!=='STOP')throw Error('Gemini chưa xác nhận hoàn thành.');
@@ -709,7 +737,7 @@ function aiInspectTranslation(raw,group,finishReason,structured=false){
   return {accepted,invalid};
 }
 function aiValidateParagraph(e,item){
-    let value=item.text.trim();
+    let value=aiRestoreCodes(e,item.text.trim());
     if(!value)throw Error('Đoạn '+e.id+' trống.');
     if(/\p{Script=Han}/u.test(value))throw Error('Đoạn '+e.id+' còn chữ Hán.');
     if(/\[P\d{4,6}\]|\[END\]/u.test(value))throw Error('Đoạn '+e.id+' chứa sai mốc.');
@@ -736,11 +764,47 @@ function aiDecodeTranslation(raw,group,finishReason,structured=false){
 function aiPlanRepair(group,checked){
   const ids=new Set(checked.invalid.map(x=>x.id));
   const entries=group.entries.filter(e=>ids.has(e.id));
-  if(!entries.length||!checked.accepted.length||entries.length>12||entries.length>Math.ceil(group.entries.length/2))return null;
+  if(!entries.length||!checked.accepted.length)return null;
+  const accepted=checked.accepted.slice().sort((a,b)=>a.id-b.id);
   const neighbors=new Set();
   for(const e of entries){neighbors.add(e.id-1);neighbors.add(e.id+1);}
-  const context=checked.accepted.filter(e=>neighbors.has(e.id)).map(e=>aiMarker(e.id)+' '+e.text).join('\n\n').slice(0,2200);
-  return {accepted:checked.accepted,group:{entries,source:entries.map(e=>e.text).join('\n\n')},context};
+  const context=accepted.filter(e=>neighbors.has(e.id)).map(e=>aiMarker(e.id)+' '+e.text).join('\n\n').slice(0,2200);
+  const issues=checked.invalid.filter(x=>ids.has(x.id)).map(x=>aiMarker(x.id)+' '+x.reason).join('\n').slice(0,900);
+  return {accepted,group:{entries,source:entries.map(e=>e.text).join('\n\n')},context,issues};
+}
+// Validate stored paragraphs again before resuming an incomplete translation.
+function aiValidatedAccepted(group,items){
+  if(!Array.isArray(items))return [];
+  const byId=new Map(),duplicate=new Set();
+  for(const item of items){
+    if(!item||!Number.isInteger(item.id)||typeof item.text!=='string')continue;
+    if(byId.has(item.id))duplicate.add(item.id);
+    else byId.set(item.id,item);
+  }
+  return group.entries.flatMap(e=>{
+    if(duplicate.has(e.id)||!byId.has(e.id))return [];
+    try{return [aiValidateParagraph(e,byId.get(e.id))];}catch{return [];}
+  });
+}
+function aiRestoreWork(parts,work,index,signature){
+  const results=Array(parts.length).fill(null);
+  let partNo=0,repair=null;
+  if(work?.index!==index||work.signature!==signature||!Array.isArray(work.results)||work.results.length!==parts.length)return {results,partNo,repair};
+  for(let i=0;i<parts.length;i++){
+    const accepted=aiValidatedAccepted(parts[i],work.results[i]);
+    if(accepted.length===parts[i].entries.length)results[i]=accepted;
+  }
+  while(partNo<parts.length&&results[partNo])partNo++;
+  if(partNo<parts.length){
+    const group=parts[partNo];
+    const saved=work.partial?.partNo===partNo?work.partial.accepted:work.results[partNo];
+    const accepted=aiValidatedAccepted(group,saved);
+    const ids=new Set(accepted.map(e=>e.id));
+    const invalid=group.entries.filter(e=>!ids.has(e.id)).map(e=>({id:e.id,reason:'Đoạn chưa được xác nhận.'}));
+    if(accepted.length===group.entries.length){results[partNo]=accepted;partNo++;}
+    else repair=aiPlanRepair(group,{accepted,invalid});
+  }
+  return {results,partNo,repair};
 }
 function aiMergeRepair(group,accepted,repaired){
   const all=[...accepted,...repaired],byId=new Map(all.map(x=>[x.id,x]));
@@ -817,14 +881,17 @@ function aiPromptFor(job,partNo){
   const following=partNo+1<job.parts.length?job.parts[partNo+1].source.slice(0,300):'';
   const context=!job.sample&&partNo===0?String(job.book.epubEdits?.[job.index-1]?.body||'').slice(-700):'';
   const structured=!!job.structuredRetry||!!job.repair;
-  const source=structured?JSON.stringify(group.entries.map(e=>({id:e.id,text:e.text}))):group.entries.map(e=>aiMarker(e.id)+' '+e.text).join('\n\n');
-  const system=job.sample?aiTranslationInstructions({},group.source,{translationSystem:'Dịch chính xác đoạn tiếng Trung sang tiếng Việt tự nhiên. Không thêm lời bình.',glossary:false},structured):aiTranslationInstructions(job.book,group.source,job.prefs,structured);
+  const protectedEntries=group.entries.map(e=>({id:e.id,...aiProtectCodes(e)}));
+  const source=structured?JSON.stringify(protectedEntries.map(e=>({id:e.id,text:e.text}))):protectedEntries.map(e=>aiMarker(e.id)+' '+e.text).join('\n\n');
+  const codeRule=protectedEntries.some(e=>e.map.size)?'\nGiữ nguyên mỗi mốc [[HBC...|...]] đúng một lần tại vị trí tương ứng; không đổi, bỏ hoặc thêm mã hiệu từ từ điển.':'';
+  const system=aiTranslationInstructions(job.book,group.source,job.prefs,structured)+codeRule;
   return {system,
     prompt:['Dịch đúng mốc; không xuất lại ngữ cảnh.',
       context?'CUỐI CHƯƠNG TRƯỚC (tham khảo):\n'+context:'',
       previous?'NGỮ CẢNH TRƯỚC:\n'+previous:'',
       following?'NGỮ CẢNH SAU:\n'+following:'',
       job.repair?.context?'ĐOẠN DỊCH LÂN CẬN (tham khảo):\n'+job.repair.context:'',
+      job.repair?.issues?'LỖI CẦN SỬA:\n'+job.repair.issues:'',
       'VĂN BẢN CẦN DỊCH:\n'+source,
       structured?'Trả đủ '+group.entries.length+' phần tử JSON đúng ID.':'Trả đủ '+group.entries.length+' đoạn có mốc, từ '+aiMarker(group.entries[0].id)+' đến '+aiMarker(group.entries[group.entries.length-1].id)+'.'].filter(Boolean).join('\n\n')};
 }
@@ -1135,6 +1202,12 @@ function aiJobError(message,code=0,retryAt=0){
   if(j&&!j.prefetch&&!j.sample)aiBanner(message,'error');
   else if(j?.prefetch)aiBanner(code===429||code===402?message:'Dịch trước tạm dừng: '+message,'error');
 }
+function aiPersistWork(j){
+  if(j.sample)return;
+  const partial=j.repair?.accepted?.length?{partNo:j.partNo,accepted:j.repair.accepted.slice()}:null;
+  j.book.epubAIWork={index:j.index,signature:j.signature,results:j.results.slice(),partial};
+  window.hbookAISaveBooks?.();
+}
 function aiSendPart(){
   const j=aiJob;if(!j)return;
   while(j.partNo<j.parts.length&&j.results[j.partNo])j.partNo++;
@@ -1162,9 +1235,10 @@ function aiStart(book,data,{prefetch=false,force=false,sample=false}={}){
   try{parts=aiBuildTranslationParts(source);}catch(e){aiStatus(e.message);return false;}
   if(parts.length>80){aiStatus('Chương quá lớn để dịch an toàn.');return false;}
   const signature=aiFingerprint(JSON.stringify({source:source.body,title:data.chapter,model,prefs:{system:prefs.translationSystem,style:prefs.translationStyle,speed:prefs.translationSpeed,glossary:aiGlossaryEnabled(book,prefs)},custom:book.aiPrompt,dict:book.aiDictionary,memory:'',version:9}));
-  const work=book.epubAIWork;
-  const results=!sample&&!force&&work?.index===data.index&&work.signature===signature&&Array.isArray(work.results)&&work.results.length===parts.length?work.results.slice():Array(parts.length).fill(null);
-  aiJob={book,index:data.index,data,parts,results,signature,partNo:0,model,prefs,prefetch,sample,manual:force||sample,started:Date.now(),received:0,requestId:'',structuredRetry:false,repair:null,metrics:{calls:0,tokens:0,thoughts:0}};
+  // Explicit retranslation resumes only unfinished work with the same source,
+  // model and prompts. Completed chapters remain separate and intact.
+  const work=aiRestoreWork(parts,sample?null:book.epubAIWork,data.index,signature);
+  aiJob={book,index:data.index,data,parts,results:work.results,signature,partNo:work.partNo,model,prefs,prefetch,sample,manual:force||sample,started:Date.now(),received:0,requestId:'',structuredRetry:false,repair:work.repair,repairAttempts:work.repair?1:0,metrics:{calls:0,tokens:0,thoughts:0}};
   aiEl('epubAIMetrics').textContent='';
   aiSetBusy();aiTicker=setInterval(aiProgress,1000);aiSendPart();return true;
 }
@@ -1282,15 +1356,25 @@ function aiReceive(encoded){
   try{
     const group=j.parts[j.partNo];
     if(j.repair){
-      const repaired=aiDecodeTranslation(d.text,j.repair.group,d.finishReason,true);
-      j.results[j.partNo]=aiMergeRepair(group,j.repair.accepted,repaired);
+      const checked=aiInspectTranslation(d.text,j.repair.group,d.finishReason,true);
+      if(!checked.invalid.length)j.results[j.partNo]=aiMergeRepair(group,j.repair.accepted,checked.accepted);
+      else{
+        const plan=aiPlanRepair(group,{accepted:[...j.repair.accepted,...checked.accepted],invalid:checked.invalid});
+        if(plan){j.repair=plan;aiPersistWork(j);}
+        // Retry only the still-invalid subset, at most twice automatically,
+        // and only if the previous repair made measurable progress.
+        if(plan&&checked.accepted.length&&j.repairAttempts<2){
+          j.repairAttempts++;aiSendPart();return;
+        }
+        throw Error(checked.invalid[0].reason);
+      }
     }else{
       const checked=aiInspectTranslation(d.text,group,d.finishReason,!!j.structuredRetry);
       if(!checked.invalid.length)j.results[j.partNo]=checked.accepted;
       else{
         const plan=aiPlanRepair(group,checked);
         if(plan&&!j.sample){
-          j.repair=plan;
+          j.repair=plan;j.repairAttempts=1;aiPersistWork(j);
           aiStatus(checked.invalid[0].reason+' Giữ '+checked.accepted.length+' đoạn hợp lệ, chỉ dịch bổ sung '+plan.group.entries.length+' đoạn.');
           aiSendPart();return;
         }
@@ -1299,13 +1383,10 @@ function aiReceive(encoded){
     }
   }catch(e){
     if(d.finishReason==='STOP'&&!j.sample&&!j.structuredRetry&&!j.repair){j.structuredRetry=true;aiStatus('Định dạng chưa hợp lệ: '+e.message+' Thử lại một lần bằng JSON.');aiSendPart();return;}
-    aiJobError('Chưa lưu: '+e.message);return;
+    aiJobError('Chưa lưu: '+e.message+(j.repair?.accepted?.length?' · Đã giữ '+j.repair.accepted.length+' đoạn hợp lệ. Bấm Dịch lại chương để bổ sung.':''));return;
   }
-  j.structuredRetry=false;j.repair=null;
-  if(!j.sample){
-    j.book.epubAIWork={index:j.index,signature:j.signature,results:j.results.slice()};
-    window.hbookAISaveBooks?.();
-  }
+  j.structuredRetry=false;j.repair=null;j.repairAttempts=0;
+  aiPersistWork(j);
   j.partNo++;aiSendPart();
 }
 async function aiOpen(){

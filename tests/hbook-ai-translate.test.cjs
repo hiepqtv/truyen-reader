@@ -8,7 +8,7 @@ const native=fs.readFileSync('ios/ReaderViewController.swift','utf8');
 const html=fs.readFileSync('index.html','utf8');
 const workflow=fs.readFileSync('.github/workflows/build-safari-extension.yml','utf8');
 const start=src.indexOf('function aiIsChinese('),end=src.indexOf('let aiBook=null',start);
-const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair})');
+const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork})');
 const data={index:0,chapter:'第1章 从矿星开始',body:'第1章 从矿星开始\n\n秦铮看着曦辉LY2-01机甲。\n\n“开始！”'};
 test('Chinese detection, glossary and chapter-sized request',()=>{
   assert.equal(f.aiIsChinese(data.body),true);
@@ -519,7 +519,8 @@ test('Prompt compaction removes exact duplicated instruction paragraphs without 
   assert.match(out.system,/曦辉 = Hi Huy/);
   assert.match(out.system,/秦 = Tần/);
   assert.doesNotMatch(out.system,/曦族|Hi tộc|\{style_prompt\}/);
-  for(const e of parts[0].entries)assert.ok(out.prompt.includes(e.text));
+  for(const e of parts[0].entries)assert.ok(out.prompt.includes(f.aiProtectCodes(e).text));
+  assert.equal(parts[0].entries[1].text,'秦铮看着曦辉LY2-01机甲。');
   assert.equal(JSON.stringify({book,prefs}),before);
   const a=src.indexOf('function aiCompactInstructions('),b=src.indexOf('function aiTranslationInstructions(',a);
   const compact=vm.runInNewContext(src.slice(a,b)+'\naiCompactInstructions');
@@ -755,4 +756,68 @@ test('Quality watchdog allows the native 180s timeout and one retry while keepin
   assert.equal(check({sample:true,elapsed:90,attemptElapsed:90}).cancelled,1);
   assert.equal(check({elapsed:210,attemptElapsed:210,hidden:true}).cancelled,0);
   assert.match(src,/aiProgress\(\);\s*if\(aiJob!==j\)return;\s*if\(!aiPost\(\{action:'translate'/);
+});
+
+
+test('Protect each original code without aliasing distinct or repeated codes',()=>{
+  const e={id:7,text:'TG-02靠近TG0-02，TG-02加速。'};
+  const p=f.aiProtectCodes(e);
+  assert.equal(p.map.size,3);
+  assert.equal(p.text,'[[HBC7_0|TG-02]]靠近[[HBC7_1|TG0-02]]，[[HBC7_2|TG-02]]加速。');
+  const raw='[[HBC7_0|TG0-02]] tiến gần [[HBC7_1|TG-02]], [[HBC7_2|TG-02]] tăng tốc.';
+  const restored=f.aiRestoreCodes(e,raw);
+  assert.equal(restored,'TG-02 tiến gần TG0-02, TG-02 tăng tốc.');
+  assert.doesNotThrow(()=>f.aiCheckCodes(e.text,restored));
+  for(const invalid of ['TG0-02 tiến gần TG0-02, TG0-02 tăng tốc.','TG-02 tiến gần TG0-02.','TG-02 tiến gần TG0-02, TG-02 tăng tốc, XY-01.','TG-020 tiến gần TG0-02, TG-02 tăng tốc.']){
+    assert.throws(()=>f.aiCheckCodes(e.text,invalid),/mã hiệu/);
+  }
+  for(const invalid of ['[[HBC8_0|TG-02]]','[[HBC7_0|TG-02]] [[HBC7_0|TG-02]]','[[HBC7_0|thừa chữ TG-02]]','[[HBC7_0|TG-02]']){
+    assert.throws(()=>f.aiRestoreCodes(e,invalid),/mốc mã hiệu/);
+  }
+  const g={entries:[e],source:e.text};
+  const p1=f.aiPromptFor({parts:[g],index:0,book:{aiDictionary:'TG-02=TG-02'},prefs:{translationSystem:'Dịch Trung Việt.',glossary:true}},0);
+  assert.ok(p1.prompt.includes(p.text));assert.match(p1.system,/TG-02 = TG-02/);
+  const p2=f.aiPromptFor({parts:[g],index:0,book:{},prefs:{translationSystem:'Dịch Trung Việt.'},structuredRetry:true},0);
+  assert.ok(p2.prompt.includes(JSON.stringify([{id:7,text:p.text}])));
+  const result=f.aiDecodeTranslation(JSON.stringify({translations:[{id:7,text:raw}]}),g,'STOP',true);
+  assert.equal(result[0].text,restored);
+  assert.equal(e.text,'TG-02靠近TG0-02，TG-02加速。');
+  const plain={id:1,text:'秦铮站起来。'};
+  assert.equal(f.aiProtectCodes(plain).text,plain.text);
+  assert.equal(f.aiProtectCodes(plain).map.size,0);
+});
+
+test('Checkpoint keeps valid paragraphs across failed repair, restart and manual retry',()=>{
+  const g=f.aiBuildTranslationParts(data)[0];
+  const raw='[P0000] Chương 1: Từ khoáng tinh bắt đầu\n[P0001] Tần Tranh nhìn LY201.\n[P0002] “Bắt đầu!”';
+  const checked=f.aiInspectTranslation(raw,g,'STOP');
+  const plan=f.aiPlanRepair(g,checked);
+  assert.equal(plan.accepted.length,2);
+  const checkpoint=JSON.parse(JSON.stringify({index:0,signature:'same',results:[null],partial:{partNo:0,accepted:plan.accepted}}));
+  const resumed=f.aiRestoreWork([g],checkpoint,0,'same');
+  assert.equal(resumed.repair.accepted.length,2);
+  assert.equal(resumed.repair.group.entries.length,1);
+  assert.equal(resumed.repair.group.entries[0].id,1);
+  assert.equal(f.aiRestoreWork([g],checkpoint,0,'changed').repair,null);
+  assert.equal(f.aiRestoreWork([g],checkpoint,1,'same').repair,null);
+  checkpoint.partial.accepted[0].text='Chương 9: Sai';
+  assert.equal(f.aiRestoreWork([g],checkpoint,0,'same').repair.accepted.length,1);
+  const p=f.aiPromptFor({parts:[g],repair:resumed.repair,book:{},index:0,prefs:{translationSystem:'Dịch Trung Việt.'}},0);
+  assert.match(p.prompt,/"id":1/);assert.doesNotMatch(p.prompt,/"id":0|"id":2/);
+  assert.match(p.prompt,/\[\[HBC1_0\|LY2-01\]\]/);
+  assert.match(src,/j\.repair=plan;j\.repairAttempts=1;aiPersistWork\(j\)/);
+  assert.match(src,/if\(plan\)\{j\.repair=plan;aiPersistWork\(j\);\}/);
+  assert.match(src,/checked\.accepted\.length&&j\.repairAttempts<2/);
+  assert.match(src,/aiRestoreWork\(parts,sample\?null:book\.epubAIWork,data\.index,signature\)/);
+  assert.match(src,/partial\};\s*window\.hbookAISaveBooks/);
+});
+
+test('Partial repair retains even a small valid subset rather than retranslating the whole chapter',()=>{
+  const entries=Array.from({length:20},(_,id)=>({id,text:'测试'+id,title:false}));
+  const group={entries,source:entries.map(e=>e.text).join('\n\n')};
+  const checked={accepted:[{id:0,text:'Thử nghiệm 0',title:false}],invalid:entries.slice(1).map(e=>({id:e.id,reason:'Lỗi'}))};
+  const plan=f.aiPlanRepair(group,checked);
+  assert.equal(plan.accepted.length,1);
+  assert.equal(plan.group.entries.length,19);
+  assert.equal(plan.group.entries[0].id,1);
 });
