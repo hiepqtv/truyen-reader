@@ -901,8 +901,10 @@ const aiAutoEnabled=()=>aiPrefs().auto!==false;
 function aiBanner(message,kind='info'){
   const el=aiEl('epubAIReaderStatus');if(!el)return;
   if(aiBannerTimer!==null){clearTimeout(aiBannerTimer);aiBannerTimer=null;}
-  el.textContent=message||'';el.dataset.kind=kind;el.classList.toggle('hidden',!message);
-  if(message&&kind!=='progress')aiBannerTimer=setTimeout(()=>el.classList.add('hidden'),kind==='error'?8500:2600);
+  // Keep reading distraction-free. Progress and successful saves remain in settings.
+  const errorMessage=kind==='error'?(message||''):'';
+  el.textContent=errorMessage;el.dataset.kind='error';el.classList.toggle('hidden',!errorMessage);
+  if(errorMessage)aiBannerTimer=setTimeout(()=>el.classList.add('hidden'),8500);
 }
 function aiPost(packet){
   const h=window.webkit?.messageHandlers?.hbookGemini;
@@ -1151,8 +1153,7 @@ function aiCancel(notice=true){
   if(old?.requestId)aiPost({action:'cancel',requestId:old.requestId});
   aiSetBusy();
   if(old||notice)aiStatus('Đã hủy dịch.');
-  if(notice)aiBanner('Đã dừng dịch.');
-  else if(old)aiBanner('');
+  if(notice||old)aiBanner('');
 }
 function aiHandleVisibility(){
   if(document.hidden){
@@ -1181,7 +1182,6 @@ function aiProgress(){
   const stage=waiting?(remaining>0?'Gemini quá tải · tự tiếp tục sau '+remaining+'s':'Đang tiếp tục sau thời gian nghỉ'):j.stage;
   const message=label+' '+(j.partNo+1)+'/'+j.parts.length+' · '+secs+'s · '+j.received+' ký tự'+(j.fallbackNotice?' · '+j.fallbackNotice:'')+(stage?' · '+stage:'');
   aiStatus(message);
-  if(!j.prefetch&&!j.sample&&aiVisible()&&aiActive()?.id===j.book.id)aiBanner(message,'progress');
   const requestSeconds=j.requestStarted?Math.floor((Date.now()-j.requestStarted)/1000):0;
   // Give the native timeout and its one retry time to finish.
   const quality=!j.sample&&j.prefs?.translationSpeed==='quality';
@@ -1270,7 +1270,7 @@ function aiComplete(){
   if(active){
     b.aiReadOriginal=false;b.epubEditedMode=true;b.chapter=result.title;b.body=result.body;b.position=0;
     window.hbookRenderEpub?.(b,false,false);
-    aiBanner('Đã dịch xong · '+elapsed+'s','success');
+    aiBanner('');
   }else window.hbookAISaveBooks?.();
   aiStatus((j.prefetch&&!active?'Dịch trước đã lưu':'Đã lưu bản dịch')+' · '+elapsed+' giây.');
   if(active)aiSchedulePrefetch(b,j.index);
@@ -1297,7 +1297,7 @@ function aiOnChapterOpened(book,data){
   }
   aiPending=null;
   if(book.aiReadOriginal||!aiAutoEnabled()||!aiIsChinese(data.body)){if(aiJob)aiCancel(false);aiBanner('');return;}
-  if(book.epubEdits?.[data.index]?.translated){aiBanner('Bản dịch đã lưu','success');if(aiHasKey===null){aiPending={book,data,cached:true};aiPost({action:'keyStatus'});}else aiSchedulePrefetch(book,data.index);return;}
+  if(book.epubEdits?.[data.index]?.translated){aiBanner('');if(aiHasKey===null){aiPending={book,data,cached:true};aiPost({action:'keyStatus'});}else aiSchedulePrefetch(book,data.index);return;}
   if(aiJob&&aiJob.book.id===book.id&&aiJob.index===data.index){aiJob.prefetch=false;aiProgress();return;}
   if(aiBlock){aiBanner(aiBlock,'error');return;}
   if(aiHasKey===null){aiPending={book,data};aiPost({action:'keyStatus'});return;}

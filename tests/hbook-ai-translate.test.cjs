@@ -945,3 +945,35 @@ test('Waiting and resuming a queued request do not trigger a new JS submission o
   assert.match(src,/if\(wasWaiting\)aiCancel\(false\)/);
   assert.match(src,/d\.capacityPaused\?'Chưa gửi yêu cầu'/);
 });
+
+
+test('Reader banner displays only translation errors; progress and successful saves remain in settings',()=>{
+  const a=src.indexOf('function aiBanner('),b=src.indexOf('function aiPost(',a);
+  const el={textContent:'',dataset:{},classList:{hidden:true,toggle(name,on){this[name]=on;},add(name){this[name]=true;}}};
+  let timer=null,clears=0;
+  const banner=vm.runInNewContext('let aiBannerTimer=null;\n'+src.slice(a,b)+'\naiBanner',{
+    aiEl:()=>el,
+    setTimeout(fn,ms){assert.equal(ms,8500);timer=fn;return 1;},
+    clearTimeout(){clears++;timer=null;}
+  });
+  for(const kind of ['info','progress','success']){
+    banner('Normal status',kind);
+    assert.equal(el.classList.hidden,true);
+    assert.equal(el.textContent,'');
+  }
+  banner('Gemini quá tải','error');
+  assert.equal(el.textContent,'Gemini quá tải');
+  assert.equal(el.classList.hidden,false);
+  assert.equal(el.dataset.kind,'error');
+  timer();
+  assert.equal(el.classList.hidden,true);
+  banner('Dịch trước thất bại','error');
+  banner('');
+  assert.equal(el.classList.hidden,true);
+  assert.equal(el.textContent,'');
+  assert.ok(clears>0);
+  assert.doesNotMatch(src,/aiBanner\([^\n]*,'(?:progress|success)'\)/);
+  assert.match(src,/aiStatus\(message\);/);
+  assert.match(src,/Dịch trước đã lưu':'Đã lưu bản dịch/);
+  assert.match(src,/aiBanner\(message,'error'\)/);
+});
