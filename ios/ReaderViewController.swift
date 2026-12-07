@@ -696,12 +696,16 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private func geminiQuotaGroups() -> [String: Double] {
         UserDefaults.standard.dictionary(forKey: geminiQuotaPreference) as? [String: Double] ?? [:]
     }
+    private func geminiQuotaStorageScope(_ credential: GeminiCredential) -> String {
+        // Preserve known project groupings; otherwise record observed cooldowns
+        // for this credential only. This is local state, not proof of Google quota scope.
+        credential.project.isEmpty ? "key:" + credential.id : "project:" + credential.project
+    }
     private func geminiCooldown(_ credential: GeminiCredential) -> Double {
         let groups = geminiQuotaGroups()
-        let scoped = groups["project:" + credential.project] ?? 0
-        // Legacy "all" was written by a broad substring match on "billing".
-        // It is unscoped evidence, not a confirmed limit on every named project.
-        return credential.project.isEmpty ? max(groups["all"] ?? 0, scoped) : scoped
+        let scoped = groups[geminiQuotaStorageScope(credential)] ?? 0
+        // Retain previously recorded shared/unknown deadlines until expiry.
+        return credential.project.isEmpty ? max(scoped, max(groups["all"] ?? 0, groups["project:"] ?? 0)) : scoped
     }
     // A successful generation confirms only this credential, project and model
     // during this exact legacy advisory window. It never changes a real quota deadline.
@@ -736,7 +740,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private let geminiQuotaReasonPreference = "hbook.gemini.quotaReasons"
     private func geminiMarkQuota(_ credential: GeminiCredential, seconds: Double, kind: String) {
         var groups = geminiQuotaGroups()
-        let scope = "project:" + credential.project
+        let scope = geminiQuotaStorageScope(credential)
         let deadline = Date().timeIntervalSince1970 + seconds
         groups[scope] = max(groups[scope] ?? 0, deadline)
         var reasons = UserDefaults.standard.dictionary(forKey: geminiQuotaReasonPreference) as? [String: String] ?? [:]
@@ -765,54 +769,18 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         // Keep unknown-project credentials conservatively paused. A named
         // project must not be falsely classified by the old unscoped record.
         if credential.project.isEmpty && (groups["all"] ?? 0) > now { return "legacy" }
-        let scope = "project:" + credential.project
-        if (groups[scope] ?? 0) > now {
+        let scope = geminiQuotaStorageScope(credential)
+        let scoped = groups[scope] ?? 0
+        let inherited = credential.project.isEmpty ? groups["project:"] ?? 0 : 0
+        if max(scoped, inherited) > now {
             let reasons = UserDefaults.standard.dictionary(forKey: geminiQuotaReasonPreference) as? [String: String] ?? [:]
-            if reasons[scope] == "payment" { return "billing" }
-            if reasons[scope] == "daily" { return "daily" }
-            if reasons[scope] == "minute" { return "minute" }
+            let reasonScope = inherited > scoped ? "project:" : scope
+            if reasons[reasonScope] == "payment" { return "billing" }
+            if reasons[reasonScope] == "daily" { return "daily" }
+            if reasons[reasonScope] == "minute" { return "minute" }
             return credential.project.isEmpty ? "unknown" : "project"
         }
         return credential.project.isEmpty ? "unverified" : "ready"
-    }
-    private func geminiUpdateProject(_ id: String, project input: String) {
-        var pool = geminiPool()
-        let project = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        // Google project ID or project number, not an arbitrary label.
-        guard project.range(of: "^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{6,30})$", options: .regularExpression) != nil,
-              let index = pool.firstIndex(where: { $0.id == id }) else {
-            geminiKeyStatus("updatedProject", ok: false, error: "Nhập Google Project ID hoặc Project Number thật trong AI Studio.")
-            return
-        }
-        guard geminiActiveIDs.isEmpty else {
-            geminiKeyStatus("updatedProject", ok: false, error: "Hãy dừng lượt dịch trước khi sửa Project ID.")
-            return
-        }
-        let old = pool[index]
-        if old.project == project {
-            geminiKeyStatus("updatedProject")
-            return
-        }
-        // An old shared cooldown cannot be attributed to a specific unknown key.
-        // Keep it until it expires: editing metadata never resets a provider limit.
-        var groups = geminiQuotaGroups()
-        let inherited = groups["project:" + old.project] ?? 0
-        if inherited > Date().timeIntervalSince1970 {
-            let target = "project:" + project
-            if inherited >= (groups[target] ?? 0) {
-                var reasons = UserDefaults.standard.dictionary(forKey: geminiQuotaReasonPreference) as? [String: String] ?? [:]
-                reasons[target] = reasons["project:" + old.project] ?? "quota"
-                UserDefaults.standard.set(reasons, forKey: geminiQuotaReasonPreference)
-            }
-            groups[target] = max(groups[target] ?? 0, inherited)
-        }
-        pool[index] = GeminiCredential(id: old.id, label: old.label, project: project, key: old.key)
-        guard geminiSavePool(pool) else {
-            geminiKeyStatus("updatedProject", ok: false, error: "Không cập nhật được Keychain.")
-            return
-        }
-        UserDefaults.standard.set(groups, forKey: geminiQuotaPreference)
-        geminiKeyStatus("updatedProject")
     }
     private func geminiRespond(_ payload: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
@@ -866,19 +834,16 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 geminiKeyStatus("savedKey", ok: false, error: "Khóa không hợp lệ, đã tồn tại hoặc danh sách đã đủ 30 khóa.")
                 return
             }
-            let rawLabel = (packet["label"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let project = String((packet["project"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased().prefix(100))
-            guard project.isEmpty || project.range(of: "^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{6,30})$", options: .regularExpression) != nil else {
-                geminiKeyStatus("savedKey", ok: false, error: "Project ID không hợp lệ. Sao chép ID hoặc số dự án từ AI Studio.")
-                return
-            }
-            let item = GeminiCredential(id: UUID().uuidString, label: rawLabel.isEmpty ? "API \(pool.count + 1)" : String(rawLabel.prefix(60)), project: project, key: key)
+            // New credentials require only the API key. Keep existing saved
+            // project metadata intact; do not invent a Google project ID.
+            var number = 1
+            let usedLabels = Set(pool.map { $0.label })
+            while usedLabels.contains("API \(number)") { number += 1 }
+            let item = GeminiCredential(id: UUID().uuidString, label: "API \(number)", project: "", key: key)
             pool.append(item)
             let ok = geminiSavePool(pool)
             if ok { UserDefaults.standard.set(item.id, forKey: geminiSelectedPreference) }
             geminiKeyStatus("savedKey", ok: ok, error: ok ? "" : "Không lưu được khóa vào Keychain.")
-        case "updateProject":
-            geminiUpdateProject(packet["id"] as? String ?? "", project: packet["project"] as? String ?? "")
         case "selectKey":
             let id = packet["id"] as? String ?? ""
             guard geminiPool().contains(where: { $0.id == id }) else { return }

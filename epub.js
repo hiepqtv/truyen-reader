@@ -1009,7 +1009,6 @@ function aiLegacyPending(snapshot,model){
 }
 function aiRenderKeyPool(d){
   const select=aiEl('epubAIKeyList');if(!select||!Array.isArray(d.keys))return;
-  const edit=aiEl('epubAIExistingProject'),changed=aiKeySnapshot?.selectedId!==d.selectedId||d.action==='updatedProject';
   aiKeySnapshot=d;
   select.textContent='';
   if(!d.keys.length){const o=document.createElement('option');o.value='';o.textContent='Chưa có khóa';select.appendChild(o);}
@@ -1020,10 +1019,7 @@ function aiRenderKeyPool(d){
   }
   select.value=d.selectedId||'';
   const selected=d.keys.find(k=>k.id===d.selectedId);
-  if(changed)edit.value=selected?.project||'';
-  edit.disabled=!selected;aiEl('epubAIUpdateProject').disabled=!selected;
   const time=aiRetryTime(selected?.retryAt);
-  aiEl('epubAIProjectStatus').textContent=selected?(selected.project?'Project: '+selected.project:'Chưa khai báo Google Project ID.')+(time?' · '+aiQuotaLabel(selected)+' đến '+time:' · '+aiQuotaLabel(selected)):'Chưa chọn khóa.';
   const legacy=aiLegacyPending(d,aiPrefs().model||aiDefaultModel);
   const info=aiEl('epubAIKeyInfo');
   info.textContent=time?aiQuotaLabel(selected)+' đến '+time+'.':legacy?'Dịch thủ công một lần để xác nhận khóa và model.':'';
@@ -1164,9 +1160,9 @@ function aiBeginPending(){
 function aiReceive(encoded){
   let d;try{d=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))));}catch{return;}
   if(d.action==='pasteText'){aiReceivePaste(d);return;}
-  if(['keyStatus','savedKey','deletedKey','updatedProject'].includes(d.action)){
+  if(['keyStatus','savedKey','deletedKey'].includes(d.action)){
     aiRenderKeyPool(d);aiHasKey=!!d.hasKey;
-    if(d.action!=='keyStatus'){if(d.ok&&d.action!=='updatedProject')aiBlock='';if(d.action==='savedKey'&&d.ok){for(const id of ['epubAIKey','epubAIKeyLabel','epubAIProject'])aiEl(id).value='';}aiStatus(d.ok?(d.action==='updatedProject'?'Đã cập nhật Project ID. Giữ thời hạn tạm dừng hiện có.':'Đã cập nhật danh sách khóa.'):d.error||'Không cập nhật được khóa.');}
+    if(d.action!=='keyStatus'){if(d.ok)aiBlock='';if(d.action==='savedKey'&&d.ok)aiEl('epubAIKey').value='';aiStatus(d.ok?'Đã cập nhật danh sách khóa.':d.error||'Không cập nhật được khóa.');}
     if(!aiHasKey){aiPending=null;if(aiJob)aiCancel(false);}
     else aiBeginPending();return;
   }
@@ -1271,9 +1267,7 @@ function setupAi(){
   aiEl('epubAIAuto').onchange=()=>{window.hbookAISetPrefs?.({auto:aiEl('epubAIAuto').checked});if(!aiEl('epubAIAuto').checked)aiCancel(false);else{const b=aiActive();if(b?.type==='epub')originalChapter(b).then(d=>aiOnChapterOpened(b,d)).catch(()=>{});}};
   aiEl('epubAIPrefetch').onchange=()=>{window.hbookAISetPrefs?.({prefetch:aiEl('epubAIPrefetch').checked});if(!aiEl('epubAIPrefetch').checked&&aiJob?.prefetch)aiCancel(false);else if(aiEl('epubAIPrefetch').checked){const b=aiActive();if(b?.epubEdits?.[b.epubIndex]?.translated)aiSchedulePrefetch(b,b.epubIndex);}};
   aiEl('epubAIKeyList').onchange=()=>{aiBlock='';aiPost({action:'selectKey',id:aiEl('epubAIKeyList').value});};
-  aiEl('epubAIUpdateProject').onclick=()=>{const id=aiEl('epubAIKeyList').value,project=aiEl('epubAIExistingProject').value.trim();if(!id||!project){aiStatus('Chọn khóa và nhập Project ID thật.');return;}aiPost({action:'updateProject',id,project});};
-  aiEl('epubAIRefreshKeys').onclick=()=>aiPost({action:'keyStatus'});
-  aiEl('epubAISaveKey').onclick=()=>{const key=aiEl('epubAIKey').value.trim();if(key.length<15){aiStatus('Nhập API key hợp lệ.');return;}aiPost({action:'saveKey',key,label:aiEl('epubAIKeyLabel').value.trim(),project:aiEl('epubAIProject').value.trim()});};
+  aiEl('epubAISaveKey').onclick=()=>{const key=aiEl('epubAIKey').value.trim();if(key.length<15){aiStatus('Nhập API key hợp lệ.');return;}aiPost({action:'saveKey',key});};
   aiEl('epubAIDeleteKey').onclick=()=>{const id=aiEl('epubAIKeyList').value;if(id&&confirm('Xóa khóa đang chọn?'))aiPost({action:'deleteKey',id});};
   aiEl('epubAITest').onclick=()=>{aiEl('epubAITest').disabled=true;aiStatus('Kiểm tra kết nối...');if(!aiPost({action:'test',requestId:'probe-'+Date.now()}))aiEl('epubAITest').disabled=false;};
   aiSetupTextActions();

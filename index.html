@@ -66,13 +66,6 @@
   <label class="ai-field">API Key mới <input id="epubAIKey" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Dán khóa Gemini"></label>
   <div class="controls"><button id="epubAISaveKey" type="button">Thêm khóa</button><button id="epubAIDeleteKey" type="button">Xóa khóa đã chọn</button></div>
   <div class="controls"><button id="epubAITest" type="button">Kiểm tra kết nối</button><button id="epubAIProbe" type="button">Thử dịch đoạn ngắn</button></div>
-  <details id="epubAIAdvanced"><summary>Nâng cao (tùy chọn)</summary>
-  <p id="epubAIProjectStatus" class="hint" role="status"></p>
-  <label class="ai-field">Project ID của khóa đang chọn <input id="epubAIExistingProject" type="text" autocapitalize="none" autocomplete="off" placeholder="Project ID hoặc số dự án"></label>
-  <div class="controls"><button id="epubAIUpdateProject" type="button">Cập nhật Project ID</button><button id="epubAIRefreshKeys" type="button">Làm mới trạng thái</button></div>
-  <label class="ai-field">Tên khóa mới (tùy chọn) <input id="epubAIKeyLabel" type="text" placeholder="Tự đặt tên API"></label>
-  <label class="ai-field">Project ID của khóa mới (tùy chọn) <input id="epubAIProject" type="text" autocapitalize="none" autocomplete="off" placeholder="Có thể để trống"></label>
-  </details>
   </details>
   <details><summary>Prompt dùng chung</summary><p class="hint">Áp dụng cho mọi truyện. Tự lưu khi chỉnh sửa.</p>
   <div class="ai-field ai-editable"><label for="epubAISystemPrompt">Prompt hệ thống</label><div class="ai-text-actions"><button type="button" data-ai-clear="epubAISystemPrompt" aria-label="Xóa Prompt hệ thống">Xóa</button><button type="button" data-ai-paste="epubAISystemPrompt" aria-label="Dán thay thế Prompt hệ thống">Dán thay thế</button><button type="button" data-ai-import="epubAISystemPrompt" aria-label="Nhập tệp TXT">Nhập TXT</button><input id="epubAISystemPromptFile" type="file" accept=".txt,text/plain" hidden></div><textarea id="epubAISystemPrompt" rows="5" maxlength="30000" placeholder="Để trống để dùng prompt mặc định của Hbook"></textarea><p id="epubAISystemPromptFeedback" class="ai-field-feedback hidden" role="status" aria-live="polite"></p></div>
@@ -100,4 +93,4 @@
 <details><summary>Nhập nguyên tác có quyền sử dụng</summary><p class="hint">Dán văn bản tiếng Trung Unicode đọc được; không sử dụng ký tự font bị mã hóa.</p><label class="ai-field">Nguyên tác <textarea id="fanqieManualText" rows="7" maxlength="200000"></textarea></label><button id="fanqieUseManual" type="button">Đọc và dịch văn bản đã nhập</button></details></div>
 <p id="fanqiePageInfo" class="hint"></p><div id="fanqieChapters"></div></div>
 </section>
-<script src="jszip.min.js" defer></script><script src="epub.js" defer></script><script src="app.js?v=201singleCatalogButton" defer></script></body></html>
+<script src="jszip.min.js" defer></script><script src="epub.js" defer></script><script src="app.js?v=202simpleKeyPool" defer></script></body></html>

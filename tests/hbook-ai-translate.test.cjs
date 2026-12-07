@@ -239,15 +239,19 @@ test('Short translation probe isolates prompts and uses streaming generation',()
   assert.match(html,/id="epubAITransport"/);
 });
 
-test('Project metadata edits preserve provider cooldown and credentials, and display unknown quota honestly',()=>{
-  assert.match(native,/case "updateProject":/);
-  assert.match(native,/let inherited = groups\["project:" \+ old\.project\]/);
-  assert.match(native,/groups\[target\] = max\(groups\[target\] \?\? 0, inherited\)/);
-  assert.match(native,/GeminiCredential\(id: old\.id, label: old\.label, project: project, key: old\.key\)/);
+test('API key-only settings preserve existing credentials and display unknown quota honestly',()=>{
+  assert.doesNotMatch(native,/case "updateProject":|private func geminiUpdateProject/);
+  assert.match(native,/GeminiCredential\(id: UUID\(\)\.uuidString, label: "API \\\(number\)", project: "", key: key\)/);
+  assert.match(native,/credential\.project\.isEmpty \? "key:" \+ credential\.id : "project:" \+ credential\.project/);
   assert.match(native,/groups\[scope\] = max/);
   assert.match(native,/credential\.project\.isEmpty \? "unknown" : "project"/);
-  assert.match(html,/id="epubAIUpdateProject"/);
-  assert.match(html,/id="epubAIExistingProject"/);
+  assert.match(native,/private let geminiPoolAccount = "personal-keys-v2"/);
+  assert.match(native,/JSONDecoder\(\)\.decode\(\[GeminiCredential\]\.self, from: data\)/);
+  for(const id of ['epubAIAdvanced','epubAIExistingProject','epubAIProjectStatus','epubAIUpdateProject','epubAIKeyLabel','epubAIProject','epubAIRefreshKeys']){
+    assert.ok(!html.includes('id="'+id+'"'),id+' removed from HTML');
+    assert.ok(!src.includes("'"+id+"'"),id+' removed from JS');
+  }
+  assert.match(src,/aiPost\(\{action:'saveKey',key\}\)/);
   const a=src.indexOf('function aiRetryTime('),b=src.indexOf('function aiRenderKeyPool(',a);
   const h=vm.runInNewContext(src.slice(a,b)+'\n({aiRetryTime,aiQuotaLabel})');
   const retryAt=Date.now()/1000+600;
@@ -272,13 +276,13 @@ test('Generic quota messages do not become global billing suspensions',()=>{
   assert.match(native,/if status == 402 \{ return "payment" \}/);
   assert.match(native,/case 402, 429:/);
   assert.match(native,/if credential\.project\.isEmpty && \(groups\["all"\] \?\? 0\) > now \{ return "legacy" \}/);
-  assert.match(native,/let scope = "project:" \+ credential\.project/);
+  assert.match(native,/let scope = geminiQuotaStorageScope\(credential\)/);
   assert.match(native,/message\.replacingOccurrences\(of: credential\.key, with: "••••"\)/);
 });
 
 test('Unscoped legacy cooldown is advisory for named projects; scoped limits remain authoritative',()=>{
-  assert.match(native,/let scoped = groups\["project:" \+ credential\.project\] \?\? 0/);
-  assert.match(native,/return credential\.project\.isEmpty \? max\(groups\["all"\] \?\? 0, scoped\) : scoped/);
+  assert.match(native,/let scoped = groups\[geminiQuotaStorageScope\(credential\)\] \?\? 0/);
+  assert.match(native,/return credential\.project\.isEmpty \? max\(scoped, max\(groups\["all"\] \?\? 0, groups\["project:"\] \?\? 0\)\) : scoped/);
   assert.match(native,/"legacyRetryAt": geminiQuotaGroups\(\)\["all"\] \?\? 0/);
   assert.match(native,/guard geminiCooldown\(first\) <= Date\(\)\.timeIntervalSince1970/);
   assert.match(native,/packet\["manual"\] as\? Bool != true/);
@@ -421,8 +425,8 @@ test('TXT import is available for every prompt, accepts UTF-8 and BOM-marked UTF
   ctx.aiBook={id:'other'};resolve(Uint8Array.from(Buffer.from('new')).buffer);await pending;
   assert.equal(applied.length,count);
   assert.equal(errors.length,0);
-  assert.match(html,/<details id="epubAIAdvanced"><summary>Nâng cao \(tùy chọn\)/);
-  assert.match(native,/guard project\.isEmpty \|\| project\.range/);
+  assert.doesNotMatch(html,/id="epubAIAdvanced"|Project ID/);
+  assert.match(src,/aiPost\(\{action:'saveKey',key\}\)/);
   assert.doesNotMatch(html,/Không cần nhập lại API Key|Lưu trong Keychain iPhone/);
   assert.doesNotMatch(src,/khóa trong Keychain ·/);
 });
@@ -456,4 +460,26 @@ test('One successful request confirms only the selected credential and model for
   const quota=native.slice(native.indexOf('case 402, 429:'),native.indexOf('case 503, 504:'));
   assert.match(quota,/geminiMarkQuota/);
   assert.doesNotMatch(quota,/geminiConfirmLegacyAfterSuccess|requestGemini\(/);
+});
+
+
+test('Simplified key manager renders stored credentials without retired fields or project IDs',()=>{
+  const a=src.indexOf('function aiRetryTime('),b=src.indexOf('function aiSetBusy(',a);
+  const select={options:[],value:'',set textContent(v){this.options=[];},appendChild(o){this.options.push(o);}};
+  const info={textContent:'',classList:{toggle(k,v){this[k]=v;}}};
+  const fields={epubAIKeyList:select,epubAIKeyInfo:info};
+  const ctx={aiKeySnapshot:null,aiEl:id=>{assert.ok(fields[id],id+' must exist');return fields[id];},document:{createElement:()=>({})},aiPrefs:()=>({model:'gemini-3.6-flash'}),aiDefaultModel:'gemini-3.6-flash'};
+  const render=vm.runInNewContext(src.slice(a,b)+'\naiRenderKeyPool',ctx);
+  const keys=[{id:'a',label:'API 1',project:'old-project',masked:'••••1234',tokens:42,retryAt:0},{id:'b',label:'API 2',project:'',masked:'••••5678',tokens:84,retryAt:Date.now()/1000+300,quotaScope:'minute'}];
+  render({keys,selectedId:'a',legacyRetryAt:0});
+  assert.equal(select.options.length,2);
+  assert.equal(select.value,'a');
+  assert.equal(info.classList.hidden,true);
+  assert.doesNotMatch(select.options.map(o=>o.textContent).join(' '),/old-project|Project ID/);
+  render({keys,selectedId:'b',legacyRetryAt:0});
+  assert.equal(select.value,'b');
+  assert.match(info.textContent,/Tạm dừng hạn mức phút/);
+  render({keys:[],selectedId:'',legacyRetryAt:0});
+  assert.equal(select.options.length,1);
+  assert.equal(select.options[0].textContent,'Chưa có khóa');
 });

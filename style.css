@@ -618,5 +618,4 @@ body.white .reader-progress-control{background:rgba(0,0,0,.06)}
 #epubAIScreen .ai-text-actions{flex-wrap:wrap;gap:6px}
 #epubAIScreen .ai-text-actions button{padding:7px 10px;font-size:13px}
 #epubAIScreen .ai-text-actions input[hidden]{display:none!important}
-#epubAIScreen #epubAIAdvanced{margin:10px 0}
 #epubAIScreen #epubAIKeyInfo:not(.hidden){font-size:13px;color:#e0c38c}
