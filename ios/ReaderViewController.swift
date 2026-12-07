@@ -1226,13 +1226,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 geminiRespond(["action": "translated", "requestId": requestID, "error": "Đang có yêu cầu dịch khác."])
                 return
             }
-            let overloadUntil = geminiOverloadUntil(model)
-            guard overloadUntil <= Date().timeIntervalSince1970 else {
-                geminiRespond(["action": "translated", "requestId": requestID, "errorCode": 503,
-                               "retryAt": overloadUntil, "keyLabel": first.label, "modelUsed": model,
-                               "error": "Gemini tạm quá tải. Model đang nghỉ; chưa gửi yêu cầu mới."])
-                return
-            }
+            // Capacity pauses are handled by the same cancellable request queue.
             geminiActiveIDs.insert(requestID)
             let requestedAt = Date()
             var useFull: Bool
@@ -1286,6 +1280,59 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             var recoveryKind = ""
             var fallbackCount = initialFallbackNotice.isEmpty ? 0 : 1
             var fallbackNotice = initialFallbackNotice
+            var selectionBaseline = selected.id
+            var capacityWaitSpent: Double = 0
+            var capacityWaitSerial = 0
+            var dispatchedWaitSerial = 0
+            // A model-wide pause is never shortened by changing credentials.
+            // Queue at most 90 seconds total per request and only one actual
+            // recovery submission, including transport failures.
+            func waitForCapacity(_ credential: GeminiCredential, _ overloadRetry: Bool,
+                                 until: Double, recovering: Bool = false) -> Bool {
+                let wait = max(0, until - Date().timeIntervalSince1970) + 0.25
+                guard !sample, wait.isFinite, capacityWaitSpent + wait <= 90,
+                      self.geminiCooldown(credential) <= Date().timeIntervalSince1970 else { return false }
+                capacityWaitSpent += wait
+                capacityWaitSerial += 1
+                let serial = capacityWaitSerial
+                if recovering {
+                    networkRetryUsed = true
+                    recoveryKind = "overload"
+                }
+                self.geminiRespond(["action": "translationState", "requestId": requestID,
+                                    "networkRetry": recovering, "recoveryKind": recoveryKind,
+                                    "capacityWaitSerial": serial, "capacityWaitUntil": Date().timeIntervalSince1970 + wait,
+                                    "capacityWaitTotalSeconds": Int(ceil(capacityWaitSpent)),
+                                    "retryDelaySeconds": Int(ceil(wait)),
+                                    "stage": credential.label + " · Model đang nghỉ, sẽ tự tiếp tục"])
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+                    guard self.geminiActiveIDs.contains(requestID), capacityWaitSerial == serial else { return }
+                    // Do not submit an old queued request after a long app suspension.
+                    guard Date().timeIntervalSince(requestedAt) < (fast ? 390 : 510) else {
+                        self.geminiActiveTasks.removeValue(forKey: requestID)?.cancel()
+                        self.geminiStreamTasks.removeValue(forKey: requestID)?.cancel()
+                        self.geminiActiveIDs.remove(requestID)
+                        self.geminiRespond(["action": "translated", "requestId": requestID,
+                                            "error": "Lượt chờ đã hết hạn. Chưa gửi yêu cầu mới.",
+                                            "keyLabel": credential.label, "modelUsed": model])
+                        return
+                    }
+                    // Honor an explicit selection made while waiting. This is not
+                    // automatic key rotation after 503. Recheck quota and capacity
+                    // before sending, including any legacy/shared restrictions.
+                    var next = credential
+                    if self.geminiCooldown(credential) <= Date().timeIntervalSince1970,
+                       let chosen = self.geminiSelected(self.geminiPool()),
+                       chosen.id != selectionBaseline, chosen.id != credential.id {
+                        next = chosen
+                        selectionBaseline = chosen.id
+                        fallbackCount += 1
+                        fallbackNotice = "Đã chọn " + chosen.label
+                    }
+                    requestGemini(next, overloadRetry)
+                }
+                return true
+            }
             func requestGemini(_ credential: GeminiCredential, _ overloadRetry: Bool) {
                 guard self.geminiActiveIDs.contains(requestID) else { return }
                 guard self.geminiPool().contains(where: { $0.id == credential.id }) else {
@@ -1310,6 +1357,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 let quotaUntil = self.geminiCooldown(credential)
                 let capacityUntil = self.geminiOverloadUntil(model)
                 let now = Date().timeIntervalSince1970
+                if quotaUntil <= now, capacityUntil > now,
+                   waitForCapacity(credential, overloadRetry, until: capacityUntil) { return }
                 if max(quotaUntil, capacityUntil) > now {
                     self.geminiActiveTasks.removeValue(forKey: requestID)?.cancel()
                     self.geminiStreamTasks.removeValue(forKey: requestID)?.cancel()
@@ -1318,14 +1367,27 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     self.geminiRespond(["action": "translated", "requestId": requestID,
                                         "errorCode": quota ? 429 : 503, "retryAt": quota ? quotaUntil : capacityUntil,
                                         "quotaScope": quota ? self.geminiQuotaScope(credential) : "",
-                                        "keyLabel": credential.label, "modelUsed": model,
-                                        "error": quota ? "API đang tạm dừng theo hạn mức." : "Gemini tạm quá tải. Model đang nghỉ."])
+                                        "keyLabel": credential.label, "modelUsed": model, "capacityPaused": !quota,
+                                        "error": quota ? "API đang tạm dừng theo hạn mức." : "Gemini tạm quá tải. Model đang nghỉ; chưa gửi yêu cầu mới."])
                     self.geminiKeyStatus()
                     return
                 }
+                if self.geminiLegacyNeedsConfirmation(credential, model: model),
+                   packet["manual"] as? Bool != true {
+                    self.geminiActiveTasks.removeValue(forKey: requestID)?.cancel()
+                    self.geminiStreamTasks.removeValue(forKey: requestID)?.cancel()
+                    self.geminiActiveIDs.remove(requestID)
+                    self.geminiRespond(["action": "translated", "requestId": requestID,
+                                        "error": "Trạng thái cũ: bấm Dịch lại chương một lần để xác nhận khóa và model đang chọn.",
+                                        "keyLabel": credential.label, "modelUsed": model])
+                    return
+                }
                 attempted.insert(credential.id)
+                let resumedSerial = capacityWaitSerial > dispatchedWaitSerial ? capacityWaitSerial : 0
+                dispatchedWaitSerial = capacityWaitSerial
                 let transport = useFull ? "full" : "stream"
                 self.geminiRespond(["action": "translationState", "requestId": requestID,
+                                    "capacityResumedSerial": resumedSerial,
                                     "fallbackCount": fallbackCount, "fallbackNotice": fallbackNotice,
                                     "stage": credential.label + " · " + (useFull ? "POST · chờ bản dịch hoàn chỉnh" : "POST SSE · chờ HTTP") + " · " + thinkingMode])
                 func handleResponse(_ data: Data?, _ response: URLResponse?, _ error: Error?) {
@@ -1438,24 +1500,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             let canRetry = !sample && !overloadRetry && !networkRetryUsed
                             let until = self.geminiRecordOverload(model, retryAfter: http?.value(forHTTPHeaderField: "Retry-After"),
                                                                   details: details, final: !canRetry)
-                            let wait = max(0, until - Date().timeIntervalSince1970)
-                            // Do not hold a reading job indefinitely for a long provider delay.
-                            if !sample && !overloadRetry && !networkRetryUsed && wait <= 30,
-                               self.geminiCooldown(credential) <= Date().timeIntervalSince1970 {
-                                networkRetryUsed = true
-                                recoveryKind = "overload"
-                                self.geminiRespond(["action": "translationState", "requestId": requestID,
-                                                    "networkRetry": true, "recoveryKind": recoveryKind,
-                                                    "retryDelaySeconds": Int(ceil(wait)) + 1,
-                                                    "stage": credential.label + " · Gemini quá tải, nghỉ \(Int(ceil(wait)))s rồi thử 1/1"])
-                                DispatchQueue.main.asyncAfter(deadline: .now() + wait + 0.25) {
-                                    guard self.geminiActiveIDs.contains(requestID) else { return }
-                                    requestGemini(credential, true)
-                                }
-                            } else {
-                                finish(["errorCode": status, "retryAt": until,
-                                        "error": "Gemini tạm quá tải (HTTP \(status)). Model tạm nghỉ."])
-                            }
+                            if !sample && !overloadRetry && !networkRetryUsed,
+                               waitForCapacity(credential, true, until: until, recovering: true) { return }
+                            // If the recovery budget is spent or the provider asks
+                            // for a longer wait, stop and keep the model pause.
+                            let finalUntil = canRetry
+                                ? self.geminiRecordOverload(model, retryAfter: http?.value(forHTTPHeaderField: "Retry-After"), details: details, final: true)
+                                : until
+                            finish(["errorCode": status, "retryAt": finalUntil,
+                                    "error": "Gemini tạm quá tải (HTTP \(status)). Model tạm nghỉ."])
                             return
                         case 401:
                             break
@@ -1511,7 +1564,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             let usageKey = "hbook.gemini.tokens." + credential.id
                             UserDefaults.standard.set(UserDefaults.standard.integer(forKey: usageKey) + max(0, tokens), forKey: usageKey)
                             let currentSelection = UserDefaults.standard.string(forKey: self.geminiSelectedPreference)
-                            if currentSelection == nil || currentSelection == selected.id {
+                            if currentSelection == nil || currentSelection == selectionBaseline {
                                 UserDefaults.standard.set(credential.id, forKey: self.geminiSelectedPreference)
                             }
                             self.geminiConfirmLegacyAfterSuccess(credential, model: model)

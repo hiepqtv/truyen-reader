@@ -696,7 +696,7 @@ test('Gemini key replacement keeps only the correct credential and project quota
   assert.match(native,/guard self\.geminiPool\(\)\.contains\(where: \{ \$0\.id == credential\.id \}\)/);
   assert.match(native,/geminiProjectQuotaFallback\(self\.geminiPool\(\), from: resolved/);
   assert.match(native,/if self\.geminiPool\(\)\.contains\(where: \{ \$0\.id == credential\.id \}\) \{\s*let usageKey/);
-  assert.match(native,/currentSelection == nil \|\| currentSelection == selected\.id/);
+  assert.match(native,/currentSelection == nil \|\| currentSelection == selectionBaseline/);
   assert.match(native,/for record in Set\(scopes\) where deadline >= \(groups\[record\] \?\? 0\)/);
 });
 
@@ -835,15 +835,18 @@ test('Overload uses a separate persistent model pause, provider delay, and a sin
   assert.doesNotMatch(h,/geminiMarkQuota|geminiSelectedPreference/);
   const q=native.slice(native.indexOf('case 503, 504:'),native.indexOf('case 401:',native.indexOf('case 503, 504:')));
   assert.match(q,/geminiRecordOverload\(model, retryAfter: http\?\.value\(forHTTPHeaderField: "Retry-After"\)/);
-  assert.match(q,/!sample && !overloadRetry && !networkRetryUsed && wait <= 30/);
-  assert.match(q,/networkRetryUsed = true/);
-  assert.match(q,/recoveryKind = "overload"/);
-  assert.match(q,/asyncAfter\(deadline: \.now\(\) \+ wait \+ 0\.25\)/);
-  assert.match(q,/guard self\.geminiActiveIDs\.contains\(requestID\)/);
-  assert.match(q,/requestGemini\(credential, true\)/);
-  assert.match(q,/"retryAt": until/);
+  assert.match(q,/!sample && !overloadRetry && !networkRetryUsed,/);
+  assert.match(q,/waitForCapacity\(credential, true, until: until, recovering: true\)/);
+  assert.match(q,/"retryAt": finalUntil/);
   assert.doesNotMatch(q,/geminiMarkQuota|requestGemini\(next|geminiProjectQuotaFallback/);
-  assert.match(native,/guard overloadUntil <= Date\(\)\.timeIntervalSince1970/);
+  const w=native.slice(native.indexOf('func waitForCapacity('),native.indexOf('func requestGemini('));
+  assert.match(w,/capacityWaitSpent \+ wait <= 90/);
+  assert.match(w,/networkRetryUsed = true/);
+  assert.match(w,/recoveryKind = "overload"/);
+  assert.match(w,/asyncAfter\(deadline: \.now\(\) \+ wait\)/);
+  assert.match(w,/guard self\.geminiActiveIDs\.contains\(requestID\), capacityWaitSerial == serial/);
+  assert.match(w,/requestGemini\(next, overloadRetry\)/);
+  assert.match(native,/if quotaUntil <= now, capacityUntil > now,\s*waitForCapacity\(credential, overloadRetry, until: capacityUntil\)/);
   assert.match(native,/let capacityUntil = self\.geminiOverloadUntil\(model\)/);
   assert.match(native,/if max\(quotaUntil, capacityUntil\) > now/);
 });
@@ -896,4 +899,49 @@ test('Quota expiry refreshes local key status once without sending generation pr
   timer();assert.equal(calls,1);
   h({legacyRetryAt:999,keys:[{retryAt:1000}]});assert.equal(calls,1);
   assert.match(src,/aiRenderKeyPool\(d\);aiScheduleQuotaRefresh\(d\);aiHasKey/);
+});
+
+
+test('Queued model recovery keeps the original provider deadline and respects manual key selection and cancellation',()=>{
+  const a=native.indexOf('func waitForCapacity('),b=native.indexOf('func requestGemini(',a);
+  const wait=native.slice(a,b);
+  assert.match(wait,/max\(0, until - Date\(\)\.timeIntervalSince1970\) \+ 0\.25/);
+  assert.match(wait,/guard !sample, wait\.isFinite, capacityWaitSpent \+ wait <= 90,/);
+  assert.match(wait,/capacityWaitSpent \+= wait/);
+  assert.match(wait,/capacityWaitSerial \+= 1/);
+  assert.match(wait,/guard self\.geminiActiveIDs\.contains\(requestID\), capacityWaitSerial == serial/);
+  assert.match(wait,/Date\(\)\.timeIntervalSince\(requestedAt\) < \(fast \? 390 : 510\)/);
+  assert.match(wait,/if self\.geminiCooldown\(credential\) <= Date\(\)\.timeIntervalSince1970,\s*let chosen = self\.geminiSelected\(self\.geminiPool\(\)\),\s*chosen\.id != selectionBaseline, chosen\.id != credential\.id/);
+  assert.match(wait,/selectionBaseline = chosen\.id/);
+  assert.doesNotMatch(wait,/geminiMarkQuota|geminiProjectQuotaFallback|removeObject\(forKey: geminiOverloadPreference/);
+  const send=native.slice(b,native.indexOf('func handleResponse(',b));
+  assert.ok(send.indexOf('geminiCooldown(credential)')<send.indexOf('waitForCapacity(credential, overloadRetry'));
+  assert.ok(send.indexOf('if max(quotaUntil, capacityUntil) > now')<send.indexOf('attempted.insert(credential.id)'));
+  assert.ok(send.indexOf('geminiLegacyNeedsConfirmation(credential, model: model)')<send.indexOf('attempted.insert(credential.id)'));
+  assert.match(send,/capacityWaitSerial > dispatchedWaitSerial/);
+  assert.match(send,/"capacityResumedSerial": resumedSerial/);
+});
+
+test('Waiting and resuming a queued request do not trigger a new JS submission or consume network retry before sending',()=>{
+  const a=src.indexOf('function aiAcceptTranslationState('),b=src.indexOf('function aiReceive(',a);
+  const accept=vm.runInNewContext(src.slice(a,b)+'\naiAcceptTranslationState');
+  const job={started:1000,requestStarted:1000,received:0,networkRetried:false,capacityWaitPrior:0};
+  accept(job,{capacityWaitSerial:1,capacityWaitUntil:65,capacityWaitTotalSeconds:60,stage:'Model đang nghỉ'},5000);
+  assert.equal(job.capacityWaitingUntil,65000);
+  assert.equal(job.requestStarted,65000);assert.equal(job.capacityWaitAllowance,60);assert.equal(job.networkRetried,false);
+  accept(job,{capacityWaitSerial:1,capacityWaitUntil:70,capacityWaitTotalSeconds:65},6000);
+  assert.equal(job.capacityWaitingUntil,65000);
+  accept(job,{capacityResumedSerial:1,fallbackCount:1,fallbackNotice:'Đã chọn API 1'},65250);
+  assert.equal(job.capacityWaitingUntil,0);assert.equal(job.requestStarted,65250);assert.equal(job.fallbackNotice,'Đã chọn API 1');
+  accept(job,{capacityResumedSerial:1},66000);
+  assert.equal(job.requestStarted,65250);
+  accept(job,{capacityWaitSerial:2,capacityWaitUntil:80,capacityWaitTotalSeconds:72,networkRetry:true,recoveryKind:'overload'},68000);
+  assert.equal(job.capacityWaitAllowance,72);assert.equal(job.networkRetried,true);
+  accept(job,{capacityResumedSerial:2},80250);
+  assert.equal(job.capacityWaitingUntil,0);assert.equal(job.requestStarted,80250);
+  assert.equal(job.started,1000);
+  assert.match(src,/secs>jobTimeout\+capacityAllowance/);
+  assert.match(src,/Gemini quá tải · tự tiếp tục sau/);
+  assert.match(src,/if\(wasWaiting\)aiCancel\(false\)/);
+  assert.match(src,/d\.capacityPaused\?'Chưa gửi yêu cầu'/);
 });

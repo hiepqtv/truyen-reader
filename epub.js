@@ -1176,7 +1176,10 @@ function aiProgress(){
   const j=aiJob;if(!j)return;
   const secs=Math.floor((Date.now()-j.started)/1000);
   const label=j.repair?'Dịch bổ sung '+j.repair.group.entries.length+' đoạn':j.structuredRetry?'Thử lại định dạng':j.sample?'Thử dịch':j.prefetch?'Dịch trước':'Đang dịch';
-  const message=label+' '+(j.partNo+1)+'/'+j.parts.length+' · '+secs+'s · '+j.received+' ký tự'+(j.fallbackNotice?' · '+j.fallbackNotice:'')+(j.stage?' · '+j.stage:'');
+  const waiting=Number(j.capacityWaitingUntil)||0;
+  const remaining=Math.max(0,Math.ceil((waiting-Date.now())/1000));
+  const stage=waiting?(remaining>0?'Gemini quá tải · tự tiếp tục sau '+remaining+'s':'Đang tiếp tục sau thời gian nghỉ'):j.stage;
+  const message=label+' '+(j.partNo+1)+'/'+j.parts.length+' · '+secs+'s · '+j.received+' ký tự'+(j.fallbackNotice?' · '+j.fallbackNotice:'')+(stage?' · '+stage:'');
   aiStatus(message);
   if(!j.prefetch&&!j.sample&&aiVisible()&&aiActive()?.id===j.book.id)aiBanner(message,'progress');
   const requestSeconds=j.requestStarted?Math.floor((Date.now()-j.requestStarted)/1000):0;
@@ -1184,7 +1187,8 @@ function aiProgress(){
   const quality=!j.sample&&j.prefs?.translationSpeed==='quality';
   const timeout=j.sample?90:quality?200:120;
   const jobTimeout=quality?420:300;
-  if((requestSeconds>=timeout||secs>jobTimeout)&&!document.hidden&&Date.now()>=(j.resumeGraceUntil||0)){
+  const capacityAllowance=j.sample?0:Math.max(0,Math.min(92,Number(j.capacityWaitAllowance)||0));
+  if((requestSeconds>=timeout||secs>jobTimeout+capacityAllowance)&&!document.hidden&&Date.now()>=(j.resumeGraceUntil||0)){
     const reason=j.stage||'chưa nhận xác nhận từ ứng dụng';
     const message='Hết thời gian chờ Gemini · '+j.received+' ký tự · '+reason+'. Không tự gửi lại.';
     aiPost({action:'cancel',requestId:j.requestId});aiJobError(message);
@@ -1224,6 +1228,7 @@ function aiSendPart(){
   if(j.partNo>=j.parts.length){aiComplete();return;}
   j.requestId='tr-'+Date.now()+'-'+Math.random().toString(36).slice(2,9);
   j.received=0;j.requestStarted=Date.now();j.networkRetried=false;j.fallbackCount=0;j.fallbackNotice='';j.stage='Chờ xác nhận gửi';
+  j.capacityWaitingUntil=0;j.capacityWaitSerial=0;j.capacityWaitPrior=j.capacityWaitAllowance||0;
   const {system,prompt}=aiPromptFor(j,j.partNo);
   const transport=j.sample?'stream':j.prefs.translationTransport==='full'?'full':'stream';
   j.transport=transport;
@@ -1317,6 +1322,17 @@ function aiAcceptTranslationState(j,d,now=Date.now()){
     j.fallbackCount=count;j.fallbackNotice=String(d.fallbackNotice||'').slice(0,100);
     j.received=0;j.requestStarted=now;
   }
+  const waitSerial=Number(d.capacityWaitSerial)||0,waitUntil=Number(d.capacityWaitUntil)*1000;
+  if(Number.isFinite(waitUntil)&&waitSerial>(j.capacityWaitSerial||0)&&waitUntil>0){
+    j.capacityWaitSerial=waitSerial;
+    j.capacityWaitingUntil=waitUntil;
+    j.capacityWaitAllowance=Math.min(92,(Number(j.capacityWaitPrior)||0)+Math.max(0,Math.min(90,Number(d.capacityWaitTotalSeconds)||0)));
+    j.received=0;j.requestStarted=Math.max(now,waitUntil);
+  }
+  const resumed=Number(d.capacityResumedSerial)||0;
+  if(resumed>0&&resumed===j.capacityWaitSerial&&j.capacityWaitingUntil){
+    j.capacityWaitingUntil=0;j.received=0;j.requestStarted=now;
+  }
   j.stage=String(d.stage||'Đang kết nối').slice(0,160);
 }
 function aiReceive(encoded){
@@ -1351,9 +1367,11 @@ function aiReceive(encoded){
   if(d.error){
     const quotaMessage=aiQuotaMessage(d);
     const http=Number(d.httpStatus||0);
-    const meta=[d.modelUsed||j.model,d.keyLabel,http?'HTTP '+http:'Chưa nhận HTTP',d.elapsedSeconds!=null?d.elapsedSeconds+'s':''].filter(Boolean).join(' · ');
+    const meta=[d.modelUsed||j.model,d.keyLabel,d.capacityPaused?'Chưa gửi yêu cầu':http?'HTTP '+http:'Chưa nhận HTTP',d.elapsedSeconds!=null?d.elapsedSeconds+'s':''].filter(Boolean).join(' · ');
     aiEl('epubAIMetrics').textContent=meta;
-    aiJobError(quotaMessage||((j.sample?'Thử dịch thất bại: ':'')+d.error+' · '+j.received+' ký tự · '+(j.stage||'chưa có phản hồi')),Number(d.errorCode||0),d.quotaKind==='payment'||d.quotaScope==='billing'?0:d.retryAt);return;
+    const capacitySeconds=[503,504].includes(Number(d.errorCode))?Math.max(0,Math.ceil(Number(d.retryAt)-Date.now()/1000)||0):0;
+    const capacityMessage=capacitySeconds?'Gemini tạm quá tải · model nghỉ '+capacitySeconds+'s. Có thể thử lại sau.':'';
+    aiJobError(quotaMessage||capacityMessage||((j.sample?'Thử dịch thất bại: ':'')+d.error+' · '+j.received+' ký tự · '+(j.stage||'chưa có phản hồi')),Number(d.errorCode||0),d.quotaKind==='payment'||d.quotaScope==='billing'?0:d.retryAt);return;
   }
   aiClearBlock();
   j.received=String(d.text||'').length;
@@ -1430,7 +1448,12 @@ function setupAi(){
   aiLoadSharedConfig();
   const model=String(pref.model||aiDefaultModel),select=aiEl('epubAIModel');
   if(/^gemini-[A-Za-z0-9._-]+$/u.test(model)){if(![...select.options].some(o=>o.value===model)){const o=document.createElement('option');o.value=model;o.textContent=model;select.appendChild(o);}select.value=model;}
-  aiEl('epubAIModel').onchange=()=>{window.hbookAISetPrefs?.({model:select.value});aiPost({action:'keyStatus'});};
+  aiEl('epubAIModel').onchange=()=>{
+    const wasWaiting=!!aiJob?.capacityWaitingUntil;
+    if(wasWaiting)aiCancel(false);
+    window.hbookAISetPrefs?.({model:select.value});aiPost({action:'keyStatus'});
+    if(wasWaiting)aiStatus('Đã đổi model. Bấm Dịch lại chương để dùng model mới.');
+  };
   aiEl('epubAITranslationSpeed').onchange=()=>window.hbookAISetPrefs?.({translationSpeed:aiEl('epubAITranslationSpeed').value});
   aiEl('epubAITransport').onchange=()=>window.hbookAISetPrefs?.({translationTransport:aiEl('epubAITransport').value});
   for(const id of Object.keys(aiTextFields)){aiEl(id).oninput=aiQueueConfigSave;aiEl(id).onchange=aiFlushConfig;}
