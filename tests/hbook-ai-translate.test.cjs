@@ -83,6 +83,7 @@ test('All editable translation settings have clear and replace-paste controls',(
   for(const id of ids){
     assert.ok(html.includes('data-ai-clear="'+id+'"'),id+' clear');
     assert.ok(html.includes('data-ai-paste="'+id+'"'),id+' paste');
+    assert.ok(html.includes('data-ai-import="'+id+'"'),id+' import TXT');
     assert.ok(html.includes('id="'+id+'Feedback"'),id+' feedback');
   }
   assert.match(native,/case "pasteText":/);
@@ -252,7 +253,7 @@ test('Project metadata edits preserve provider cooldown and credentials, and dis
   const retryAt=Date.now()/1000+600;
   assert.equal(h.aiQuotaLabel({retryAt,quotaScope:'unknown'}),'Chưa rõ hạn mức · chờ');
   assert.equal(h.aiQuotaLabel({retryAt,quotaScope:'project',project:'my-project'}),'Tạm dừng dự án');
-  assert.equal(h.aiQuotaLabel({retryAt:0,project:''}),'Chưa khai báo dự án');
+  assert.equal(h.aiQuotaLabel({retryAt:0,project:''}),'Chưa bị Hbook tạm dừng');
   assert.equal(h.aiQuotaLabel({retryAt:0,project:'my-project'}),'Chưa bị Hbook tạm dừng');
   assert.ok(h.aiRetryTime(retryAt));
   assert.equal(h.aiRetryTime(0),'');
@@ -393,4 +394,35 @@ test('Chapter tabs keep at most fifty entries, preserve real indices and include
   assert.match(html,/id="epubTocTabs"/);assert.match(html,/id="fanqieTabs"/);
   assert.match(css,/#epubToc,#fanqieScreen\{display:flex;flex-direction:column;overflow:hidden\}/);
   assert.match(css,/#epubTocList,#fanqieCatalogBody\{[^}]*overflow-y:auto/);
+});
+
+test('TXT import is available for every prompt, accepts UTF-8 and BOM-marked UTF-16, and rejects invalid text without replacing the old value',async()=>{
+  const a=src.indexOf('function aiImportFileId('),b=src.indexOf('function aiSetupTextActions(',a);
+  const fields={epubAISystemPrompt:{value:'old'},epubAIStylePrompt:{value:'old'},epubAIBookPrompt:{value:'old'},epubAIBookDictionary:{value:'old'}};
+  let applied=[],errors=[];
+  const ctx={TextDecoder,aiBook:{id:'first'},aiConfigVisible:()=>true,aiEl:id=>fields[id],aiFilePending:null,aiTextFields:Object.fromEntries(Object.keys(fields).map(id=>[id,{max:30000}])),aiApplyReplacement:(...args)=>applied.push(args),aiFieldFeedback:(...args)=>errors.push(args)};
+  const h=vm.runInNewContext(src.slice(a,b)+'\n({aiReadTextFile,aiReceiveFile})',ctx);
+  const file=bytes=>({name:'prompt.txt',size:bytes.length,arrayBuffer:async()=>Uint8Array.from(bytes).buffer});
+  assert.equal(await h.aiReadTextFile(file(Buffer.from('Dịch tự nhiên','utf8')),30000),'Dịch tự nhiên');
+  assert.equal(await h.aiReadTextFile(file([255,254,65,0,66,0]),30000),'AB');
+  await assert.rejects(()=>h.aiReadTextFile(file([255,255,0]),30000),/mã hóa TXT/);
+  await assert.rejects(()=>h.aiReadTextFile(file([65,0,66]),30000),/TXT hợp lệ/);
+  await assert.rejects(()=>h.aiReadTextFile(file([65,65,65,65,65,65,65,65,65]),1),/quá lớn/);
+  for(const id of Object.keys(fields)){
+    ctx.aiFilePending={id,book:ctx.aiBook,original:'old'};
+    await h.aiReceiveFile(id,{files:[file(Buffer.from('秦铮=Tần Tranh'))],value:'file'});
+    assert.equal(applied.at(-1).join('|'),[id,'秦铮=Tần Tranh',false,'file'].join('|'));
+  }
+  let resolve;
+  const id='epubAIBookPrompt';
+  ctx.aiFilePending={id,book:ctx.aiBook,original:'old'};
+  const count=applied.length;
+  const pending=h.aiReceiveFile(id,{files:[{name:'prompt.txt',size:8,arrayBuffer:()=>new Promise(r=>{resolve=r;})}],value:'file'});
+  ctx.aiBook={id:'other'};resolve(Uint8Array.from(Buffer.from('new')).buffer);await pending;
+  assert.equal(applied.length,count);
+  assert.equal(errors.length,0);
+  assert.match(html,/<details id="epubAIAdvanced"><summary>Nâng cao \(tùy chọn\)/);
+  assert.match(native,/guard project\.isEmpty \|\| project\.range/);
+  assert.doesNotMatch(html,/Không cần nhập lại API Key|Lưu trong Keychain iPhone/);
+  assert.doesNotMatch(src,/khóa trong Keychain ·/);
 });

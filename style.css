@@ -613,3 +613,10 @@ body.white .reader-progress-control{background:rgba(0,0,0,.06)}
 .chapter-tabs .chapter-tab.active{background:#e5c787;border-color:#e5c787;color:#191919;font-weight:600}
 #epubTocList,#fanqieCatalogBody{flex:1 1 0;min-height:0;position:relative;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 #fanqiePageInfo{margin:12px 0 6px}
+
+/* Three short editing actions; TXT pickers stay out of the layout. */
+#epubAIScreen .ai-text-actions{flex-wrap:wrap;gap:6px}
+#epubAIScreen .ai-text-actions button{padding:7px 10px;font-size:13px}
+#epubAIScreen .ai-text-actions input[hidden]{display:none!important}
+#epubAIScreen #epubAIAdvanced{margin:10px 0}
+#epubAIScreen #epubAIKeyInfo:not(.hidden){font-size:13px;color:#e0c38c}
