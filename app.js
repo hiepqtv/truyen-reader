@@ -451,7 +451,7 @@ if(dictionary.rules.length!==legacyCount){
   vibookBackup(DICTIONARY_STORE,value);
   writeLocal(DICTIONARY_STORE,value);
 }
-function escapeRule(text){return text.replace(/[^\p{L}\p{M}\p{N}\s]/gu, c=>'\\'+c)}
+function escapeRule(text){return text.replace(/[.*+?^${}()|[\]\\]/g, c=>'\\'+c)}
 function compiledRules(){
   const seen=new Set(),rules=[];
   for(const r of (Array.isArray(dictionary.rules)?dictionary.rules:[]).slice(0,200)){
@@ -557,15 +557,16 @@ function isProtectedAnhCompound(input,pos,length){
   if(current==='Anh'&&/^\p{Lu}/u.test(prior[1]))return true;
   return false;
 }
-function replaceForDisplay(text){
-  // Narrator pronouns are built into Hbook; manually entered terminology is
-  // independent and can still be disabled without disabling pronoun handling.
-  const builtin=HBOOK_NARRATION_PRONOUNS.map(r=>({...r,key:r.from,kind:'pronoun'}));
+function replaceForDisplay(text,includeNarration=true){
+  // Manual terms work on every Vietnamese translation. AI chapters already
+  // have contextual pronouns; do not apply the built-in narrator heuristic there.
+  const builtin=includeNarration?HBOOK_NARRATION_PRONOUNS.map(r=>({...r,key:r.from,kind:'pronoun'})):[];
   const terms=dictionary.enabled?compiledRules().map(r=>({...r,kind:'term'})):[];
   const rules=[...builtin,...terms].sort((a,b)=>[...b.from].length-[...a.from].length);
+  if(!rules.length)return text;
   const lookup=new Map(rules.map(r=>[r.key,r]));
   const exp=new RegExp(rules.map(r=>escapeRule(r.from)).join('|'),'giu');
-  const dialogue=dictionary.protectDialogue!==false?dialogueMask(text):null;
+  const dialogue=includeNarration&&dictionary.protectDialogue!==false?dialogueMask(text):null;
   return text.replace(exp,(match,pos,input)=>{
     const before=pos>0?(Array.from(input.slice(0,pos)).at(-1)||''):'';
     const after=Array.from(input.slice(pos+match.length))[0]||'';
@@ -622,7 +623,14 @@ function saveDictionary(){
   // The saved page fraction is restored only after the iOS keyboard/viewport settles.
   setTimeout(()=>{if(!$('reader').classList.contains('hidden')){paginate();setPage(Math.round(fraction*(pages-1)))}} ,160);
 }
-function renderContent(){const b=active();if(!b)return;const host=$('readerText');host.replaceChildren();const isTranslated=b.type==='epub'&&!b.aiReadOriginal&&b.epubEdits?.[b.epubIndex]?.translated;const display=isTranslated?b.body:replaceForDisplay(stripWebsiteFooter(b.body));let chunks=display.split(/\n\s*\n/).filter(Boolean);if(chunks.length===1)chunks=display.split('\n').filter(Boolean);for(const t of chunks){const p=document.createElement('p');p.textContent=t.replace(/\n/g,' ');host.append(p)}}
+function readerBodyForDisplay(b){
+  const body=String(b.body||'');
+  const isTranslated=b.type==='epub'&&!b.aiReadOriginal&&b.epubEdits?.[b.epubIndex]?.translated;
+  // Only transform the display string. The stored body, original EPUB/web
+  // source and translated chapter cache must remain untouched.
+  return isTranslated?replaceForDisplay(body,false):replaceForDisplay(stripWebsiteFooter(body));
+}
+function renderContent(){const b=active();if(!b)return;const host=$('readerText');host.replaceChildren();const display=readerBodyForDisplay(b);let chunks=display.split(/\n\s*\n/).filter(Boolean);if(chunks.length===1)chunks=display.split('\n').filter(Boolean);for(const t of chunks){const p=document.createElement('p');p.textContent=t.replace(/\n/g,' ');host.append(p)}}
 function paginate(){if($('reader').classList.contains('hidden'))return;syncReaderViewport();renderContent();const area=$('readArea'),host=$('readerText');const areaW=area.getBoundingClientRect().width;const inset=areaW<=360?20:25;const innerW=Math.max(1,areaW-inset*2);const stride=innerW+inset*2;host.style.columnWidth=innerW+'px';host.style.columnGap=(inset*2)+'px';host.scrollLeft=0; // Nội dung nhiều cột được cuộn ngang theo từng trang.
 // scrollWidth is computed for all horizontally flowed columns in the fixed-height container.
 const fullWidth=host.scrollWidth;pages=Math.max(1,Math.ceil((fullWidth+1)/stride));setPage(Math.min(page,pages-1),false)}

@@ -256,3 +256,47 @@ test('Each library card owns exactly one information button after sorting and fi
   ctx.librarySort='recent';render();verify(['legacy','epub','web']);
   ctx.libraryQuery='Mạt Thế';render();verify(['legacy']);
 });
+
+
+test('User replacement dictionary applies to saved Gemini chapters from EPUB and websites without altering the cache',()=>{
+  const first=app.indexOf('const HBOOK_NARRATION_PRONOUNS=');
+  const keys=app.indexOf('const HBOOK_PRONOUN_KEYS=',first);
+  const start=app.indexOf('function escapeRule(',keys);
+  const end=app.indexOf('\nfunction dictionaryRow(',start);
+  const a=app.indexOf('function readerBodyForDisplay('),b=app.indexOf('function paginate(){',a);
+  assert.ok(first>=0&&keys>first&&start>keys&&end>start&&b>a);
+  const host={children:[],replaceChildren(){this.children=[];},append(p){this.children.push(p);}};
+  let current,footerCalls=0;
+  const dictionary={enabled:true,protectDialogue:true,rules:[
+    {from:'Dinito Monoxide',to:'NO2'},
+    {from:'NO2',to:'KHONG_LAP'},
+    {from:'Thần quỷ mùa thu',to:'Thu chi Quỷ thần'},
+    {from:'Thần quỷ',to:'Quỷ thần'},
+    {from:'LY2-01',to:'LY2-02'},
+    {from:'A+B',to:'AB'},
+    {from:'Vương Đêm',to:'Vương Dạ'}
+  ]};
+  const ctx={dictionary,Uint8Array,active:()=>current,$:()=>host,document:{createElement:()=>({})},stripWebsiteFooter:s=>{footerCalls++;return s.replace(/\nQUANG CAO$/u,'');}};
+  const h=vm.runInNewContext(app.slice(first,keys)+app.slice(start,end)+'\n'+app.slice(a,b)+'\n({readerBodyForDisplay,replaceForDisplay,renderContent})',ctx);
+  const body='Anh nhìn Dinito Monoxide và dinito monoxide. Anh hùng Vương Đêm.\n\n“Anh thấy Thần quỷ mùa thu, LY2-01 và A+B không?”\n\nXDinito Monoxide, LY2-012, NO2.';
+  const expected='Anh nhìn NO2 và NO2. Anh hùng Vương Dạ.\n\n“Anh thấy Thu chi Quỷ thần, LY2-02 và AB không?”\n\nXDinito Monoxide, LY2-012, KHONG_LAP.';
+  for(const source of [undefined,'fanqie','ixdzs','webcn']){
+    const book={id:'book',type:'epub',source,epubIndex:80,body,epubEdits:{80:{translated:true,body}},position:2};
+    const snapshot=JSON.stringify(book);
+    assert.equal(h.readerBodyForDisplay(book),expected);
+    current=book;h.renderContent();
+    assert.equal(host.children.map(p=>p.textContent).join('\n\n'),expected);
+    assert.equal(JSON.stringify(book),snapshot);
+    dictionary.enabled=false;assert.equal(h.readerBodyForDisplay(book),body);dictionary.enabled=true;
+  }
+  assert.equal(footerCalls,0);
+  const legacy={body:'Anh nhìn Dinito Monoxide.\n\n“Anh biết Vương Đêm?”\nQUANG CAO'};
+  assert.equal(h.readerBodyForDisplay(legacy),'Hắn nhìn NO2.\n\n“Anh biết Vương Dạ?”');
+  assert.equal(footerCalls,1);
+  const raw={type:'epub',aiReadOriginal:true,body:'秦铮回过头。',epubIndex:80,epubEdits:{80:{translated:true,body}}};
+  assert.equal(h.readerBodyForDisplay(raw),raw.body);
+  dictionary.enabled=false;
+  assert.equal(h.readerBodyForDisplay({body:'Anh nhìn Dinito Monoxide.'}),'Hắn nhìn Dinito Monoxide.');
+  assert.match(app,/function renderContent\(\).*const display=readerBodyForDisplay\(b\)/);
+  assert.match(app,/setTimeout\(\(\)=>\{if\(!\$\('reader'\)\.classList\.contains\('hidden'\)\)\{paginate\(\);setPage\(Math\.round\(fraction\*\(pages-1\)\)\)/);
+});
