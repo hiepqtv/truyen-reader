@@ -45,7 +45,7 @@ function updateBrightness(){
   $('brightnessValue').textContent=level+'%';
   hbookBrightnessMessage('setBrightness',level/100);
 }
-let libraryQuery='',librarySort='recent';
+let libraryQuery='',librarySort=settings.librarySort==='recent'?'recent':'added';
 const coverThemes=[
   ['#173747','#527b86','#d8e7e4'],['#252b47','#6776ac','#e5e9ff'],
   ['#463329','#a77950','#f9e6bf'],['#202c37','#6a8597','#f3f4f2'],
@@ -223,10 +223,6 @@ function makeLibraryCover(b,summary=null){
     const progress=document.createElement('span');progress.className='book-percent';progress.textContent=summary.percent+'%';
     progress.title='Vị trí theo mục lục, không phải số chương đã đọc';cover.append(progress);
   }
-  if(summary?.total!=null){
-    const count=document.createElement('span');count.className='book-count';count.textContent=String(summary.total);
-    count.title='Số mục trong mục lục';cover.append(count);
-  }
   return cover;
 }
 let bookInfoId=null,bookInfoAnchor=null;
@@ -274,12 +270,18 @@ function applyBookInfoEdit(b,title,author){
   b.libraryTitle=clean;b.libraryAuthor=String(author||'').trim();
   return true;
 }
+// Use saved reading timestamps, not chapter number or time added.
+function sortRecentLibrary(items){
+  const time=b=>{const n=Number(b.lastReadAt);return Number.isFinite(n)&&n>0?n:0;};
+  return items.map((book,index)=>({book,index,time:time(book)}))
+    .sort((a,b)=>b.time-a.time||a.index-b.index).map(x=>x.book);
+}
 function renderBooks(){
   const host=$('books');host.replaceChildren();
   const query=libraryQuery.trim().toLocaleLowerCase('vi');
   let visible=books.filter(b=>(bookDisplayTitle(b)+' '+(b.chapter||'')+' '+(b.libraryAuthor??b.author??b.fanqieAuthor??'')).toLocaleLowerCase('vi').includes(query));
-  if(librarySort==='title')visible=visible.slice().sort((a,b)=>bookDisplayTitle(a).localeCompare(bookDisplayTitle(b),'vi'));
-  else if(librarySort==='chapter')visible=visible.slice().sort((a,b)=>(chapterNumber(b.chapter)||0)-(chapterNumber(a.chapter)||0));
+  if(librarySort==='recent')visible=sortRecentLibrary(visible);
+  $('librarySortBtn').setAttribute('aria-pressed',String(librarySort==='recent'));
   if(!visible.length){
     const empty=document.createElement('p');empty.className='library-empty';
     empty.textContent=books.length?'Không tìm thấy truyện phù hợp.':'Thư viện trống. Bấm ＋ để thêm truyện.';
@@ -294,7 +296,8 @@ function renderBooks(){
     const sub=document.createElement('span');sub.className='book-chapter';sub.textContent=b.chapter||'Chưa có chương';sub.title=b.chapter||'';
     info.append(title,sub);read.append(cover,info);read.onclick=()=>openBook(b.id);
     const actions=document.createElement('div');actions.className='book-actions';
-    const more=document.createElement('button');more.type='button';more.className='book-more-btn';more.textContent='⋮';more.title='Thông tin truyện';
+    const more=document.createElement('button');more.type='button';more.className='book-more-btn';more.title='Thông tin truyện';
+    const symbol=document.createElement('span');symbol.className='book-info-symbol';symbol.textContent='i';symbol.setAttribute('aria-hidden','true');more.append(symbol);
     more.setAttribute('aria-label','Thông tin '+bookDisplayTitle(b));more.setAttribute('aria-haspopup','dialog');
     more.onclick=e=>{e.stopPropagation();openBookInfo(b.id,more);};
     actions.append(more);row.append(read,actions);host.append(row);
@@ -698,9 +701,8 @@ $('bookInfoEditForm').onsubmit=e=>{
 };
 $('librarySearch').addEventListener('input',e=>{libraryQuery=e.target.value;renderBooks()});
 $('librarySortBtn').onclick=()=>{
-  librarySort=librarySort==='recent'?'title':librarySort==='title'?'chapter':'recent';
-  $('librarySortBtn').title='Sắp xếp: '+(librarySort==='title'?'Tên truyện':librarySort==='chapter'?'Số chương':'Mới thêm');
-  renderBooks();
+  librarySort='recent';settings.librarySort='recent';saveSettings();
+  renderBooks();$('library').scrollTop=0;
 };
 
 

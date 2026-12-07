@@ -177,3 +177,34 @@ test('Library info sheet routes sources correctly and keeps metadata edits separ
   assert.match(app,/b\.libraryTitle=clean;b\.libraryAuthor=/);
   assert.match(css,/\.book-info-overlay\{[^}]*align-items:flex-end/);
 });
+
+
+test('Recent reading sort preserves original book objects and moves latest read first',()=>{
+  const a=app.indexOf('function sortRecentLibrary('),b=app.indexOf('function renderBooks(){',a);
+  const sort=vm.runInNewContext(app.slice(a,b)+'\nsortRecentLibrary');
+  const items=[{id:'never-a',chapter:'Chương 5000'},{id:'old',lastReadAt:1000,chapter:'Chương 1729'},{id:'new',lastReadAt:3000,chapter:'Chương 2'},{id:'same',lastReadAt:3000},{id:'never-b',lastReadAt:'bad'},{id:'invalid',lastReadAt:-1}];
+  const original=JSON.stringify(items);
+  assert.equal(sort(items).map(b=>b.id).join(','),'new,same,old,never-a,never-b,invalid');
+  assert.equal(JSON.stringify(items),original);
+  assert.equal(sort(items)[0],items[2]);
+  assert.equal(sort([]).length,0);
+  assert.match(app,/librarySort=settings\.librarySort==='recent'\?'recent':'added'/);
+  assert.match(app,/if\(librarySort==='recent'\)visible=sortRecentLibrary\(visible\)/);
+  assert.match(app,/librarySort='recent';settings\.librarySort='recent';saveSettings\(\)/);
+  assert.match(app,/b\.lastReadAt=Date\.now\(\)/);
+});
+
+test('Compact library badges remain within the top of each cover and keep a large info hit target',()=>{
+  const html=fs.readFileSync('index.html','utf8'),css=fs.readFileSync('style.css','utf8');
+  const a=app.indexOf('function makeLibraryCover('),b=app.indexOf('let bookInfoId=',a);
+  assert.match(app.slice(a,b),/book-percent/);
+  assert.doesNotMatch(app.slice(a,b),/book-count/);
+  const render=app.slice(app.indexOf('function renderBooks(){'),app.indexOf('function edit(id){'));
+  assert.match(render,/symbol\.textContent='i'/);
+  assert.match(render,/openBookInfo\(b\.id,more\)/);
+  assert.match(css,/#books \.book-actions\{position:absolute;top:0;right:0;left:auto;bottom:auto;width:44px;height:44px;aspect-ratio:auto/);
+  assert.match(css,/#books \.book-info-symbol\{[^}]*width:26px;height:26px/);
+  assert.match(css,/#books \.book-percent\{position:absolute;top:4px;left:4px;right:auto/);
+  assert.match(html,/aria-label="Sắp xếp theo lần đọc gần nhất"/);
+  assert.match(app,/s\.total\.toLocaleString\('vi-VN'\)\+' mục'/);
+});
