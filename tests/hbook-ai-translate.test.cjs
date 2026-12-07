@@ -268,8 +268,8 @@ test('Generic quota messages do not become global billing suspensions',()=>{
   const h=vm.runInNewContext(src.slice(a,b)+'\n({aiRetryTime,aiQuotaLabel})');
   const retryAt=Date.now()/1000+3600;
   assert.equal(h.aiQuotaLabel({retryAt,quotaScope:'legacy'}),'Chờ hạn mức cũ · chưa rõ nguyên nhân');
-  assert.equal(h.aiQuotaLabel({retryAt,quotaScope:'daily'}),'Tạm dừng hạn mức ngày');
-  assert.equal(h.aiQuotaLabel({retryAt,quotaScope:'minute'}),'Tạm dừng hạn mức phút');
+  assert.equal(h.aiQuotaLabel({retryAt,quotaScope:'daily'}),'hết quota');
+  assert.equal(h.aiQuotaLabel({retryAt,quotaScope:'minute'}),'hết quota');
   assert.equal(h.aiQuotaLabel({retryAt,quotaScope:'billing'}),'Lỗi thanh toán · kiểm tra Billing');
   assert.doesNotMatch(native,/lower\.contains\("billing"\)/);
   assert.doesNotMatch(native,/let scope = all \? "all"/);
@@ -478,7 +478,7 @@ test('Simplified key manager renders stored credentials without retired fields o
   assert.doesNotMatch(select.options.map(o=>o.textContent).join(' '),/old-project|Project ID/);
   render({keys,selectedId:'b',legacyRetryAt:0});
   assert.equal(select.value,'b');
-  assert.match(info.textContent,/Tạm dừng hạn mức phút/);
+  assert.match(info.textContent,/^API 2 · hết quota$/);
   render({keys:[],selectedId:'',legacyRetryAt:0});
   assert.equal(select.options.length,1);
   assert.equal(select.options[0].textContent,'Chưa có khóa');
@@ -562,4 +562,24 @@ test('Network connection loss retries only the same credential once, preserves H
   assert.match(src,/d\.networkRetried\?' · thử lại 1':''/);
   const q=native.slice(native.indexOf('case 402, 429:'),native.indexOf('case 503, 504:'));
   assert.match(q,/geminiMarkQuota/);assert.doesNotMatch(q,/requestGemini\(/);
+});
+
+
+test('Quota status shows the actual API label and no verbose message or retry timestamp',()=>{
+  const a=src.indexOf('function aiRetryTime('),b=src.indexOf('function aiRenderKeyPool(',a);
+  const {aiQuotaMessage}=vm.runInNewContext(src.slice(a,b)+'\n({aiQuotaMessage})');
+  const daily={keyLabel:'API 6',errorCode:429,httpStatus:429,quotaScope:'daily',retryAt:Date.now()/1000+3600,error:'Long Google error message'};
+  assert.equal(aiQuotaMessage(daily),'API 6 hết quota');
+  assert.equal(aiQuotaMessage({...daily,httpStatus:0}),'API 6 hết quota');
+  assert.equal(aiQuotaMessage({...daily,quotaScope:'minute'}),'API 6 hết quota');
+  assert.equal(aiQuotaMessage({...daily,quotaScope:'billing'}),'API 6 lỗi thanh toán');
+  assert.equal(aiQuotaMessage({...daily,errorCode:402}),'API 6 lỗi thanh toán');
+  assert.equal(aiQuotaMessage({...daily,httpStatus:0,quotaScope:'legacy'}),'API 6 tạm dừng hạn mức');
+  assert.equal(aiQuotaMessage({...daily,errorCode:0,httpStatus:0}),'');
+  assert.match(src,/aiJobError\(quotaMessage\|\|/);
+  assert.doesNotMatch(src,/Thử lại sau '\+retry|' đến '\+time/);
+  assert.match(native,/"retryAt": until, "quotaScope": scope,\s*"keyLabel": first.label/);
+  assert.match(native,/geminiMarkQuota\(credential, seconds: delay, kind: kind\)/);
+  const q=native.slice(native.indexOf('case 402, 429:'),native.indexOf('case 503, 504:'));
+  assert.doesNotMatch(q,/requestGemini\(/);
 });

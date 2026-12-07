@@ -1024,11 +1024,18 @@ function aiQuotaLabel(key){
     if(key.quotaScope==='legacy')return 'Chờ hạn mức cũ · chưa rõ nguyên nhân';
     if(key.quotaScope==='unknown')return 'Chưa rõ hạn mức · chờ';
     if(key.quotaScope==='billing')return 'Lỗi thanh toán · kiểm tra Billing';
-    if(key.quotaScope==='daily')return 'Tạm dừng hạn mức ngày';
-    if(key.quotaScope==='minute')return 'Tạm dừng hạn mức phút';
+    if(key.quotaScope==='daily'||key.quotaScope==='minute')return 'hết quota';
     return 'Tạm dừng dự án';
   }
   return 'Chưa bị Hbook tạm dừng';
+}
+function aiQuotaMessage(d){
+  const code=Number(d.errorCode||0);
+  if(code!==402&&code!==429)return '';
+  const label=String(d.keyLabel||'API');
+  if(code===402||d.quotaKind==='payment'||d.quotaScope==='billing')return label+' lỗi thanh toán';
+  if(Number(d.httpStatus)===429||['daily','minute','project'].includes(d.quotaScope))return label+' hết quota';
+  return label+' tạm dừng hạn mức';
 }
 function aiLegacyPending(snapshot,model){
   if(!aiRetryTime(snapshot?.legacyRetryAt))return false;
@@ -1050,7 +1057,7 @@ function aiRenderKeyPool(d){
   const time=aiRetryTime(selected?.retryAt);
   const legacy=aiLegacyPending(d,aiPrefs().model||aiDefaultModel);
   const info=aiEl('epubAIKeyInfo');
-  info.textContent=time?aiQuotaLabel(selected)+' đến '+time+'.':legacy?'Cần xác nhận API: Dịch lại chương.':'';
+  info.textContent=time?selected.label+' · '+aiQuotaLabel(selected):legacy?'Cần xác nhận API: Dịch lại chương.':'';
   info.classList.toggle('hidden',!info.textContent);
 }
 function aiSetBusy(){
@@ -1103,7 +1110,7 @@ function aiJobError(message,code=0){
   if(code===401||code===402||code===403||code===429)aiBlock=message;
   aiSetBusy();aiStatus(message);
   if(j&&!j.prefetch&&!j.sample)aiBanner(message,'error');
-  else if(j?.prefetch)aiBanner('Dịch trước tạm dừng: '+message,'error');
+  else if(j?.prefetch)aiBanner(code===429||code===402?message:'Dịch trước tạm dừng: '+message,'error');
 }
 function aiSendPart(){
   const j=aiJob;if(!j)return;
@@ -1222,11 +1229,11 @@ function aiReceive(encoded){
   }
   if(d.action!=='translated')return;
   if(d.error){
-    const retry=aiRetryTime(d.retryAt);
+    const quotaMessage=aiQuotaMessage(d);
     const http=Number(d.httpStatus||0);
     const meta=[d.modelUsed||j.model,d.keyLabel,http?'HTTP '+http:'Chưa nhận HTTP',d.elapsedSeconds!=null?d.elapsedSeconds+'s':''].filter(Boolean).join(' · ');
     aiEl('epubAIMetrics').textContent=meta;
-    aiJobError((j.sample?'Thử dịch thất bại: ':'')+d.error+(retry?' Thử lại sau '+retry+'.':'')+' · '+j.received+' ký tự · '+(j.stage||'chưa có phản hồi'),Number(d.errorCode||0));return;
+    aiJobError(quotaMessage||((j.sample?'Thử dịch thất bại: ':'')+d.error+' · '+j.received+' ký tự · '+(j.stage||'chưa có phản hồi')),Number(d.errorCode||0));return;
   }
   j.received=String(d.text||'').length;
   j.metrics.calls++;j.metrics.tokens+=Number(d.tokens||0);j.metrics.thoughts+=Number(d.thoughtTokens||0);

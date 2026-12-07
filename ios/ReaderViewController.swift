@@ -919,6 +919,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 let message = scope == "legacy" ? "Thời hạn tạm dừng chung từ bản cũ; chưa xác định nguyên nhân. Kiểm tra từng dự án trên AI Studio." : scope == "unknown" ? "Chưa xác định dự án của khóa; giữ thời hạn tạm dừng." : scope == "billing" ? "Dự án có lỗi thanh toán rõ ràng; kiểm tra Billing." : "Dự án đang tạm dừng theo hạn mức."
                 geminiRespond(["action": "translated", "requestId": requestID, "errorCode": 429,
                                "retryAt": until, "quotaScope": scope,
+                               "keyLabel": first.label, "modelUsed": model,
                                "error": message])
                 geminiKeyStatus()
                 return
@@ -1060,7 +1061,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             let scope = self.geminiQuotaScope(credential)
                             let label = kind == "payment" ? "Lỗi thanh toán được Google xác nhận; kiểm tra Billing." : kind == "daily" ? "Chạm hạn mức ngày." : kind == "minute" ? "Chạm hạn mức theo phút." : "Chạm hạn mức API; chưa rõ loại."
                             let safe = String(message.replacingOccurrences(of: credential.key, with: "••••").prefix(650))
-                            finish(["errorCode": status, "retryAt": self.geminiCooldown(credential), "quotaScope": scope,
+                            finish(["errorCode": status, "retryAt": self.geminiCooldown(credential), "quotaScope": scope, "quotaKind": kind,
                                     "error": "HTTP \(status): \(label)" + (safe.isEmpty ? "" : "\nGoogle: " + safe)])
                             return
                         case 503, 504:
