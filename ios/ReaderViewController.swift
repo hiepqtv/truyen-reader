@@ -352,7 +352,6 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         readerScripts.addUserScript(WKUserScript(source: snapshotScript(),
                                                injectionTime: .atDocumentStart,
                                                forMainFrameOnly: true))
-        readerScripts.addUserScript(WKUserScript(source: Self.catalogButtonScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         readerConfig.userContentController = readerScripts
         let web = WKWebView(frame: .zero, configuration: readerConfig)
         reader = web
@@ -404,31 +403,6 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         importPending()
     }
 
-
-    private static let catalogButtonScript = #"""
-    (() => {
-      if (window.__autoReaderCatalogButton) return;
-      const header = document.getElementById('readerHeader');
-      const settingsButton = document.getElementById('readerEdit');
-      if (!header || !settingsButton) return;
-      const button = document.createElement('button');
-      button.id = 'autoCatalogButton';
-      button.textContent = '☷';
-      button.title = 'Danh sách chương';
-      button.setAttribute('aria-label', 'Danh sách chương');
-      button.style.cssText = 'font-size:23px;min-width:38px;min-height:42px;color:inherit';
-      button.addEventListener('click', () => {
-        let books = [];
-        try { books = window.hbookGetBooks ? window.hbookGetBooks() : JSON.parse(localStorage.getItem('truyen-reader-books-v1') || '[]'); } catch {}
-        const title = document.getElementById('readerCaption')?.textContent || '';
-        const book = books.find(b => b.chapter === title && /^https:\/\/(?:www\.)?(?:webtruyendich\.com\/truyen\/|truyendichai\.top\/)/i.test(b.url || ''));
-        if (!book) { alert('Chưa xác định được liên kết truyện. Hãy mở một chương đã tải.'); return; }
-        window.webkit.messageHandlers.autoReaderUI.postMessage({action:'catalog',url:book.url});
-      });
-      header.insertBefore(button, settingsButton);
-      window.__autoReaderCatalogButton = true;
-    })();
-    """#
 
     private func setupAutoChapterBrowser() {
         let controller = WKUserContentController()

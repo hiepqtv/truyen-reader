@@ -108,3 +108,41 @@ test('New online book import accepts different Chinese novel sites without chang
   assert.equal(onlineBookProfile('https://novel.example/book/123/').source,'webcn');
   for(const url of ['http://example.com/book','file:///etc/passwd','https://127.0.0.1/book','https://test.local/book','https://user:pass@example.com/book','https://example.com:8443/book'])assert.equal(onlineBookProfile(url),null);
 });
+
+test('Single chapter-list button routes by active book and does not inject a duplicate native button',()=>{
+  const html=fs.readFileSync('index.html','utf8');
+  const a=app.indexOf('function readerCatalogKind('),z=app.indexOf('function epubTableOfContents(',a);
+  assert.ok(a>=0&&z>a);
+  let current,actions=[];
+  const ctx={sourceProfile,isOnlineBook:b=>b?.type==='epub'&&['fanqie','ixdzs','webcn'].includes(b.source),active:()=>current,menu:()=>{},epubTableOfContents:()=>actions.push('local-catalog'),openOriginal:url=>actions.push(url),window:{webkit:{messageHandlers:{autoReaderUI:{postMessage:p=>actions.push(p)}}}}};
+  const h=vm.runInNewContext(app.slice(a,z)+'\n({readerCatalogKind,readerTableOfContents})',ctx);
+  const cases=[
+    [{type:'epub',chapter:'Chương 73'},'epub'],
+    [{type:'epub',source:'ixdzs',url:'https://ixdzs.tw/read/644064/'},'online'],
+    [{type:'epub',source:'fanqie',url:'https://fanqienovel.com/page/7488955435421010968'},'online'],
+    [{type:'epub',source:'webcn',url:'https://example.org/novel'},'online'],
+    [{url:'https://webtruyendich.com/truyen/story/fanqie/chuong-73'},'legacy'],
+    [{url:'https://truyendichai.top/story/0/chuong-73'},'legacy'],
+    [{title:'Sách TXT'},null],
+    [null,null]
+  ];
+  for(const [book,kind] of cases){
+    current=book;actions=[];
+    assert.equal(h.readerCatalogKind(book),kind);
+    h.readerTableOfContents();
+    if(kind==='epub'||kind==='online')assert.equal(actions.join(','),'local-catalog');
+    else if(kind==='legacy'){assert.equal(actions.length,1);assert.equal(actions[0].action,'catalog');assert.equal(actions[0].url,book.url);}
+    else assert.equal(actions.length,0);
+  }
+  current={url:'https://truyendichai.top/story/0/chuong-73'};
+  ctx.window={};actions=[];h.readerTableOfContents();
+  assert.equal(actions[0],'https://truyendichai.top/story');
+  const header=html.slice(html.indexOf('id="readerHeader"'),html.indexOf('</header>',html.indexOf('id="readerHeader"')));
+  assert.equal((header.match(/☷/g)||[]).length,1);
+  assert.match(header,/id="epubTocBtn"/);
+  assert.match(app,/\$\('epubTocBtn'\)\.onclick=readerTableOfContents/);
+  assert.doesNotMatch(swift,/catalogButtonScript|autoCatalogButton|__autoReaderCatalogButton/);
+  assert.match(swift,/info\["action"\] as\? String == "catalog"/);
+  assert.match(app,/HbookEpub\.fanqieCatalog\(book\)/);
+  assert.match(app,/HbookEpub\.chapterPageFor\(pages,book\.epubIndex/);
+});

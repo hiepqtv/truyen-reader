@@ -19,7 +19,7 @@ function vibookBackup(key,value){
 }
 function save(){const value=JSON.stringify(books);vibookBackup(STORE,value);writeLocal(STORE,value)}
 function saveSettings(){const value=JSON.stringify(settings);vibookBackup(SETTINGS,value);writeLocal(SETTINGS,value)}
-// Share the canonical in-memory books with the native chapter-list button.
+// Share the canonical in-memory books with native storage helpers.
 window.hbookGetBooks=()=>books;
 window.hbookAISaveBooks=()=>save();
 function active(){return books.find(b=>b.id===activeId)}
@@ -127,6 +127,22 @@ window.hbookRenderEpub=(book,atEnd,restorePosition)=>{
     setPage(restorePosition?Math.min(book.position||0,pages-1):(atEnd?pages-1:0));
   });
 };
+// One catalog button routes by the active book, not its displayed chapter title.
+function readerCatalogKind(book){
+  if(!book)return null;
+  if(book.type==='epub')return isOnlineBook(book)?'online':'epub';
+  const p=sourceProfile(book.url);
+  return p&&['webtruyendich','truyendichai'].includes(p.source)?'legacy':null;
+}
+function readerTableOfContents(){
+  const book=active(),kind=readerCatalogKind(book);
+  if(!kind)return;
+  menu(false);
+  if(kind==='epub'||kind==='online'){epubTableOfContents();return;}
+  const handler=window.webkit?.messageHandlers?.autoReaderUI;
+  if(handler)handler.postMessage({action:'catalog',url:book.url});
+  else openOriginal(sourceProfile(book.url).root);
+}
 function epubTableOfContents(){
   const book=active();if(book?.type!=='epub')return;
   if(isOnlineBook(book)){HbookEpub.fanqieCatalog(book);return;}
@@ -326,7 +342,7 @@ window.vibookImportChapter = function(packet){ importChapterPacket(packet); retu
 function receiveChapterFromHash(){const hash=location.hash;if(!hash.startsWith('#import='))return;try{const token=hash.slice(8).replace(/-/g,'+').replace(/_/g,'/');const bin=atob(token);const bytes=Uint8Array.from(bin,c=>c.charCodeAt(0));const p=JSON.parse(new TextDecoder().decode(bytes));importChapterPacket(p);history.replaceState(null,'',location.pathname+location.search)}catch(e){history.replaceState(null,'',location.pathname+location.search);alert('Không nhập được chương: '+e.message)}}
 window.addEventListener('message',event=>{if(event.source!==window||event.origin!==location.origin||event.data?.type!=='TR_EXTENSION_CHAPTER')return;try{importChapterPacket(event.data.payload);window.postMessage({type:'TR_READER_IMPORTED',url:event.data.payload.url},'*')}catch(e){console.warn('Import failed',e);window.postMessage({type:'TR_READER_IMPORT_ERROR',message:String(e.message)},'*')}});
 
-function openBook(id){const b=books.find(x=>x.id===id);if(!b)return;activeId=id;$('epubTocBtn').classList.toggle('hidden',b.type!=='epub');if(b.type==='epub'){HbookEpub.open(b).catch(hbookEpubNotice);return}if(!b.body.trim()){if(b.url){openOriginal(b.url)}else{edit(id)}return}show('reader');$('readerCaption').textContent=b.chapter||b.title;setAppearance();requestAnimationFrame(()=>{paginate();setPage(Math.min(b.position||0,pages-1));document.fonts?.ready.then(()=>{if(activeId===id&&!$('reader').classList.contains('hidden'))paginate()})})}
+function openBook(id){const b=books.find(x=>x.id===id);if(!b)return;activeId=id;$('epubTocBtn').classList.toggle('hidden',!readerCatalogKind(b));if(b.type==='epub'){HbookEpub.open(b).catch(hbookEpubNotice);return}if(!b.body.trim()){if(b.url){openOriginal(b.url)}else{edit(id)}return}show('reader');$('readerCaption').textContent=b.chapter||b.title;setAppearance();requestAnimationFrame(()=>{paginate();setPage(Math.min(b.position||0,pages-1));document.fonts?.ready.then(()=>{if(activeId===id&&!$('reader').classList.contains('hidden'))paginate()})})}
 function cleanText(s){return s.replace(/\r\n?/g,'\n').trim()}
 
 function stripWebsiteFooter(value){
@@ -687,7 +703,7 @@ $('epubImportConfirm').onclick=async()=>{
   }else epubStatus('Chưa nhập được sách. Vui lòng thử lại.');
   if(errors.length)alert('Lỗi '+errors.length+' tệp EPUB:\n'+errors.slice(0,3).join('\n'));
 };
-$('epubTocBtn').onclick=epubTableOfContents;
+$('epubTocBtn').onclick=readerTableOfContents;
 $('epubTocClose').onclick=()=>$('epubToc').classList.add('hidden');
 $('addBtn').onclick=()=>edit(null);
 $('saveBtn').onclick=persistForm;document.querySelectorAll('[data-back="library"]').forEach(x=>x.onclick=()=>{renderBooks();show('library')});$('removeBtn').onclick=()=>deleteLibraryBook(formId);$('openOrigBtn').onclick=()=>openOriginal($('urlInput').value.trim());$('importBtn').onclick=()=>$('fileInput').click();$('fileInput').onchange=async e=>{const f=e.target.files?.[0];if(!f)return;if(f.size>5*1024*1024){alert('Tệp TXT phải nhỏ hơn 5 MB.');return}const buf=await f.arrayBuffer();const decoder=new TextDecoder('utf-8');$('bodyInput').value=decoder.decode(buf);e.target.value=''};
