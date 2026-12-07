@@ -685,7 +685,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
     private func geminiPool() -> [GeminiCredential] {
         if let data = geminiRead(geminiPoolAccount) {
-            return (try? JSONDecoder().decode([GeminiCredential].self, from: data)) ?? []
+            let saved = (try? JSONDecoder().decode([GeminiCredential].self, from: data)) ?? []
+            return saved.map { item in
+                guard let project = geminiVerifiedProject(item.key), project != item.project else { return item }
+                return GeminiCredential(id: item.id, label: item.label, project: project, key: item.key)
+            }
         }
         guard let data = geminiRead("personal-key"),
               let key = String(data: data, encoding: .utf8), !key.isEmpty else { return [] }
@@ -704,9 +708,104 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private func geminiFingerprint(_ key: String) -> String {
         "fingerprint:" + SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
     }
+    // Learn only provider-reported numeric project identities. An API key
+    // string, a label, or a successful models list cannot establish ownership.
+    private let geminiVerifiedProjectsPreference = "hbook.gemini.providerProjects"
+    private let geminiProjectEvidencePreference = "hbook.gemini.projectQuotaEvidence"
+    private func geminiCanonicalProject(_ value: String, allowBare: Bool = false) -> String? {
+        var number = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if number.hasPrefix("projects/") {
+            number = String(number.dropFirst("projects/".count))
+        } else if number.hasPrefix("project:") {
+            number = String(number.dropFirst("project:".count))
+        } else if !allowBare {
+            return nil
+        }
+        guard number.range(of: "^[1-9][0-9]{2,19}$", options: .regularExpression) != nil else { return nil }
+        return "projects/" + number
+    }
+    private func geminiVerifiedProject(_ key: String) -> String? {
+        let projects = UserDefaults.standard.dictionary(forKey: geminiVerifiedProjectsPreference) as? [String: String] ?? [:]
+        guard let value = projects[geminiFingerprint(key)] else { return nil }
+        return geminiCanonicalProject(value)
+    }
+    private func geminiProviderProject(_ details: [[String: Any]]) -> String? {
+        var found = Set<String>()
+        for detail in details {
+            let type = detail["@type"] as? String ?? ""
+            if type.hasSuffix("/google.rpc.ErrorInfo") || type == "google.rpc.ErrorInfo" {
+                if let metadata = detail["metadata"] as? [String: Any],
+                   let consumer = metadata["consumer"] as? String,
+                   let project = geminiCanonicalProject(consumer) {
+                    found.insert(project)
+                }
+            } else if type.hasSuffix("/google.rpc.QuotaFailure") || type == "google.rpc.QuotaFailure" {
+                for violation in detail["violations"] as? [[String: Any]] ?? [] {
+                    if let subject = violation["subject"] as? String,
+                       let project = geminiCanonicalProject(subject) {
+                        found.insert(project)
+                    }
+                    if let dimensions = violation["quotaDimensions"] as? [String: Any] {
+                        for field in ["project", "project_number", "projectNumber"] {
+                            if let value = dimensions[field] as? String,
+                               let project = geminiCanonicalProject(value, allowBare: true) {
+                                found.insert(project)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return found.count == 1 ? found.first : nil
+    }
+    private func geminiLearnProject(_ credential: GeminiCredential, details: [[String: Any]]) -> GeminiCredential {
+        guard let project = geminiProviderProject(details) else { return credential }
+        var projects = UserDefaults.standard.dictionary(forKey: geminiVerifiedProjectsPreference) as? [String: String] ?? [:]
+        let fingerprint = geminiFingerprint(credential.key)
+        // Conflicting provider identities are not safe to use for failover.
+        if let prior = projects[fingerprint], prior != project {
+            projects.removeValue(forKey: fingerprint)
+            UserDefaults.standard.set(projects, forKey: geminiVerifiedProjectsPreference)
+            return credential
+        }
+        let resolved = GeminiCredential(id: credential.id, label: credential.label, project: project, key: credential.key)
+        geminiTransferQuota(from: geminiQuotaStorageScope(credential), to: geminiQuotaStorageScope(resolved))
+        geminiTransferQuota(from: fingerprint, to: geminiQuotaStorageScope(resolved))
+        projects[fingerprint] = project
+        UserDefaults.standard.set(projects, forKey: geminiVerifiedProjectsPreference)
+        return resolved
+    }
+    private func geminiExplicitProjectQuota(_ details: [[String: Any]]) -> Bool {
+        // Only structured, project-level request/token violations are eligible.
+        // An arbitrary 429 or a billing/spend limit is never sufficient.
+        let violations = details.filter {
+            let type = $0["@type"] as? String ?? ""
+            return type.hasSuffix("/google.rpc.QuotaFailure") || type == "google.rpc.QuotaFailure"
+        }.flatMap { $0["violations"] as? [[String: Any]] ?? [] }
+        guard !violations.isEmpty else { return false }
+        return violations.allSatisfy { violation in
+            let id = (violation["quotaId"] as? String ?? "").lowercased()
+            let metric = (violation["quotaMetric"] as? String ?? "").lowercased()
+            return id.contains("perproject") &&
+                (id.contains("perminute") || id.contains("perday")) &&
+                metric.hasPrefix("generativelanguage.googleapis.com/") &&
+                !id.contains("spend") && !id.contains("billing")
+        }
+    }
+    private func geminiProjectQuotaEvidence(_ credential: GeminiCredential, details: [[String: Any]], kind: String) {
+        guard geminiVerifiedProject(credential.key) == credential.project else { return }
+        let scope = geminiQuotaStorageScope(credential)
+        var evidence = UserDefaults.standard.dictionary(forKey: geminiProjectEvidencePreference) as? [String: Double] ?? [:]
+        if (kind == "daily" || kind == "minute") && geminiExplicitProjectQuota(details) {
+            evidence[scope] = geminiCooldown(credential)
+        } else {
+            evidence.removeValue(forKey: scope)
+        }
+        UserDefaults.standard.set(evidence, forKey: geminiProjectEvidencePreference)
+    }
     private func geminiRemovedProject(_ key: String) -> String {
         let projects = UserDefaults.standard.dictionary(forKey: geminiRemovedProjectPreference) as? [String: String] ?? [:]
-        return projects[geminiFingerprint(key)] ?? ""
+        return geminiVerifiedProject(key) ?? projects[geminiFingerprint(key)] ?? ""
     }
     private func geminiTransferQuota(from source: String, to target: String) {
         guard source != target else { return }
@@ -754,7 +853,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let groups = geminiQuotaGroups()
         let scoped = groups[geminiQuotaStorageScope(credential)] ?? 0
         // Retain previously recorded shared/unknown deadlines until expiry.
-        return credential.project.isEmpty ? max(scoped, max(groups["all"] ?? 0, groups["project:"] ?? 0)) : scoped
+        let inherited = credential.project.isEmpty ? max(scoped, max(groups["all"] ?? 0, groups["project:"] ?? 0)) : scoped
+        return max(inherited, groups["providerShared"] ?? 0)
     }
     // A successful generation confirms only this credential, project and model
     // during this exact legacy advisory window. It never changes a real quota deadline.
@@ -837,6 +937,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let fingerprint = geminiFingerprint(credential.key)
         // Even a late response from a removed credential must retain its limit.
         var scopes = [fingerprint]
+        if kind == "shared" { scopes.append("providerShared") }
         if !credential.project.isEmpty || live.contains(where: { $0.id == credential.id }) {
             scopes.append(scope)
         }
@@ -876,8 +977,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         guard (kind == "daily" || kind == "minute"), !current.project.isEmpty else { return nil }
         let now = Date().timeIntervalSince1970
         let groups = geminiQuotaGroups()
+        // A verified, explicitly independent project is required on both
+        // sides. Never treat different secrets or user labels as proof.
+        guard geminiVerifiedProject(current.key) == current.project else { return nil }
+        let evidence = UserDefaults.standard.dictionary(forKey: geminiProjectEvidencePreference) as? [String: Double] ?? [:]
+        guard (evidence[geminiQuotaStorageScope(current)] ?? 0) > now else { return nil }
         // Do not route around an active shared or unclassified legacy limit.
-        guard (groups["all"] ?? 0) <= now, (groups["project:"] ?? 0) <= now else { return nil }
+        guard (groups["all"] ?? 0) <= now, (groups["project:"] ?? 0) <= now,
+              (groups["providerShared"] ?? 0) <= now else { return nil }
         let ordered: [GeminiCredential]
         if let i = pool.firstIndex(where: { $0.id == current.id }) {
             ordered = Array(pool.dropFirst(i + 1)) + Array(pool.prefix(i))
@@ -887,6 +994,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         return ordered.first(where: {
             !attempted.contains($0.id) &&
             !$0.project.isEmpty && $0.project != current.project &&
+            geminiVerifiedProject($0.key) == $0.project &&
             geminiCooldown($0) <= now &&
             !geminiLegacyNeedsConfirmation($0, model: model)
         })
@@ -894,6 +1002,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private func geminiQuotaScope(_ credential: GeminiCredential) -> String {
         let groups = geminiQuotaGroups()
         let now = Date().timeIntervalSince1970
+        if (groups["providerShared"] ?? 0) > now { return "shared" }
         // Keep unknown-project credentials conservatively paused. A named
         // project must not be falsely classified by the old unscoped record.
         if credential.project.isEmpty && (groups["all"] ?? 0) > now { return "legacy" }
@@ -1229,11 +1338,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             let details = apiError["details"] as? [[String: Any]] ?? []
                             let kind = self.geminiQuotaKind(status, message: message, details: details)
                             let delay = self.geminiQuotaDelay(kind: kind, retryAfter: http?.value(forHTTPHeaderField: "Retry-After"), details: details)
-                            self.geminiMarkQuota(credential, seconds: delay, kind: kind)
+                            let resolved = self.geminiLearnProject(credential, details: details)
+                            self.geminiMarkQuota(resolved, seconds: delay, kind: kind)
+                            self.geminiProjectQuotaEvidence(resolved, details: details, kind: kind)
                             self.geminiKeyStatus()
-                            let scope = self.geminiQuotaScope(credential)
+                            let scope = self.geminiQuotaScope(resolved)
                             if !sample && status == 429,
-                               let next = self.geminiProjectQuotaFallback(self.geminiPool(), from: credential,
+                               let next = self.geminiProjectQuotaFallback(self.geminiPool(), from: resolved,
                                                                           attempted: attempted, model: model, kind: kind) {
                                 fallbackCount += 1
                                 fallbackNotice = credential.label + " hết quota · " + next.label
@@ -1242,7 +1353,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             }
                             let label = kind == "payment" ? "Lỗi thanh toán được Google xác nhận; kiểm tra Billing." : kind == "daily" ? "Chạm hạn mức ngày." : kind == "minute" ? "Chạm hạn mức theo phút." : "Chạm hạn mức API; chưa rõ loại."
                             let safe = String(message.replacingOccurrences(of: credential.key, with: "••••").prefix(650))
-                            finish(["errorCode": status, "retryAt": self.geminiCooldown(credential), "quotaScope": scope, "quotaKind": kind,
+                            finish(["errorCode": status, "retryAt": self.geminiCooldown(resolved), "quotaScope": scope, "quotaKind": kind,
                                     "error": "HTTP \(status): \(label)" + (safe.isEmpty ? "" : "\nGoogle: " + safe)])
                             return
                         case 503, 504:
@@ -1257,6 +1368,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             return
                         default:
                             break
+                        }
+                        // Learn trusted metadata from ordinary failed requests as well,
+                        // without sending any extra probe or exposing the raw key.
+                        if !(200...299).contains(status) {
+                            _ = self.geminiLearnProject(credential, details: apiError["details"] as? [[String: Any]] ?? [])
                         }
                         let invalidKey = status == 401 || (status == 400 && (message.lowercased().contains("api key") || String(describing: apiError["details"] ?? "").contains("API_KEY_INVALID")))
                         if invalidKey {

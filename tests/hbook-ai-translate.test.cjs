@@ -282,7 +282,7 @@ test('Generic quota messages do not become global billing suspensions',()=>{
 
 test('Unscoped legacy cooldown is advisory for named projects; scoped limits remain authoritative',()=>{
   assert.match(native,/let scoped = groups\[geminiQuotaStorageScope\(credential\)\] \?\? 0/);
-  assert.match(native,/return credential\.project\.isEmpty \? max\(scoped, max\(groups\["all"\] \?\? 0, groups\["project:"\] \?\? 0\)\) : scoped/);
+  assert.match(native,/let inherited = credential\.project\.isEmpty \? max\(scoped, max\(groups\["all"\] \?\? 0, groups\["project:"\] \?\? 0\)\) : scoped/);
   assert.match(native,/"legacyRetryAt": geminiQuotaGroups\(\)\["all"\] \?\? 0/);
   assert.match(native,/guard geminiCooldown\(first\) <= Date\(\)\.timeIntervalSince1970/);
   assert.match(native,/packet\["manual"\] as\? Bool != true/);
@@ -292,7 +292,7 @@ test('Unscoped legacy cooldown is advisory for named projects; scoped limits rem
   const start=native.indexOf('case 402, 429:'),end=native.indexOf('case 503, 504:',start);
   assert.ok(start>=0&&end>start);
   const quota=native.slice(start,end);
-  assert.match(quota,/geminiMarkQuota\(credential, seconds: delay, kind: kind\)/);
+  assert.match(quota,/geminiMarkQuota\(resolved, seconds: delay, kind: kind\)/);
   assert.match(quota,/if !sample && status == 429,\s*let next = self\.geminiProjectQuotaFallback/);
   assert.match(quota,/return/);
 });
@@ -579,7 +579,7 @@ test('Quota status shows the actual API label and no verbose message or retry ti
   assert.match(src,/aiJobError\(quotaMessage\|\|/);
   assert.doesNotMatch(src,/Thử lại sau '\+retry|' đến '\+time/);
   assert.match(native,/"retryAt": until, "quotaScope": scope,\s*"keyLabel": first.label/);
-  assert.match(native,/geminiMarkQuota\(credential, seconds: delay, kind: kind\)/);
+  assert.match(native,/geminiMarkQuota\(resolved, seconds: delay, kind: kind\)/);
   const q=native.slice(native.indexOf('case 402, 429:'),native.indexOf('case 503, 504:'));
   assert.match(q,/if !sample && status == 429,\s*let next = self\.geminiProjectQuotaFallback/);
 });
@@ -688,8 +688,44 @@ test('Gemini key replacement keeps only the correct credential and project quota
   assert.match(del,/if wasSelected/);
   assert.match(del,/pool\.first\(where: \{ geminiCooldown\(\$0\) <= now \}\)/);
   assert.match(native,/guard self\.geminiPool\(\)\.contains\(where: \{ \$0\.id == credential\.id \}\)/);
-  assert.match(native,/geminiProjectQuotaFallback\(self\.geminiPool\(\), from: credential/);
+  assert.match(native,/geminiProjectQuotaFallback\(self\.geminiPool\(\), from: resolved/);
   assert.match(native,/if self\.geminiPool\(\)\.contains\(where: \{ \$0\.id == credential\.id \}\) \{\s*let usageKey/);
   assert.match(native,/currentSelection == nil \|\| currentSelection == selected\.id/);
   assert.match(native,/for record in Set\(scopes\) where deadline >= \(groups\[record\] \?\? 0\)/);
+});
+
+
+test('Key-only quota management learns project identities only from explicit Google metadata',()=>{
+  const start=native.indexOf('private func geminiCanonicalProject('),end=native.indexOf('private func geminiRemovedProject(',start);
+  assert.ok(start>=0&&end>start);
+  const helpers=native.slice(start,end);
+  assert.match(helpers,/google\.rpc\.ErrorInfo/);
+  assert.match(helpers,/metadata\["consumer"\]/);
+  assert.match(helpers,/google\.rpc\.QuotaFailure/);
+  assert.match(helpers,/violation\["subject"\]/);
+  assert.match(helpers,/found\.count == 1 \? found\.first : nil/);
+  assert.match(helpers,/projects\.removeValue\(forKey: fingerprint\)/);
+  assert.match(helpers,/projects\[fingerprint\] = project/);
+  assert.match(helpers,/geminiTransferQuota\(from: fingerprint, to: geminiQuotaStorageScope\(resolved\)\)/);
+  assert.match(helpers,/violations\.allSatisfy/);
+  assert.match(helpers,/id\.contains\("perproject"\)/);
+  assert.match(helpers,/metric\.hasPrefix\("generativelanguage\.googleapis\.com\/"\)/);
+  assert.match(helpers,/evidence\[scope\] = geminiCooldown\(credential\)/);
+  assert.match(helpers,/evidence\.removeValue\(forKey: scope\)/);
+  assert.match(native,/guard let project = geminiVerifiedProject\(item\.key\), project != item\.project/);
+  assert.match(native,/return geminiVerifiedProject\(key\) \?\? projects\[geminiFingerprint\(key\)\] \?\? ""/);
+  assert.match(native,/if kind == "shared" \{ scopes\.append\("providerShared"\) \}/);
+  assert.match(native,/return max\(inherited, groups\["providerShared"\] \?\? 0\)/);
+  assert.match(native,/if \(groups\["providerShared"\] \?\? 0\) > now \{ return "shared" \}/);
+  const fallback=native.slice(native.indexOf('private func geminiProjectQuotaFallback('),native.indexOf('private func geminiQuotaScope('));
+  assert.match(fallback,/geminiVerifiedProject\(current\.key\) == current\.project/);
+  assert.match(fallback,/geminiVerifiedProject\(\$0\.key\) == \$0\.project/);
+  assert.match(fallback,/evidence\[geminiQuotaStorageScope\(current\)\]/);
+  assert.match(fallback,/\(groups\["providerShared"\] \?\? 0\) <= now/);
+  const q=native.slice(native.indexOf('case 402, 429:'),native.indexOf('case 503, 504:'));
+  assert.ok(q.indexOf('geminiLearnProject')<q.indexOf('geminiMarkQuota'));
+  assert.ok(q.indexOf('geminiMarkQuota')<q.indexOf('geminiProjectQuotaEvidence'));
+  assert.ok(q.indexOf('geminiProjectQuotaEvidence')<q.indexOf('geminiProjectQuotaFallback'));
+  assert.match(q,/geminiProjectQuotaFallback\(self\.geminiPool\(\), from: resolved/);
+  assert.doesNotMatch(html,/id="epubAIProject"|id="epubAIUpdateProject"/);
 });
