@@ -27,6 +27,7 @@ target.build_configurations.each do |config|
   config.build_settings['SWIFT_OBJC_BRIDGING_HEADER'] = repo.join('ios/qt/HbookQTNative.h').to_s
   config.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = ['$(inherited)', 'HBOOK_QT_AI']
   config.build_settings['HEADER_SEARCH_PATHS'] = ['$(inherited)', repo.join('build/qt-runtime/include').to_s, repo.join('ios/qt').to_s]
+  config.build_settings['LIBRARY_SEARCH_PATHS'] = ['$(inherited)', repo.join('build/qt-runtime').to_s]
   config.build_settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'c++17'
   config.build_settings['GCC_ENABLE_CPP_EXCEPTIONS'] = 'YES'
   config.build_settings['OTHER_LDFLAGS'] = ['$(inherited)', '-lc++']

@@ -97,5 +97,9 @@ with log.open("w") as output:
         print(log.read_text()[-12000:])
         raise
 exe = TEMP / "pipeline-check"
-subprocess.run(["g++", "-std=c++17", "-O2", "-I"+str(headers / "include"), str(ROOT / "tests/qt-native-main.cpp"), str(build / "libMNN.a"), "-pthread", "-ldl", "-o", str(exe)], check=True)
-subprocess.run([str(exe), str(model), str(dictionary)], check=True)
+subprocess.run(["g++", "-std=c++17", "-O2", "-g", "-rdynamic", "-DHBOOK_QT_TRACE", "-I"+str(headers / "include"), str(ROOT / "tests/qt-native-main.cpp"), str(build / "libMNN.a"), "-pthread", "-ldl", "-o", str(exe)], check=True)
+result = subprocess.run([str(exe), str(model), str(dictionary)], text=True, capture_output=True)
+print(result.stdout, flush=True)
+if result.returncode:
+    print(result.stderr[-16000:], flush=True)
+    raise RuntimeError("Native QT pipeline failed: " + str(result.returncode))

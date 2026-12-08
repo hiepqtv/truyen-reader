@@ -22,7 +22,36 @@ permissions:
   contents: write
 
 jobs:
+  qt-native:
+    if: github.ref_name == 'experiment/hbook-qt-ai-gemini'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache/restore@v4
+        id: native-cache
+        with:
+          path: |
+            /tmp/hbook-qt-native-check/MNN
+            /tmp/hbook-qt-native-check/mnn-static
+          key: hbook-qt-mnn-3.6.2-linux-static-v1
+      - name: Verify native QT assets, tokenizer and inference
+        run: |
+          python -m pip install sentencepiece==0.2.3 protobuf
+          OPENBLAS_NUM_THREADS=1 python tests/qt-native-smoke.py
+      - uses: actions/cache/save@v4
+        if: always() && steps.native-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            /tmp/hbook-qt-native-check/MNN
+            /tmp/hbook-qt-native-check/mnn-static
+          key: hbook-qt-mnn-3.6.2-linux-static-v1
   build-ios:
+    needs: qt-native
+    if: always() && (github.ref_name != 'experiment/hbook-qt-ai-gemini' || needs.qt-native.result == 'success')
     runs-on: ${{ github.ref_name == 'experiment/hbook-qt-ai-gemini' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 35
     steps:
@@ -73,7 +102,8 @@ jobs:
           python3 ios/patch_generated.py build/generated
       - name: Cache QT AI runtime
         if: github.ref_name == 'experiment/hbook-qt-ai-gemini'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
+        id: qt-runtime-cache
         with:
           path: build/qt-runtime
           key: hbook-mnn-3.6.2-ios15-arm64-cpu-v1
@@ -83,6 +113,12 @@ jobs:
           bash ios/build_qt_runtime.sh
           gem list -i xcodeproj >/dev/null || gem install --user-install xcodeproj --no-document
           ruby ios/patch_qt_runtime.rb build/generated
+      - name: Save built QT runtime
+        if: github.ref_name == 'experiment/hbook-qt-ai-gemini' && steps.qt-runtime-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/qt-runtime
+          key: hbook-mnn-3.6.2-ios15-arm64-cpu-v1
       - name: Generate and install H-BOOK app icon
         run: |
           set -euo pipefail

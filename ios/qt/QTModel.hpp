@@ -56,6 +56,9 @@ public:
         // Bound sentence work and cache growth; never return a LENGTH result as complete.
         int maxNew=std::min(256,std::max(32,int(ids.size()*4+24)));
         for(int pos=0;pos<maxNew;pos++){
+#if defined(HBOOK_QT_TRACE)
+            fprintf(stderr,"QT decode step %d, source tokens %zu\n",pos,ids.size());
+#endif
             if(cancel.load())throw std::runtime_error("QT cancelled.");input["tok"]=embed({token});input["pos"]={{1},{},{pos}};
             auto result=decoder.run(input);auto &logits=result.at("logits").floats;if(logits.size()!=shortlist.size())throw std::runtime_error("Model projection mismatch.");
             float best=-std::numeric_limits<float>::infinity();int chosen=-1;
