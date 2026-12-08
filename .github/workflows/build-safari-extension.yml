@@ -51,7 +51,7 @@ jobs:
           key: hbook-qt-mnn-3.6.2-linux-static-v1
   build-ios:
     needs: qt-native
-    if: always() && (github.ref_name != 'experiment/hbook-qt-ai-gemini' || needs.qt-native.result == 'success')
+    if: ${{ !cancelled() && (github.ref_name != 'experiment/hbook-qt-ai-gemini' || needs.qt-native.result == 'success') }}
     runs-on: ${{ github.ref_name == 'experiment/hbook-qt-ai-gemini' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 35
     steps:
@@ -106,7 +106,7 @@ jobs:
         id: qt-runtime-cache
         with:
           path: build/qt-runtime
-          key: hbook-mnn-3.6.2-ios15-arm64-cpu-v1
+          key: hbook-mnn-3.6.2-ios15-arm64-cpu-v2
       - name: Build and link local QT AI runtime
         if: github.ref_name == 'experiment/hbook-qt-ai-gemini'
         run: |
@@ -118,7 +118,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: build/qt-runtime
-          key: hbook-mnn-3.6.2-ios15-arm64-cpu-v1
+          key: hbook-mnn-3.6.2-ios15-arm64-cpu-v2
       - name: Generate and install H-BOOK app icon
         run: |
           set -euo pipefail
