@@ -929,9 +929,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }
         return delay
     }
-    // Service capacity is independent of credential quota. Persist a
-    // model-wide pause so manual attempts, prefetch and key changes cannot
-    // repeatedly submit requests while the model is overloaded.
+    // Service capacity is independent of credential quota. After the one
+    // bounded recovery attempt, persist a model-wide pause. Provider-directed
+    // waits apply before any recovery, including a different credential.
     private let geminiOverloadPreference = "hbook.gemini.modelOverloadUntil"
     private func geminiOverloadUntil(_ model: String) -> Double {
         let deadlines = UserDefaults.standard.dictionary(forKey: geminiOverloadPreference) as? [String: Double] ?? [:]
@@ -1018,6 +1018,23 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             !attempted.contains($0.id) &&
             !$0.project.isEmpty && $0.project != current.project &&
             geminiVerifiedProject($0.key) == $0.project &&
+            geminiCooldown($0) <= now &&
+            !geminiLegacyNeedsConfirmation($0, model: model)
+        })
+    }
+    private func geminiOverloadFallback(_ pool: [GeminiCredential], from current: GeminiCredential,
+                                        attempted: Set<String>, model: String) -> GeminiCredential? {
+        let now = Date().timeIntervalSince1970
+        let ordered: [GeminiCredential]
+        if let i = pool.firstIndex(where: { $0.id == current.id }) {
+            ordered = Array(pool.dropFirst(i + 1)) + Array(pool.prefix(i))
+        } else {
+            ordered = pool
+        }
+        // Capacity is not evidence of quota exhaustion. No project inference
+        // is needed, but every recorded quota and legacy restriction still applies.
+        return ordered.first(where: {
+            $0.id != current.id && !attempted.contains($0.id) &&
             geminiCooldown($0) <= now &&
             !geminiLegacyNeedsConfirmation($0, model: model)
         })
@@ -1317,8 +1334,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                             "keyLabel": credential.label, "modelUsed": model])
                         return
                     }
-                    // Honor an explicit selection made while waiting. This is not
-                    // automatic key rotation after 503. Recheck quota and capacity
+                    // Honor an explicit selection made while waiting. Recheck quota and capacity
                     // before sending, including any legacy/shared restrictions.
                     var next = credential
                     if self.geminiCooldown(credential) <= Date().timeIntervalSince1970,
@@ -1427,7 +1443,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             finish(["errorCode": code, "error": String(message.replacingOccurrences(of: credential.key, with: "••••").prefix(900))])
                         }
                         // One shared recovery budget for transport, incomplete SSE
-                        // and capacity errors. Keep the same credential, model and body.
+                        // and capacity errors. Transport recovery retains the credential;
+                        // capacity may try one alternate with the same model and body.
                         func recoverIncompleteStream() -> Bool {
                             guard !sample, !useFull, !networkRetryUsed,
                                   self.geminiCooldown(credential) <= Date().timeIntervalSince1970 else { return false }
@@ -1498,6 +1515,27 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         case 503, 504:
                             let details = apiError["details"] as? [[String: Any]] ?? []
                             let canRetry = !sample && !overloadRetry && !networkRetryUsed
+                            let retryAfter = http?.value(forHTTPHeaderField: "Retry-After")
+                            let providerDirectedWait = !(retryAfter ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                                details.contains(where: { $0["retryDelay"] != nil })
+                            // Try one eligible alternate immediately before creating a
+                            // local model pause. Never bypass a provider-directed wait.
+                            if canRetry && !providerDirectedWait,
+                               let next = self.geminiOverloadFallback(self.geminiPool(), from: credential,
+                                                                     attempted: attempted, model: model) {
+                                networkRetryUsed = true
+                                recoveryKind = "overload"
+                                fallbackCount += 1
+                                fallbackNotice = credential.label + " quá tải · thử " + next.label
+                                self.geminiActiveTasks.removeValue(forKey: requestID)?.cancel()
+                                self.geminiStreamTasks.removeValue(forKey: requestID)?.cancel()
+                                self.geminiRespond(["action": "translationState", "requestId": requestID,
+                                                    "networkRetry": true, "recoveryKind": recoveryKind,
+                                                    "fallbackCount": fallbackCount, "fallbackNotice": fallbackNotice,
+                                                    "stage": "Gemini quá tải · đang thử " + next.label])
+                                requestGemini(next, true)
+                                return
+                            }
                             let until = self.geminiRecordOverload(model, retryAfter: http?.value(forHTTPHeaderField: "Retry-After"),
                                                                   details: details, final: !canRetry)
                             if !sample && !overloadRetry && !networkRetryUsed,

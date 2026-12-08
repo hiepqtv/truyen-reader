@@ -824,7 +824,7 @@ test('Partial repair retains even a small valid subset rather than retranslating
 });
 
 
-test('Overload uses a separate persistent model pause, provider delay, and a single bounded same-key retry',()=>{
+test('Overload retains persistent model pauses and provider waits after one bounded recovery',()=>{
   const h=native.slice(native.indexOf('private let geminiOverloadPreference'),native.indexOf('private func geminiMarkQuota('));
   assert.match(h,/hbook\.gemini\.modelOverloadUntil/);
   assert.match(h,/geminiQuotaDelay\(kind: "overload"/);
@@ -838,7 +838,7 @@ test('Overload uses a separate persistent model pause, provider delay, and a sin
   assert.match(q,/!sample && !overloadRetry && !networkRetryUsed,/);
   assert.match(q,/waitForCapacity\(credential, true, until: until, recovering: true\)/);
   assert.match(q,/"retryAt": finalUntil/);
-  assert.doesNotMatch(q,/geminiMarkQuota|requestGemini\(next|geminiProjectQuotaFallback/);
+  assert.doesNotMatch(q,/geminiMarkQuota|geminiProjectQuotaFallback/);
   const w=native.slice(native.indexOf('func waitForCapacity('),native.indexOf('func requestGemini('));
   assert.match(w,/capacityWaitSpent \+ wait <= 90/);
   assert.match(w,/networkRetryUsed = true/);
@@ -849,6 +849,55 @@ test('Overload uses a separate persistent model pause, provider delay, and a sin
   assert.match(native,/if quotaUntil <= now, capacityUntil > now,\s*waitForCapacity\(credential, overloadRetry, until: capacityUntil\)/);
   assert.match(native,/let capacityUntil = self\.geminiOverloadUntil\(model\)/);
   assert.match(native,/if max\(quotaUntil, capacityUntil\) > now/);
+});
+
+test('Overload tries one eligible alternate before a local pause, without bypassing provider waits or quota',()=>{
+  const selector=native.slice(native.indexOf('private func geminiOverloadFallback('),native.indexOf('private func geminiQuotaScope('));
+  assert.match(selector,/Array\(pool\.dropFirst\(i \+ 1\)\) \+ Array\(pool\.prefix\(i\)\)/);
+  assert.match(selector,/\$0\.id != current\.id && !attempted\.contains\(\$0\.id\)/);
+  assert.match(selector,/geminiCooldown\(\$0\) <= now/);
+  assert.match(selector,/!geminiLegacyNeedsConfirmation\(\$0, model: model\)/);
+  assert.doesNotMatch(selector,/geminiVerifiedProject|geminiMarkQuota|UserDefaults|\.project/);
+  const q=native.slice(native.indexOf('case 503, 504:'),native.indexOf('case 401:',native.indexOf('case 503, 504:')));
+  assert.match(q,/let canRetry = !sample && !overloadRetry && !networkRetryUsed/);
+  assert.match(q,/let retryAfter = http\?\.value\(forHTTPHeaderField: "Retry-After"\)/);
+  assert.match(q,/details\.contains\(where: \{ \$0\["retryDelay"\] != nil \}\)/);
+  assert.match(q,/if canRetry && !providerDirectedWait,\s*let next = self\.geminiOverloadFallback/);
+  assert.match(q,/attempted: attempted, model: model/);
+  assert.match(q,/networkRetryUsed = true/);
+  assert.match(q,/recoveryKind = "overload"/);
+  assert.match(q,/fallbackCount \+= 1/);
+  assert.match(q,/geminiActiveTasks\.removeValue\(forKey: requestID\)\?\.cancel\(\)/);
+  assert.match(q,/geminiStreamTasks\.removeValue\(forKey: requestID\)\?\.cancel\(\)/);
+  assert.match(q,/"networkRetry": true, "recoveryKind": recoveryKind/);
+  assert.match(q,/requestGemini\(next, true\)\s*return/);
+  assert.ok(q.indexOf('requestGemini(next, true)')<q.indexOf('self.geminiRecordOverload('));
+  assert.doesNotMatch(q,/geminiActiveIDs\.remove|removeObject|generation\[|bodyData =|geminiSelectedPreference/);
+  const send=native.slice(native.indexOf('func requestGemini('),native.indexOf('func handleResponse('));
+  assert.match(send,/guard self\.geminiActiveIDs\.contains\(requestID\)/);
+  assert.match(send,/geminiPool\(\)\.contains\(where: \{ \$0\.id == credential\.id \}\)/);
+  assert.ok(send.indexOf('geminiCooldown(credential)')<send.indexOf('attempted.insert(credential.id)'));
+  // A successful fallback becomes selected only if the reader has not chosen another key.
+  assert.match(native,/if currentSelection == nil \|\| currentSelection == selectionBaseline \{\s*UserDefaults\.standard\.set\(credential\.id, forKey: self\.geminiSelectedPreference\)/);
+});
+
+test('Immediate overload fallback refreshes the UI deadline once and preserves validated chapter work',()=>{
+  const a=src.indexOf('function aiAcceptTranslationState('),b=src.indexOf('function aiReceive(',a);
+  const accept=vm.runInNewContext(src.slice(a,b)+'\naiAcceptTranslationState');
+  const results=[[{id:0,text:'Chương đã dịch'}]],prefs={translationSpeed:'quality'};
+  const job={started:1000,requestStarted:1000,received:50,networkRetried:false,results,prefs,partNo:1,signature:'same-source'};
+  const state={networkRetry:true,recoveryKind:'overload',fallbackCount:1,fallbackNotice:'API 1 quá tải · thử API 2',stage:'Gemini quá tải · đang thử API 2'};
+  accept(job,state,170000);
+  assert.equal(job.requestStarted,170000);
+  assert.equal(job.networkRetried,true);assert.equal(job.received,0);
+  accept(job,{fallbackCount:1,fallbackNotice:state.fallbackNotice,stage:'API 2 · POST SSE · chờ HTTP'},170100);
+  assert.equal(job.requestStarted,170000);
+  accept(job,state,170200);
+  assert.equal(job.requestStarted,170000);
+  assert.equal(job.started,1000);assert.equal(job.results,results);assert.equal(job.prefs,prefs);
+  assert.equal(job.partNo,1);assert.equal(job.signature,'same-source');
+  assert.equal(job.capacityWaitingUntil,undefined);
+  assert.equal(job.fallbackNotice,state.fallbackNotice);
 });
 
 test('Incomplete SSE recovers through Non-streaming once and honors provider error and content-stop reasons',()=>{
