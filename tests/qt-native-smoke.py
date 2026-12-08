@@ -1,9 +1,8 @@
 """Exercise native QT against pinned public assets without bundling those assets.
 
-Run with Python 3.12 + MNN==3.6.2, sentencepiece==0.2.3, protobuf and numpy.
-The Linux wheel uses the old libstdc++ ABI; this does not affect the iOS build.
+Run with Python 3.12 + sentencepiece==0.2.3 and protobuf; CMake and a C++ compiler.
+Inference links a source-built static runtime, never private Python extension symbols.
 """
-import ctypes
 import hashlib
 import os
 from pathlib import Path
@@ -41,22 +40,9 @@ dictionary = asset("https://raw.githubusercontent.com/Darkrai9x/vbook-settings/6
 headers = Path(os.environ.get("QT_MNN_HEADERS", str(TEMP / "MNN")))
 if not (headers / "include/MNN/Interpreter.hpp").exists():
     subprocess.run(["git", "clone", "--depth", "1", "--filter=blob:none", "--sparse", "--branch", "3.6.2", "https://github.com/alibaba/MNN.git", str(headers)], check=True)
-    subprocess.run(["git", "-C", str(headers), "sparse-checkout", "set", "include"], check=True)
+subprocess.run(["git", "-C", str(headers), "sparse-checkout", "set", "include", "source", "schema/current", "express", "cmake", "3rd_party", "tools/audio", "tools/converter"], check=True)
 assert subprocess.check_output(["git", "-C", str(headers), "rev-parse", "HEAD"], text=True).strip() == "7e3c6fb5225d3ccf22807ee641332669df34650d"
 
-# Remove the wheel's accidental executable-stack requirement, not OS protection.
-wheel_root = Path(__import__("importlib.util", fromlist=["find_spec"]).find_spec("_mnncengine").origin)
-binary = bytearray(wheel_root.read_bytes())
-assert binary[:6] == b"\x7fELF\x02\x01"
-offset = struct.unpack_from("<Q", binary, 32)[0]
-size, count = struct.unpack_from("<HH", binary, 54)
-for i in range(count):
-    position = offset + i * size
-    kind, flags = struct.unpack_from("<II", binary, position)
-    if kind == 0x6474E551:
-        struct.pack_into("<I", binary, position + 4, flags & ~1)
-wheel_root.write_bytes(binary)
-import MNN  # noqa: E402
 import sentencepiece as sp  # noqa: E402
 from sentencepiece import sentencepiece_model_pb2 as pb  # noqa: E402
 
@@ -99,8 +85,17 @@ print("Native tokenizer matches SentencePiece:", len(cases), "cases", flush=True
 exe = TEMP / "dictionary-check"
 subprocess.run(["g++", "-std=c++17", "-O2", str(ROOT / "tests/qt-native-dictionary.cpp"), "-o", str(exe)], check=True)
 subprocess.run([str(exe), str(dictionary)], check=True)
-shared = TEMP / "pipeline-check.so"
-subprocess.run(["g++", "-std=c++17", "-O2", "-shared", "-fPIC", "-D_GLIBCXX_USE_CXX11_ABI=0", "-I"+str(headers / "include"), str(ROOT / "tests/qt-native-pipeline.cpp"), str(wheel_root), "-Wl,-rpath,"+str(wheel_root.parent), "-o", str(shared)], check=True)
-library = ctypes.CDLL(str(shared))
-library.qtPipelineSmoke.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
-assert library.qtPipelineSmoke(os.fsencode(model), os.fsencode(dictionary)) == 0
+build = TEMP / "mnn-static"
+cmake = os.environ.get("CMAKE_COMMAND", "cmake")
+log = TEMP / "mnn-build.log"
+print("Build independent static MNN runtime", flush=True)
+with log.open("w") as output:
+    try:
+        subprocess.run([cmake, "-S", str(headers), "-B", str(build), "-DCMAKE_BUILD_TYPE=Release", "-DMNN_BUILD_SHARED_LIBS=OFF", "-DMNN_SEP_BUILD=OFF", "-DMNN_BUILD_TOOLS=OFF", "-DMNN_BUILD_TEST=OFF", "-DMNN_BUILD_DEMO=OFF", "-DMNN_BUILD_PROTOBUFFER=OFF", "-DMNN_ARM82=OFF", "-DMNN_SME2=OFF"], stdout=output, stderr=subprocess.STDOUT, check=True)
+        subprocess.run([cmake, "--build", str(build), "--target", "MNN", "-j", "3"], stdout=output, stderr=subprocess.STDOUT, check=True)
+    except subprocess.CalledProcessError:
+        print(log.read_text()[-12000:])
+        raise
+exe = TEMP / "pipeline-check"
+subprocess.run(["g++", "-std=c++17", "-O2", "-I"+str(headers / "include"), str(ROOT / "tests/qt-native-main.cpp"), str(build / "libMNN.a"), "-pthread", "-ldl", "-o", str(exe)], check=True)
+subprocess.run([str(exe), str(model), str(dictionary)], check=True)

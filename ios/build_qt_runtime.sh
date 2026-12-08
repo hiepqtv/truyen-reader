@@ -7,7 +7,7 @@ fi
 QT_SOURCE="$PWD/build/qt-mnn-source"
 git clone --depth 1 --filter=blob:none --sparse --branch 3.6.2 https://github.com/alibaba/MNN.git "$QT_SOURCE"
 test "$(git -C "$QT_SOURCE" rev-parse HEAD)" = "7e3c6fb5225d3ccf22807ee641332669df34650d"
-git -C "$QT_SOURCE" sparse-checkout set include source schema/current express cmake 3rd_party tools/audio
+git -C "$QT_SOURCE" sparse-checkout set include source schema/current express cmake 3rd_party tools/audio tools/converter
 cmake -S "$QT_SOURCE" -B build/qt-mnn-build \
   -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)" \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_BUILD_TYPE=Release \

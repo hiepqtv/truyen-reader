@@ -20,7 +20,7 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,5 +39,5 @@ jobs:
           python-version: '3.12'
       - name: Check native tokenizer, QT dictionary and model pipeline
         run: |
-          python -m pip install MNN==3.6.2 sentencepiece==0.2.3 protobuf numpy
+          python -m pip install sentencepiece==0.2.3 protobuf
           OPENBLAS_NUM_THREADS=1 python tests/qt-native-smoke.py
