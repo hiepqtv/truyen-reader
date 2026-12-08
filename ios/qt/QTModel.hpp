@@ -3,6 +3,7 @@
 #include <MNN/Interpreter.hpp>
 #include <MNN/Tensor.hpp>
 #include <atomic>
+#include <cstring>
 #include <memory>
 
 namespace hbookqt {
@@ -20,7 +21,14 @@ public:
         for(auto &item:inputs){auto &a=item.second;auto t=net->getSessionInput(session,item.first.c_str());
             bool integer=!a.ints.empty();auto type=integer?halide_type_of<int32_t>():halide_type_of<float>();
             if(t->getType().code!=type.code||t->getType().bits!=type.bits)throw std::runtime_error("QT tensor type mismatch.");
-            std::unique_ptr<MNN::Tensor> host(MNN::Tensor::create(a.shape,type,integer?(void*)a.ints.data():(void*)a.floats.data(),MNN::Tensor::CAFFE));
+            size_t count=1;for(auto dim:a.shape){if(dim<0)throw std::runtime_error("Invalid QT input shape.");count*=size_t(dim);}
+            if(count!=(integer?a.ints.size():a.floats.size()))throw std::runtime_error("QT input shape mismatch.");
+            // Empty KV caches describe a new sentence. There is no host payload
+            // to copy; MNN's packed-layout copy can otherwise dereference null.
+            if(!count)continue;
+            // Use MNN-owned, aligned storage for nonempty host inputs.
+            std::unique_ptr<MNN::Tensor> host(MNN::Tensor::create(a.shape,type,nullptr,MNN::Tensor::CAFFE));
+            std::memcpy(host->host<void>(),integer?(void*)a.ints.data():(void*)a.floats.data(),count*4);
             t->copyFromHostTensor(host.get());}
         if(net->runSession(session)!=MNN::NO_ERROR)throw std::runtime_error("QT inference failed.");
         std::map<std::string,Array> out;
