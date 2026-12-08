@@ -3,13 +3,14 @@ name: Build Hbook standalone IPA
 on:
   workflow_dispatch:
   push:
-    branches: [experiment/hbook-multi-source, experiment/hbook-truyendichai-cover-fix, experiment/hbook-build105-brightness, experiment/hbook-build180-epub-gemini, experiment/hbook-ai-translate-v1, experiment/hbook-fanqie-public]
+    branches: [experiment/hbook-multi-source, experiment/hbook-truyendichai-cover-fix, experiment/hbook-build105-brightness, experiment/hbook-build180-epub-gemini, experiment/hbook-ai-translate-v1, experiment/hbook-fanqie-public, experiment/hbook-qt-ai-gemini]
     paths:
       - 'safari-extension/**'
       - 'ios/**'
       - 'app.js'
       - 'tests/**'
       - 'epub.js'
+      - 'qt/**'
       - 'index.html'
       - 'style.css'
       - 'manifest.webmanifest'
@@ -70,6 +71,18 @@ jobs:
       - name: Integrate full-screen native reader and Safari bridge
         run: |
           python3 ios/patch_generated.py build/generated
+      - name: Cache QT AI runtime
+        if: github.ref_name == 'experiment/hbook-qt-ai-gemini'
+        uses: actions/cache@v4
+        with:
+          path: build/qt-runtime
+          key: hbook-mnn-3.6.2-ios15-arm64-cpu-v1
+      - name: Build and link local QT AI runtime
+        if: github.ref_name == 'experiment/hbook-qt-ai-gemini'
+        run: |
+          bash ios/build_qt_runtime.sh
+          gem list -i xcodeproj >/dev/null || gem install --user-install xcodeproj --no-document
+          ruby ios/patch_qt_runtime.rb build/generated
       - name: Generate and install H-BOOK app icon
         run: |
           set -euo pipefail
@@ -111,6 +124,13 @@ jobs:
           mkdir -p "$APP/VibookWeb"
           cp index.html app.js style.css manifest.webmanifest icon.png icon-512.png "$APP/VibookWeb/"
           cp epub.js "$APP/VibookWeb/"
+          if test -d qt; then
+            mkdir -p "$APP/VibookWeb/qt"
+            cp qt/*.js "$APP/VibookWeb/qt/"
+          fi
+          if test -s build/qt-runtime/MNN-LICENSE.txt; then
+            cp build/qt-runtime/MNN-LICENSE.txt "$APP/VibookWeb/"
+          fi
           HBOOK_HTML="$APP/VibookWeb/index.html" python3 -c 'import os, pathlib; p=pathlib.Path(os.environ["HBOOK_HTML"]); p.write_text(p.read_text().replace("__HBOOK_BUILD__", os.environ["GITHUB_RUN_NUMBER"]))'
           cp build/epub-deps/node_modules/jszip/dist/jszip.min.js "$APP/VibookWeb/"
           test -s "$APP/VibookWeb/index.html"

@@ -31,5 +31,13 @@ jobs:
           node --check app.js
           node --check epub.js
           node --check qt/qt-terms.js
+          node --check qt/qt-bridge.js
       - name: Run reader regressions and QT protection tests
         run: node --test tests/*.test.cjs safari-extension/pronouns.test.cjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check native tokenizer, QT dictionary and model pipeline
+        run: |
+          python -m pip install MNN==3.6.2 sentencepiece==0.2.3 protobuf numpy
+          OPENBLAS_NUM_THREADS=1 python tests/qt-native-smoke.py

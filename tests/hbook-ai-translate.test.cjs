@@ -23,13 +23,13 @@ function capacityHarness(){
     aiGlossaryEnabled:()=>true,aiPromptFor:()=>({system:'same system',prompt:'same remaining part'})};
   const begin=src.indexOf('function aiSetBusy('),end=src.indexOf('function aiStart(',begin);
   const receive=src.slice(src.indexOf('function aiReceive('),src.indexOf('async function aiOpen('));
-  const h=vm.runInNewContext('let aiJob=null,aiTicker=1,aiPending=null,aiPrefetchEpoch=0,aiBlock="",aiQuotaBlockedUntil=0;\n'+src.slice(begin,end)+receive+'\n({set:j=>aiJob=j,job:()=>aiJob,aiQueueCapacityRetry,aiResumeCapacityRetry,aiProgress,aiCancel,aiHandleVisibility,aiReceive})',context);
+  const h=vm.runInNewContext('let aiJob=null,aiTicker=1,aiPending=null,aiPrefetchEpoch=0,aiBlock="",aiQuotaBlockedUntil=0;\n'+src.slice(begin,end)+receive+'\n({set:j=>aiJob=j,job:()=>aiJob,aiQueueCapacityRetry,aiResumeCapacityRetry,aiProgress,aiCancel,aiHandleVisibility,aiReceive,aiSendPart})',context);
   h.set(job);
   return {h,clock,posts,book,job,prefs,context,elements,receive:d=>h.aiReceive(Buffer.from(JSON.stringify(d)).toString('base64'))};
 }
 
 function settingsHarness(){
-  const ids=['epubAIScreen','epubAISave','epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary','epubAIUseGlossary','epubAIDictionaryStatus','epubAIConfigBook','epubAIModel','epubAITranslationSpeed','epubAITransport','epubAIAuto','epubAIPrefetch'];
+  const ids=['epubAIScreen','epubAISave','epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary','epubAIUseGlossary','epubAIDictionaryStatus','epubAIConfigBook','epubAIModel','epubAITranslationSpeed','epubAITransport','epubAIAuto','epubAIPrefetch','epubQTEnabled','epubQTStyle','epubQTCommonNames'];
   const fields=Object.fromEntries(ids.map(id=>[id,{value:'',checked:true,disabled:false,classList:{hidden:false,contains(){return this.hidden;},add(){this.hidden=true;}}}]));
   const prefs={model:'gemini-3.5-flash-lite',translationSpeed:'quality',translationTransport:'stream',glossary:true};
   const book={id:'settings-book',type:'epub',epubIndex:0,aiPrompt:'Keep prompt',aiDictionary:'名=Tên'};
@@ -45,11 +45,84 @@ function settingsHarness(){
   return {h,ctx,prefs,book,fields,events};
 }
 
+function qtHarness(){
+  const x=capacityHarness(),parts=f.aiBuildTranslationParts(data),requests=[];
+  Object.assign(x.job,{data,parts,partNo:0,results:[null],repair:null,index:0,signature:'qt-signature',qtDrafts:null});
+  x.book.epubIndex=0;x.book.aiDictionary='秦铮=Tần Tranh';x.job.prefs.qtDraft=true;
+  x.job.prefs.qtStyle='hd';x.job.prefs.translationSystem='Giữ tên, dùng hắn và tôi.';
+  const service={version:'qt6-dict20261208',request(packet){
+    let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});
+    const request={id:'local-'+requests.length,packet,resolve,reject};requests.push(request);return {id:request.id,promise};
+  },cancel(id){const request=requests.find(r=>r.id===id);if(request)request.reject(Error('cancelled'));}};
+  x.context.window.HbookQT=service;
+  Object.assign(x.context,{aiBookTerms:f.aiBookTerms,aiPromptFor:f.aiPromptFor});
+  x.validReply=()=>({version:service.version,translations:parts[0].entries.map(e=>({id:e.id,text:e.title?'Chương 1: Từ khoáng tinh':'Nháp '+e.id+' LY2-01.'})),terms:[{source:'秦铮',target:'Tần Tranh'}],neural:2,fallback:0});
+  return {...x,requests,service};
+}
+
+test('QT draft precedes Gemini, keeps original source and saves a separate cache without editing prompts or chapters',async()=>{
+  const x=qtHarness(),before=JSON.stringify({prompt:x.book.aiPrompt,dict:x.book.aiDictionary,prefs:x.job.prefs});
+  x.h.aiSendPart();assert.equal(x.requests.length,1);assert.equal(x.posts.length,0);assert.equal(x.job.qtPreparing,true);
+  assert.equal(x.requests[0].packet.style,'hd');assert.equal(x.requests[0].packet.terms[0].target,'Tần Tranh');
+  x.clock.now+=500000;x.h.aiProgress();assert.equal(x.h.job(),x.job);assert.equal(x.posts.length,0);
+  x.requests[0].resolve(x.validReply());await new Promise(setImmediate);
+  assert.equal(x.posts.length,1);assert.equal(x.posts[0].action,'translate');
+  assert.match(x.posts[0].prompt,/秦铮/);assert.match(x.posts[0].prompt,/BẢN NHÁP QT AI/);assert.match(x.posts[0].system,/không chỉ sửa ngữ pháp/);
+  assert.equal(x.book.epubQTDraft.translations.length,3);assert.equal(x.book.epubEdits,undefined);
+  assert.equal(JSON.stringify({prompt:x.book.aiPrompt,dict:x.book.aiDictionary,prefs:x.job.prefs}),before);
+});
+
+test('QT cache resumes without a second local pass, while changed source settings or model data invalidate it',async()=>{
+  const x=qtHarness();x.h.aiSendPart();x.requests[0].resolve(x.validReply());await new Promise(setImmediate);
+  x.job.qtDrafts=null;x.posts.length=0;x.h.aiSendPart();assert.equal(x.requests.length,1);assert.equal(x.posts.length,1);
+  x.job.qtDrafts=null;x.book.epubQTDraft.signature='other-source';x.h.aiSendPart();assert.equal(x.requests.length,2);
+  x.h.aiCancel(false);await new Promise(setImmediate);
+  const y=qtHarness();y.book.epubQTDraft={index:0,signature:y.job.signature,version:'old-model',translations:y.validReply().translations};
+  y.h.aiSendPart();assert.equal(y.requests.length,1);y.h.aiCancel(false);await new Promise(setImmediate);
+});
+
+test('Cancellation and malformed QT responses cannot call Gemini or overwrite completed translations',async()=>{
+  const x=qtHarness();x.book.epubEdits={0:{translated:true,body:'Keep completed'}};
+  x.h.aiSendPart();x.h.aiCancel(false);x.requests[0].resolve(x.validReply());await new Promise(setImmediate);
+  assert.equal(x.posts.length,0);assert.equal(x.book.epubQTDraft,undefined);assert.equal(x.book.epubEdits[0].body,'Keep completed');
+  for(const wrong of ['duplicate','empty','version']){
+    const y=qtHarness();y.h.aiSendPart();const reply=y.validReply();
+    if(wrong==='duplicate')reply.translations[1].id=0;
+    if(wrong==='empty')reply.translations[1].text='';
+    if(wrong==='version')reply.version='wrong';
+    y.requests[0].resolve(reply);await new Promise(setImmediate);
+    assert.equal(y.h.job(),null,wrong);assert.equal(y.posts.length,0,wrong);assert.equal(y.book.epubQTDraft,undefined,wrong);
+  }
+});
+
+test('503 recovery reuses the completed local draft and preserves Gemini provider deadlines',async()=>{
+  const x=qtHarness();x.h.aiSendPart();x.requests[0].resolve(x.validReply());await new Promise(setImmediate);
+  const requestID=x.posts[0].requestId;
+  x.receive({action:'translated',requestId:requestID,error:'overloaded',errorCode:503,retryAt:73,capacityTriedKeyIDs:['key-1']});
+  assert.equal(x.job.capacityRetryAt,73250);assert.equal(x.requests.length,1);
+  x.clock.now=73249;x.h.aiProgress();assert.equal(x.posts.length,1);
+  x.clock.now=73250;x.h.aiProgress();assert.equal(x.posts.length,2);assert.equal(x.requests.length,1);
+  assert.match(x.posts[1].prompt,/BẢN NHÁP QT AI/);
+});
+
+test('QT settings remain staged until Save, and Close discards them without changing reader data',()=>{
+  const {h,ctx,prefs,book,fields,events}=settingsHarness();
+  const before=JSON.stringify({prefs,book});
+  fields.epubQTEnabled.checked=true;fields.epubQTStyle.value='co';fields.epubQTCommonNames.checked=true;
+  h.aiConfigChanged();assert.equal(fields.epubAISave.disabled,false);assert.equal(JSON.stringify({prefs,book}),before);
+  ctx.confirm=()=>true;h.aiCloseConfig();assert.equal(JSON.stringify({prefs,book}),before);assert.equal(events.length,0);
+  assert.equal(fields.epubQTEnabled.checked,false);assert.equal(fields.epubQTStyle.value,'hd');
+  fields.epubQTEnabled.checked=true;fields.epubQTStyle.value='co';ctx.aiAutoEnabled=()=>false;
+  fields.epubAIScreen.classList.hidden=false;ctx.aiBook=book;h.aiFlushConfig();
+  assert.equal(prefs.qtDraft,true);assert.equal(prefs.qtStyle,'co');assert.equal(book.aiPrompt,'Keep prompt');assert.equal(book.aiDictionary,'名=Tên');
+  assert.equal(events.filter(x=>x.cancel).length,1);
+});
+
 test('Save enables only for real edits, reverting disables it, and typing does not mutate saved settings or a running job',()=>{
   const {h,ctx,prefs,book,fields,events}=settingsHarness();
   const saved=JSON.stringify({prefs,book}),job=ctx.aiJob;
   assert.equal(fields.epubAISave.disabled,true);
-  for(const [id,key,value] of [['epubAISystemPrompt','value','New system'],['epubAIStylePrompt','value','New style'],['epubAIBookPrompt','value','New book prompt'],['epubAIBookDictionary','value','新=Mới'],['epubAIModel','value','gemini-3.8-flash'],['epubAITranslationSpeed','value','fast'],['epubAITransport','value','full'],['epubAIAuto','checked',false],['epubAIPrefetch','checked',false],['epubAIUseGlossary','checked',false]]){
+  for(const [id,key,value] of [['epubAISystemPrompt','value','New system'],['epubAIStylePrompt','value','New style'],['epubAIBookPrompt','value','New book prompt'],['epubAIBookDictionary','value','新=Mới'],['epubAIModel','value','gemini-3.8-flash'],['epubAITranslationSpeed','value','fast'],['epubAITransport','value','full'],['epubAIAuto','checked',false],['epubAIPrefetch','checked',false],['epubAIUseGlossary','checked',false],['epubQTEnabled','checked',true],['epubQTStyle','value','co'],['epubQTCommonNames','checked',true]]){
     const prior=fields[id][key];fields[id][key]=value;h.aiConfigChanged();
     assert.equal(fields.epubAISave.disabled,false,id);
     assert.equal(JSON.stringify({prefs,book}),saved,id);assert.equal(ctx.aiJob,job);assert.equal(events.length,0);

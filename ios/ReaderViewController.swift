@@ -44,6 +44,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "VibookWeb")
     }
     private var reader: WKWebView!
+    #if HBOOK_QT_AI
+    private let qtService = HbookQTService()
+    #endif
     private var brightnessBeforeReading: CGFloat?
     private var brightnessReaderVisible = false
     private func brightnessToReader() {
@@ -354,6 +357,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         readerScripts.add(self, name: "vibookStorage")
         readerScripts.add(self, name: "hbookEpub")
         readerScripts.add(self, name: "hbookGemini")
+        #if HBOOK_QT_AI
+        readerScripts.add(qtService, name: "hbookQT")
+        #endif
         readerScripts.add(self, name: "hbookFanqie")
         readerScripts.addUserScript(WKUserScript(source: snapshotScript(),
                                                injectionTime: .atDocumentStart,
@@ -361,6 +367,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         readerConfig.userContentController = readerScripts
         let web = WKWebView(frame: .zero, configuration: readerConfig)
         reader = web
+        #if HBOOK_QT_AI
+        qtService.webView = web
+        #endif
         web.navigationDelegate = self
         web.uiDelegate = self
         web.isOpaque = false
