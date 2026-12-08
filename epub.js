@@ -1121,7 +1121,8 @@ function aiRenderKeyPool(d){
   if(!d.keys.length){const o=document.createElement('option');o.value='';o.textContent='Chưa có khóa';select.appendChild(o);}
   for(const key of d.keys){
     const o=document.createElement('option');o.value=key.id;
-    o.textContent=key.label+' '+key.masked+(aiRetryTime(key.retryAt)?' · '+aiQuotaLabel(key):'')+' · '+(key.tokens||0)+' token';
+    const usage=typeof key.dayTokens==='number'?key.dayTokens+' token '+(key.dayTokensPartial?'mới ghi nhận':'ngày API'):'tổng '+(key.tokens||0)+' token';
+    o.textContent=key.label+' '+key.masked+(aiRetryTime(key.retryAt)?' · '+aiQuotaLabel(key):'')+' · '+usage;
     select.appendChild(o);
   }
   select.value=d.selectedId||'';
@@ -1130,6 +1131,7 @@ function aiRenderKeyPool(d){
   const legacy=aiLegacyPending(d,aiPrefs().model||aiDefaultModel);
   const info=aiEl('epubAIKeyInfo');
   info.textContent=time?selected.label+' · '+aiQuotaLabel(selected):legacy?'Cần xác nhận API: Dịch lại chương.':'';
+  if(typeof selected?.dayTokens==='number')info.textContent+=(info.textContent?' · ':'')+'Tổng '+(selected.tokens||0)+' token · ngày API theo giờ Pacific'+(selected.dayTokensPartial?' · chưa đủ thống kê ngày hiện tại':'');
   info.classList.toggle('hidden',!info.textContent);
 }
 // Refresh only local key state at the next recorded deadline; never send a
@@ -1137,7 +1139,7 @@ function aiRenderKeyPool(d){
 function aiScheduleQuotaRefresh(snapshot){
   if(aiQuotaRefreshTimer!==null){clearTimeout(aiQuotaRefreshTimer);aiQuotaRefreshTimer=null;}
   const now=Date.now()/1000;
-  const deadlines=[snapshot?.legacyRetryAt,...(snapshot?.keys||[]).map(k=>k.retryAt)].map(Number).filter(t=>Number.isFinite(t)&&t>now);
+  const deadlines=[snapshot?.legacyRetryAt,snapshot?.tokenDayResetAt,...(snapshot?.keys||[]).map(k=>k.retryAt)].map(Number).filter(t=>Number.isFinite(t)&&t>now);
   if(!deadlines.length)return;
   const delay=Math.max(250,Math.min(2147483000,Math.ceil((Math.min(...deadlines)-now)*1000)+250));
   aiQuotaRefreshTimer=setTimeout(()=>{aiQuotaRefreshTimer=null;aiPost({action:'keyStatus'});},delay);
@@ -1175,13 +1177,16 @@ function aiHandleVisibility(){
 }
 function aiProgress(){
   const j=aiJob;if(!j)return;
-  const secs=Math.floor((Date.now()-j.started)/1000);
+  const secs=Math.floor((Date.now()-(j.watchdogStarted||j.started))/1000);
   const label=j.repair?'Dịch bổ sung '+j.repair.group.entries.length+' đoạn':j.structuredRetry?'Thử lại định dạng':j.sample?'Thử dịch':j.prefetch?'Dịch trước':'Đang dịch';
   const waiting=Number(j.capacityWaitingUntil)||0;
   const remaining=Math.max(0,Math.ceil((waiting-Date.now())/1000));
   const stage=waiting?(remaining>0?'Gemini quá tải · tự tiếp tục sau '+remaining+'s':'Đang tiếp tục sau thời gian nghỉ'):j.stage;
   const message=label+' '+(j.partNo+1)+'/'+j.parts.length+' · '+secs+'s · '+j.received+' ký tự'+(j.fallbackNotice?' · '+j.fallbackNotice:'')+(stage?' · '+stage:'');
   aiStatus(message);
+  // A terminal native capacity response has released its request ID. Keep
+  // the chapter checkpoint here and resume only after the recorded deadline.
+  if(j.capacityRetryAt){aiResumeCapacityRetry(j);return;}
   const requestSeconds=j.requestStarted?Math.floor((Date.now()-j.requestStarted)/1000):0;
   // Give the native timeout and its one retry time to finish.
   const quality=!j.sample&&j.prefs?.translationSpeed==='quality';
@@ -1221,6 +1226,35 @@ function aiPersistWork(j){
   const partial=j.repair?.accepted?.length?{partNo:j.partNo,accepted:j.repair.accepted.slice()}:null;
   j.book.epubAIWork={index:j.index,signature:j.signature,results:j.results.slice(),partial};
   window.hbookAISaveBooks?.();
+}
+function aiQueueCapacityRetry(j,d,now=Date.now()){
+  const deadline=Number(d.retryAt)*1000;
+  if(aiJob!==j||j.sample||![503,504].includes(Number(d.errorCode))||!Number.isFinite(deadline)||deadline<=0||deadline-now>300000||(j.overloadResumes||0)>=2||now-j.started>=900000)return false;
+  aiPersistWork(j);
+  j.overloadResumes=(j.overloadResumes||0)+1;
+  j.capacityRetryAt=Math.max(now,Math.ceil(deadline))+250;
+  j.capacityWaitingUntil=j.capacityRetryAt;
+  j.capacityBookConfig=JSON.stringify([j.book.aiPrompt,j.book.aiDictionary,aiGlossaryEnabled(j.book,j.prefs)]);
+  // Reject duplicate/late native responses while no request is in flight.
+  j.requestId='';j.requestStarted=0;j.received=0;
+  j.stage='Chờ phục hồi quá tải '+j.overloadResumes+'/2';
+  aiSetBusy();aiBanner('');aiProgress();return true;
+}
+function aiResumeCapacityRetry(j,now=Date.now()){
+  if(aiJob!==j||!j.capacityRetryAt||now<j.capacityRetryAt||document.hidden)return;
+  if(now-j.started>=900000){aiJobError('Lượt chờ đã hết hạn. Phần dịch hợp lệ vẫn được giữ. Bấm Dịch lại chương để tiếp tục.');return;}
+  const b=aiActive();
+  const onChapter=b?.epubIndex===j.index;
+  const beforePrefetch=j.prefetch&&b?.epubIndex===j.index-1&&aiPrefs().prefetch!==false;
+  if(!aiVisible()||b?.id!==j.book.id||b.aiReadOriginal||(!j.manual&&!aiAutoEnabled())||(!onChapter&&!beforePrefetch)){aiCancel(false);return;}
+  if(j.capacityBookConfig!==JSON.stringify([j.book.aiPrompt,j.book.aiDictionary,aiGlossaryEnabled(j.book,j.prefs)])){
+    aiJobError('Cài đặt truyện đã thay đổi. Bấm Dịch lại chương để dùng cài đặt mới.');return;
+  }
+  j.capacityRetryAt=0;j.capacityWaitingUntil=0;
+  // Each bounded recovery cycle gets its normal transport watchdog. Keep
+  // started, accepted paragraphs, model and preferences for the whole chapter.
+  j.watchdogStarted=now;j.capacityWaitAllowance=0;j.resumeGraceUntil=now+2500;
+  aiSendPart();
 }
 function aiSendPart(){
   const j=aiJob;if(!j)return;
@@ -1367,8 +1401,9 @@ function aiReceive(encoded){
   if(d.error){
     const quotaMessage=aiQuotaMessage(d);
     const http=Number(d.httpStatus||0);
-    const meta=[d.modelUsed||j.model,d.keyLabel,d.capacityPaused?'Chưa gửi yêu cầu':http?'HTTP '+http:'Chưa nhận HTTP',d.elapsedSeconds!=null?d.elapsedSeconds+'s':''].filter(Boolean).join(' · ');
+    const meta=[d.modelUsed||j.model,d.keyLabel,d.capacityPaused?'Chưa gửi yêu cầu':http?'HTTP '+http:'Chưa nhận HTTP',d.elapsedSeconds!=null?d.elapsedSeconds+'s':'',d.fallbackNotice||j.fallbackNotice].filter(Boolean).join(' · ');
     aiEl('epubAIMetrics').textContent=meta;
+    if(aiQueueCapacityRetry(j,d))return;
     const capacitySeconds=[503,504].includes(Number(d.errorCode))?Math.max(0,Math.ceil(Number(d.retryAt)-Date.now()/1000)||0):0;
     const capacityMessage=capacitySeconds?'Gemini tạm quá tải · model nghỉ '+capacitySeconds+'s. Có thể thử lại sau.':'';
     aiJobError(quotaMessage||capacityMessage||((j.sample?'Thử dịch thất bại: ':'')+d.error+' · '+j.received+' ký tự · '+(j.stage||'chưa có phản hồi')),Number(d.errorCode||0),d.quotaKind==='payment'||d.quotaScope==='billing'?0:d.retryAt);return;

@@ -10,6 +10,155 @@ const workflow=fs.readFileSync('.github/workflows/build-safari-extension.yml','u
 const start=src.indexOf('function aiIsChinese('),end=src.indexOf('let aiBook=null',start);
 const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork})');
 const data={index:0,chapter:'第1章 从矿星开始',body:'第1章 从矿星开始\n\n秦铮看着曦辉LY2-01机甲。\n\n“开始！”'};
+
+function capacityHarness(){
+  const clock={now:10000},posts=[],elements={},prefs={auto:true,prefetch:true};
+  const book={id:'book',epubIndex:1,aiPrompt:'keep',aiDictionary:'名=Tên'};
+  const job={book,index:1,parts:[{source:'已完成'},{source:'待翻译'}],partNo:1,results:[[{id:0,text:'Đã dịch'}]],repair:{group:{entries:[{id:2,text:'待翻译'}],source:'待翻译'},accepted:[{id:1,text:'Đã giữ'}]},signature:'checkpoint',prefs:{translationSpeed:'quality'},model:'gemini-3.5-flash-lite',started:clock.now,requestId:'original',received:0,metrics:{calls:0,tokens:0,thoughts:0}};
+  const context={Date:{now:()=>clock.now},Math,Number,JSON,TextDecoder,Uint8Array,atob,
+    document:{hidden:false},window:{hbookAISaveBooks:()=>{}},
+    aiEl:id=>elements[id] ||= {},aiPost:p=>{posts.push(p);return true;},
+    aiStatus:()=>{},aiBanner:()=>{},aiQuotaMessage:()=>'',aiFlushConfig:()=>{},clearInterval:()=>{},
+    aiActive:()=>book,aiVisible:()=>true,aiAutoEnabled:()=>prefs.auto,aiPrefs:()=>prefs,
+    aiGlossaryEnabled:()=>true,aiPromptFor:()=>({system:'same system',prompt:'same remaining part'})};
+  const begin=src.indexOf('function aiSetBusy('),end=src.indexOf('function aiStart(',begin);
+  const receive=src.slice(src.indexOf('function aiReceive('),src.indexOf('async function aiOpen('));
+  const h=vm.runInNewContext('let aiJob=null,aiTicker=1,aiPending=null,aiPrefetchEpoch=0,aiBlock="",aiQuotaBlockedUntil=0;\n'+src.slice(begin,end)+receive+'\n({set:j=>aiJob=j,job:()=>aiJob,aiQueueCapacityRetry,aiResumeCapacityRetry,aiProgress,aiCancel,aiHandleVisibility,aiReceive})',context);
+  h.set(job);
+  return {h,clock,posts,book,job,prefs,context,elements,receive:d=>h.aiReceive(Buffer.from(JSON.stringify(d)).toString('base64'))};
+}
+
+test('Terminal 503 keeps checkpoint, resumes at deadline once, and rejects duplicate native replies',()=>{
+  const {h,clock,posts,job,receive,elements}=capacityHarness();
+  const results=job.results,repair=job.repair,prefs=job.prefs;
+  const error={action:'translated',requestId:'original',error:'overload',errorCode:503,httpStatus:503,retryAt:73,modelUsed:job.model,keyLabel:'API 2',elapsedSeconds:7,fallbackNotice:'API 1 quá tải · thử API 2'};
+  receive(error);
+  assert.equal(h.job(),job);assert.equal(job.overloadResumes,1);assert.equal(posts.length,0);
+  assert.match(elements.epubAIMetrics.textContent,/API 1 quá tải · thử API 2/);
+  receive(error);assert.equal(job.overloadResumes,1);
+  clock.now=73249;h.aiProgress();assert.equal(posts.length,0);
+  clock.now=73250;h.aiProgress();h.aiProgress();
+  assert.equal(posts.length,1);assert.equal(posts[0].action,'translate');
+  assert.equal(posts[0].model,'gemini-3.5-flash-lite');assert.equal(posts[0].fastTranslation,false);
+  assert.equal(job.partNo,1);assert.equal(job.results,results);assert.equal(job.repair,repair);
+  assert.equal(job.prefs,prefs);assert.equal(job.signature,'checkpoint');assert.equal(job.started,10000);
+  assert.equal(job.watchdogStarted,73250);assert.notEqual(job.requestId,'original');
+  receive(error);assert.equal(job.overloadResumes,1);assert.equal(posts.length,1);
+});
+
+test('Capacity recovery pauses in background, resumes on return, and is cancelled by navigation or explicit stop',()=>{
+  for(const mode of ['background','cancel','chapter','book','original','auto','prefetch','config','expired']){
+    const {h,clock,job,book,context,prefs,posts}=capacityHarness();
+    if(mode==='prefetch'){job.prefetch=true;job.index=2;}
+    assert.equal(h.aiQueueCapacityRetry(job,{errorCode:504,retryAt:73}),true);
+    clock.now=73250;
+    if(mode==='background'){
+      context.document.hidden=true;h.aiProgress();assert.equal(posts.length,0);
+      context.document.hidden=false;h.aiHandleVisibility();h.aiProgress();assert.equal(posts.length,1);continue;
+    }
+    if(mode==='cancel')h.aiCancel(false);
+    if(mode==='chapter')book.epubIndex=9;
+    if(mode==='book')context.aiActive=()=>({id:'another',epubIndex:1});
+    if(mode==='original')book.aiReadOriginal=true;
+    if(mode==='auto')prefs.auto=false;
+    if(mode==='prefetch')prefs.prefetch=false;
+    if(mode==='config')book.aiDictionary='changed';
+    if(mode==='expired')clock.now=job.started+900000;
+    h.aiProgress();assert.equal(posts.filter(p=>p.action==='translate').length,0,mode);assert.equal(h.job(),null,mode);
+  }
+});
+
+test('Recovery is bounded to two waits and never applies to quota, auth, sample, invalid or excessive deadlines',()=>{
+  const {h,clock,job,posts}=capacityHarness();
+  assert.equal(h.aiQueueCapacityRetry(job,{errorCode:503,retryAt:73}),true);
+  clock.now=73250;h.aiProgress();
+  assert.equal(h.aiQueueCapacityRetry(job,{errorCode:503,retryAt:140}),true);
+  clock.now=140250;h.aiProgress();
+  assert.equal(h.aiQueueCapacityRetry(job,{errorCode:503,retryAt:205}),false);
+  assert.equal(posts.filter(p=>p.action==='translate').length,2);
+  h.aiReceive(Buffer.from(JSON.stringify({action:'translated',requestId:job.requestId,error:'still overloaded',errorCode:503,retryAt:205})).toString('base64'));
+  assert.equal(h.job(),null);h.aiProgress();
+  assert.equal(posts.filter(p=>p.action==='translate').length,2);
+  for(const errorCode of [401,402,403,429,0]){
+    const x=capacityHarness();assert.equal(x.h.aiQueueCapacityRetry(x.job,{errorCode,retryAt:73}),false);
+  }
+  for(const retryAt of [NaN,Infinity,0,-1,400]){
+    const x=capacityHarness();assert.equal(x.h.aiQueueCapacityRetry(x.job,{errorCode:503,retryAt}),false);
+  }
+  const sample=capacityHarness();sample.job.sample=true;
+  assert.equal(sample.h.aiQueueCapacityRetry(sample.job,{errorCode:503,retryAt:73}),false);
+  const delayed=capacityHarness();delayed.clock.now=80000;
+  assert.equal(delayed.h.aiQueueCapacityRetry(delayed.job,{errorCode:503,retryAt:73}),true);
+  assert.equal(delayed.posts.length,0);
+  delayed.clock.now=80250;delayed.h.aiProgress();
+  assert.equal(delayed.posts.filter(p=>p.action==='translate').length,1);
+});
+
+test('Daily token display distinguishes partial migration from full days and preserves legacy totals',()=>{
+  const a=src.indexOf('function aiRetryTime('),b=src.indexOf('function aiSetBusy(',a);
+  const select={options:[],set textContent(v){this.options=[];},appendChild(o){this.options.push(o);}};
+  const info={classList:{toggle(){}}};
+  const render=vm.runInNewContext(src.slice(a,b)+'\naiRenderKeyPool',{
+    aiEl:id=>id==='epubAIKeyList'?select:info,document:{createElement:()=>({})},
+    aiPrefs:()=>({}),aiDefaultModel:'gemini-3.5-flash-lite'});
+  const key={id:'a',label:'API 1',masked:'••••1234',tokens:248138,dayTokens:0,dayTokensPartial:true};
+  render({keys:[key],selectedId:'a'});
+  assert.match(select.options[0].textContent,/0 token mới ghi nhận/);
+  assert.match(info.textContent,/Tổng 248138 token/);assert.match(info.textContent,/chưa đủ thống kê/);
+  render({keys:[{...key,dayTokens:100}],selectedId:'a'});
+  assert.match(select.options[0].textContent,/100 token mới ghi nhận/);
+  render({keys:[{...key,dayTokens:0,dayTokensPartial:false}],selectedId:'a'});
+  assert.match(select.options[0].textContent,/0 token ngày API/);
+  assert.doesNotMatch(info.textContent,/chưa đủ thống kê/);assert.match(info.textContent,/Pacific/);
+  assert.equal(key.tokens,248138);
+});
+
+test('Day rollover schedules a local refresh without sending a paid generation request',()=>{
+  const a=src.indexOf('function aiScheduleQuotaRefresh('),b=src.indexOf('function aiSetBusy(',a);
+  let timer,delay;const posts=[];
+  const schedule=vm.runInNewContext('let aiQuotaRefreshTimer=null;\n'+src.slice(a,b)+'\naiScheduleQuotaRefresh',{
+    Date:{now:()=>1000000},Math,Number,clearTimeout(){},setTimeout(fn,ms){timer=fn;delay=ms;return 1;},aiPost:p=>posts.push(p)});
+  schedule({tokenDayResetAt:1010,keys:[]});assert.equal(delay,10250);
+  timer();assert.equal(posts.length,1);assert.equal(posts[0].action,'keyStatus');
+});
+
+test('Native daily counters migrate without inventing history and reset across Pacific midnight and DST',t=>{
+  const {spawnSync}=require('node:child_process'),os=require('node:os'),path=require('node:path');
+  if(spawnSync('swift',['--version'],{encoding:'utf8'}).status!==0){t.skip('Swift unavailable locally; this runs on the macOS IPA workflow');return;}
+  const code=native.slice(native.indexOf('private func geminiTokenCalendar('),native.indexOf('private func geminiKeyStatus('));
+  assert.doesNotMatch(code,/geminiMarkQuota|geminiQuotaPreference|removeObject/);
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hbook-daily-'));
+  const file=path.join(dir,'main.swift');
+  fs.writeFileSync(file,'import Foundation\nstruct GeminiCredential { let id: String }\nfinal class Harness {\n'+code.replace(/private func /g,'func ')+'\n}\n'+`
+let h = Harness()
+let key = GeminiCredential(id: "test-" + UUID().uuidString)
+let totalKey = "hbook.gemini.tokens." + key.id
+let dailyKey = "hbook.gemini.dailyTokens." + key.id
+defer { UserDefaults.standard.removeObject(forKey: totalKey); UserDefaults.standard.removeObject(forKey: dailyKey) }
+let formatter = ISO8601DateFormatter()
+let before = formatter.date(from: "2026-12-08T07:59:59Z")!
+let after = formatter.date(from: "2026-12-08T08:00:01Z")!
+assert(h.geminiTokenDay(before) == "2026-12-07")
+assert(h.geminiTokenDay(after) == "2026-12-08")
+UserDefaults.standard.set(248138, forKey: totalKey)
+let migrated = h.geminiDailyUsage(key, now: before)
+assert(migrated["tokens"] as? Int == 0 && migrated["partial"] as? Bool == true)
+let added = h.geminiDailyUsage(key, adding: 150, now: before)
+assert(added["tokens"] as? Int == 150)
+assert(h.geminiDailyUsage(key, now: before)["tokens"] as? Int == 150)
+let reset = h.geminiDailyUsage(key, now: after)
+assert(reset["tokens"] as? Int == 0 && reset["partial"] as? Bool == false)
+assert(h.geminiDailyUsage(key, adding: -5, now: after)["tokens"] as? Int == 0)
+assert(UserDefaults.standard.integer(forKey: totalKey) == 248138)
+for (stamp, hours) in [("2026-03-08T12:00:00Z", 23.0), ("2026-11-01T12:00:00Z", 25.0)] {
+ let date = formatter.date(from: stamp)!
+ let start = h.geminiTokenCalendar().startOfDay(for: date).timeIntervalSince1970
+ assert(h.geminiTokenDayResetAt(date) - start == hours * 3600)
+}
+print("Native daily migration, reset and DST passed")
+`);
+  try{const run=spawnSync('swift',[file],{encoding:'utf8',timeout:60000});assert.equal(run.status,0,run.stdout+'\n'+run.stderr);}finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
 test('Chinese detection, glossary and chapter-sized request',()=>{
   assert.equal(f.aiIsChinese(data.body),true);
   assert.equal(f.aiIsChinese('Tần Tranh đang điều khiển cơ giáp.'),false);

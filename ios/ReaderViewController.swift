@@ -838,6 +838,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             defaults.set(projects, forKey: geminiRemovedProjectPreference)
         }
         defaults.removeObject(forKey: "hbook.gemini.tokens." + credential.id)
+        defaults.removeObject(forKey: "hbook.gemini.dailyTokens." + credential.id)
         let prefix = geminiLegacyProofPrefix(credential)
         defaults.set(geminiLegacyProofs().filter { !$0.key.hasPrefix(prefix) }, forKey: geminiLegacyProofPreference)
     }
@@ -1067,18 +1068,49 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             self?.reader?.evaluateJavaScript("window.HbookGemini?.receive('\(encoded)')", completionHandler: nil)
         }
     }
+    private func geminiTokenCalendar() -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }
+    private func geminiTokenDay(_ now: Date = Date()) -> String {
+        let parts = geminiTokenCalendar().dateComponents([.year, .month, .day], from: now)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+    private func geminiTokenDayResetAt(_ now: Date = Date()) -> Double {
+        let calendar = geminiTokenCalendar()
+        return (calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now.addingTimeInterval(86400)).timeIntervalSince1970
+    }
+    private func geminiDailyUsage(_ credential: GeminiCredential, adding tokens: Int = 0, now: Date = Date()) -> [String: Any] {
+        let defaults = UserDefaults.standard
+        let storage = "hbook.gemini.dailyTokens." + credential.id
+        let previous = defaults.dictionary(forKey: storage)
+        let day = geminiTokenDay(now)
+        let sameDay = previous?["day"] as? String == day
+        let count = sameDay ? (previous?["tokens"] as? Int ?? 0) : 0
+        // Legacy totals contain no dates. Preserve them, and identify the first
+        // partial day instead of presenting old usage as today's measured usage.
+        let partial = sameDay ? (previous?["partial"] as? Bool ?? false) :
+            (previous == nil && defaults.integer(forKey: "hbook.gemini.tokens." + credential.id) > 0)
+        let record: [String: Any] = ["day": day, "tokens": max(0, count) + max(0, tokens), "partial": partial]
+        defaults.set(record, forKey: storage)
+        return record
+    }
     private func geminiKeyStatus(_ action: String = "keyStatus", ok: Bool = true, error: String = "") {
         let pool = geminiPool()
         let keys: [[String: Any]] = pool.map { item in
-            ["id": item.id, "label": item.label, "project": item.project,
+            let daily = geminiDailyUsage(item)
+            return ["id": item.id, "label": item.label, "project": item.project,
              "masked": "••••" + String(item.key.suffix(4)),
              "retryAt": geminiCooldown(item), "quotaScope": geminiQuotaScope(item),
              "legacyConfirmedModels": geminiConfirmedLegacyModels(item),
-             "tokens": UserDefaults.standard.integer(forKey: "hbook.gemini.tokens." + item.id)]
+             "tokens": UserDefaults.standard.integer(forKey: "hbook.gemini.tokens." + item.id),
+             "dayTokens": daily["tokens"] ?? 0, "dayTokensPartial": daily["partial"] ?? false]
         }
         geminiRespond(["action": action, "ok": ok, "error": error, "hasKey": !pool.isEmpty,
                        "keys": keys, "selectedId": geminiSelected(pool)?.id ?? "",
-                       "legacyRetryAt": geminiQuotaGroups()["all"] ?? 0])
+                       "legacyRetryAt": geminiQuotaGroups()["all"] ?? 0,
+                       "tokenDay": geminiTokenDay(), "tokenDayResetAt": geminiTokenDayResetAt()])
     }
     private func handleGeminiEditor(_ packet: [String: Any]) {
         guard let action = packet["action"] as? String else { return }
@@ -1600,6 +1632,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         // Accept a finished response without resurrecting deleted key state.
                         if self.geminiPool().contains(where: { $0.id == credential.id }) {
                             let usageKey = "hbook.gemini.tokens." + credential.id
+                            _ = self.geminiDailyUsage(credential, adding: tokens)
                             UserDefaults.standard.set(UserDefaults.standard.integer(forKey: usageKey) + max(0, tokens), forKey: usageKey)
                             let currentSelection = UserDefaults.standard.string(forKey: self.geminiSelectedPreference)
                             if currentSelection == nil || currentSelection == selectionBaseline {
