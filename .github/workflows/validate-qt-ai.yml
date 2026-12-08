@@ -1,0 +1,35 @@
+name: Validate Hbook QT AI development
+
+on:
+  push:
+    branches: [experiment/hbook-qt-ai-gemini]
+    paths:
+      - 'qt/**'
+      - 'tests/**'
+      - 'ios/**'
+      - 'app.js'
+      - 'epub.js'
+      - 'index.html'
+      - 'style.css'
+      - 'QT_AI_DEVELOPMENT.md'
+      - '.github/workflows/validate-qt-ai.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check reader and QT source syntax
+        run: |
+          node --check app.js
+          node --check epub.js
+          node --check qt/qt-terms.js
+      - name: Run reader regressions and QT protection tests
+        run: node --test tests/*.test.cjs safari-extension/pronouns.test.cjs
