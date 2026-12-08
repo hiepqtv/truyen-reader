@@ -70,8 +70,9 @@
   <div class="dictionary-actions"><button id="dictionaryAdd" type="button">+ Thêm quy tắc</button><button id="dictionarySave" type="button">Lưu áp dụng</button></div>
 </section>
 <section id="epubAIScreen" class="dictionary-screen hidden" aria-label="Dịch truyện Trung–Việt">
-  <header class="dictionary-head"><strong>Dịch truyện · Gemini</strong><button id="epubAIClose" type="button">Lưu &amp; đóng</button></header>
+  <header class="dictionary-head"><strong>Dịch truyện · Gemini</strong><div class="ai-head-actions"><button id="epubAISave" type="button" disabled>Lưu</button><button id="epubAIClose" type="button">Đóng</button></div></header>
   <p class="hint">Hbook Build __HBOOK_BUILD__</p>
+  <p class="hint">Prompt và tùy chọn dịch áp dụng khi bấm Lưu.</p>
   <label class="ai-field">Mô hình <select id="epubAIModel"><option value="gemini-3.6-flash">Gemini 3.6 Flash</option><option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite</option><option value="gemini-3.5-flash">Gemini 3.5 Flash</option><option value="gemini-3.8-flash">Gemini 3.8 Flash</option><option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite</option><option value="gemini-2.5-flash">Gemini 2.5 Flash</option><option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite</option></select></label>
   <label class="ai-field">Mức suy luận <select id="epubAITranslationSpeed"><option value="fast">Nhanh</option><option value="quality">Chất lượng</option></select></label>
   <label class="ai-field">Chế độ dịch <select id="epubAITransport"><option value="stream">Streaming</option><option value="full">Non-streaming</option></select></label>

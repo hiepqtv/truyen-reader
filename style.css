@@ -563,6 +563,10 @@ body.white .reader-progress-control{background:rgba(0,0,0,.06)}
 
 /* Hbook Build180: EPUB Gemini editor is an optional fullscreen reading panel. */
 #epubAIScreen{z-index:45;display:block;padding-bottom:calc(env(safe-area-inset-bottom) + 32px)}
+#epubAIScreen .dictionary-head{gap:8px}
+#epubAIScreen .dictionary-head strong{min-width:0;line-height:1.3}
+#epubAIScreen .ai-head-actions{display:flex;gap:6px;flex-shrink:0}
+#epubAIScreen .ai-head-actions button{font-size:15px;min-height:42px;padding:8px 12px}
 #epubAIScreen .hint{margin:10px 0 16px;color:#b9b9b9}
 #epubAIScreen .ai-field{display:block;margin:12px 0 16px;font-size:14px;color:#e6dfd1}
 #epubAIScreen .ai-field input,

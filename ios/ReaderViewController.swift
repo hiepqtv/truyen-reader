@@ -1242,6 +1242,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 return
             }
             let sample = packet["sample"] as? Bool ?? false
+            // Carry only local credential IDs across a chapter's capacity waits,
+            // never secrets. Filter against the current pool, including deletions.
+            let capacityHistory = sample ? [] : Array((packet["capacityTriedKeyIDs"] as? [String] ?? []).prefix(30))
+            let priorCapacityIDs = Set(capacityHistory).intersection(Set(pool.map { $0.id }))
             var initialCredential = selected
             var initialFallbackNotice = ""
             if !sample && geminiCooldown(selected) > Date().timeIntervalSince1970,
@@ -1249,6 +1253,12 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                                      model: model, kind: geminiQuotaScope(selected)) {
                 initialCredential = next
                 initialFallbackNotice = selected.label + " hết quota · " + next.label
+            }
+            if !sample, geminiCooldown(initialCredential) <= Date().timeIntervalSince1970,
+               priorCapacityIDs.contains(initialCredential.id),
+               let next = geminiOverloadFallback(pool, from: initialCredential, attempted: priorCapacityIDs, model: model) {
+                initialFallbackNotice = initialCredential.label + " đã quá tải · thử " + next.label
+                initialCredential = next
             }
             let first = initialCredential
             guard geminiCooldown(first) <= Date().timeIntervalSince1970 else {
@@ -1322,7 +1332,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             // Quality reasoning can take longer before the first HTTP bytes.
             // Keep probe and fast-mode deadlines unchanged.
             let requestTimeout: TimeInterval = sample ? 75 : (fast ? 100 : 180)
-            var attempted = Set<String>()
+            var attempted = priorCapacityIDs
+            var capacityTriedKeyIDs = priorCapacityIDs
             // At most one transport retry for this request, including all
             // credential/overload branches.
             var networkRetryUsed = false
@@ -1469,6 +1480,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             payload["recoveryKind"] = recoveryKind
                             payload["fallbackCount"] = fallbackCount
                             payload["fallbackNotice"] = fallbackNotice
+                            payload["capacityTriedKeyIDs"] = Array(capacityTriedKeyIDs).sorted()
                             self.geminiRespond(payload)
                         }
                         func fail(_ message: String, code: Int = 0) {
@@ -1545,6 +1557,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                     "error": "HTTP \(status): \(label)" + (safe.isEmpty ? "" : "\nGoogle: " + safe)])
                             return
                         case 503, 504:
+                            capacityTriedKeyIDs.insert(credential.id)
                             let details = apiError["details"] as? [[String: Any]] ?? []
                             let canRetry = !sample && !overloadRetry && !networkRetryUsed
                             let retryAfter = http?.value(forHTTPHeaderField: "Retry-After")

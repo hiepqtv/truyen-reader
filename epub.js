@@ -944,9 +944,8 @@ function aiApplyReplacement(id,value,clear=false,source='paste'){
     if(field?.book&&(!aiBook||aiBook.type!=='epub'))throw Error('Chưa mở truyện.');
     const clean=aiValidateReplacement(id,value,clear);
     el.value=clean;
-    if(field.pref)window.hbookAISetPrefs?.({[field.pref]:clean});
-    else aiSaveBookConfig();
-    aiFieldFeedback(id,clear?(id==='epubAISystemPrompt'?'Đã xóa. Hbook sẽ dùng prompt mặc định.':'Đã xóa và lưu.'):(source==='file'?'Đã nhập TXT và lưu.':'Đã dán thay thế và lưu.'));
+    aiConfigChanged();
+    aiFieldFeedback(id,(clear?'Đã xóa.':source==='file'?'Đã nhập TXT.':'Đã dán thay thế.')+' Bấm Lưu để áp dụng.');
   }catch(e){aiFieldFeedback(id,e.message,true);}
 }
 function aiRequestPaste(id){
@@ -1028,35 +1027,47 @@ function aiSetupTextActions(){
 
 // Shared prompts are persisted separately from book-specific settings.
 // The form is always bound to the book whose settings are actually displayed.
-let aiConfigTimer=null;
 function aiConfigVisible(){return !aiEl('epubAIScreen').classList.contains('hidden');}
 function aiLoadSharedConfig(){
   const prefs=aiPrefs();
   aiEl('epubAISystemPrompt').value=prefs.translationSystem??aiDefaultTranslation;
   aiEl('epubAIStylePrompt').value=prefs.translationStyle??'';
+  aiEl('epubAIModel').value=prefs.model||aiDefaultModel;
+  aiEl('epubAITranslationSpeed').value=prefs.translationSpeed==='quality'?'quality':'fast';
+  aiEl('epubAITransport').value=prefs.translationTransport==='full'?'full':'stream';
+  aiEl('epubAIAuto').checked=prefs.auto!==false;
+  aiEl('epubAIPrefetch').checked=prefs.prefetch!==false;
+}
+function aiConfigChanges(){
+  const changes={shared:{},book:{}};
+  if(!aiBook||aiBook.type!=='epub')return changes;
+  const prefs=aiPrefs();
+  const saved={translationSystem:prefs.translationSystem??aiDefaultTranslation,translationStyle:prefs.translationStyle??'',model:prefs.model||aiDefaultModel,translationSpeed:prefs.translationSpeed==='quality'?'quality':'fast',translationTransport:prefs.translationTransport==='full'?'full':'stream',auto:prefs.auto!==false,prefetch:prefs.prefetch!==false};
+  const form={translationSystem:aiEl('epubAISystemPrompt').value.slice(0,30000),translationStyle:aiEl('epubAIStylePrompt').value.slice(0,20000),model:aiEl('epubAIModel').value,translationSpeed:aiEl('epubAITranslationSpeed').value,translationTransport:aiEl('epubAITransport').value,auto:aiEl('epubAIAuto').checked,prefetch:aiEl('epubAIPrefetch').checked};
+  for(const key of Object.keys(form)){if(form[key]!==saved[key])changes.shared[key]=form[key];}
+  const book={aiPrompt:aiEl('epubAIBookPrompt').value.slice(0,30000),aiDictionary:aiEl('epubAIBookDictionary').value.slice(0,500000),aiGlossaryEnabled:aiEl('epubAIUseGlossary').checked};
+  for(const [key,value] of Object.entries(book)){
+    const current=key==='aiGlossaryEnabled'?aiGlossaryEnabled(aiBook):(aiBook[key]??'');
+    if(current!==value)changes.book[key]=value;
+  }
+  return changes;
+}
+function aiConfigHasChanges(){
+  const changes=aiConfigChanges();return !!(Object.keys(changes.shared).length||Object.keys(changes.book).length);
+}
+function aiConfigChanged(){
+  const button=aiEl('epubAISave');if(button)button.disabled=!aiConfigHasChanges();
 }
 function aiSaveSharedConfig(){
-  const prefs=aiPrefs();
-  const system=aiEl('epubAISystemPrompt').value.slice(0,30000);
-  const style=aiEl('epubAIStylePrompt').value.slice(0,20000);
-  const change={};
-  if(system!==(prefs.translationSystem??aiDefaultTranslation))change.translationSystem=system;
-  if(style!==(prefs.translationStyle??''))change.translationStyle=style;
+  const change=aiConfigChanges().shared;
   if(Object.keys(change).length)window.hbookAISetPrefs?.(change);
 }
 function aiSaveBookConfig(){
   if(!aiBook||aiBook.type!=='epub')return;
-  const values={
-    aiPrompt:aiEl('epubAIBookPrompt').value.slice(0,30000),
-    aiDictionary:aiEl('epubAIBookDictionary').value.slice(0,500000),
-    aiGlossaryEnabled:aiEl('epubAIUseGlossary').checked
-  };
-  let changed=false;
-  for(const [key,value] of Object.entries(values)){
-    if(aiBook[key]!==value){aiBook[key]=value;changed=true;}
-  }
+  const changes=aiConfigChanges().book;
+  Object.assign(aiBook,changes);
   aiEl('epubAIDictionaryStatus').textContent=aiBookTerms(aiBook.aiDictionary).length+' mục';
-  if(changed)window.hbookAISaveBooks?.();
+  if(Object.keys(changes).length)window.hbookAISaveBooks?.();
 }
 function aiLoadBookConfig(book){
   aiStopPaste();
@@ -1068,20 +1079,26 @@ function aiLoadBookConfig(book){
   aiEl('epubAIDictionaryStatus').textContent=aiBookTerms(book.aiDictionary).length+' mục';
 }
 function aiFlushConfig(){
-  if(aiConfigTimer!==null){clearTimeout(aiConfigTimer);aiConfigTimer=null;}
   if(!aiConfigVisible()||!aiBook)return;
+  const changes=aiConfigChanges(),b=aiBook;
   aiSaveSharedConfig();
   aiSaveBookConfig();
+  aiConfigChanged();
+  if(!Object.keys(changes.shared).length&&!Object.keys(changes.book).length)return;
+  const wasWaiting=!!aiJob?.capacityWaitingUntil;
+  if((changes.shared.model&&wasWaiting)||changes.shared.auto===false||(changes.shared.prefetch===false&&aiJob?.prefetch))aiCancel(false);
+  if(changes.shared.model)aiPost({action:'keyStatus'});
+  aiStatus(changes.shared.model&&wasWaiting?'Đã lưu model mới. Bấm Dịch lại chương để dùng model mới.':'Đã lưu cài đặt.');
+  if(changes.shared.auto===true){originalChapter(b).then(d=>{if(aiActive()?.id===b.id&&b.epubIndex===d.index)aiOnChapterOpened(b,d);}).catch(()=>{});}
+  else if(changes.shared.prefetch===true&&b.epubEdits?.[b.epubIndex]?.translated)aiSchedulePrefetch(b,b.epubIndex);
 }
-function aiQueueConfigSave(){
-  if(aiConfigTimer!==null)clearTimeout(aiConfigTimer);
-  aiConfigTimer=setTimeout(aiFlushConfig,300);
-}
-function aiCloseConfig(){
-  aiStopPaste();aiFlushConfig();
+function aiCloseConfig(discard=false){
+  if(!discard&&aiConfigHasChanges()&&!confirm('Có thay đổi chưa lưu. Bỏ thay đổi và đóng?'))return false;
+  aiStopPaste();aiLoadSharedConfig();if(aiBook)aiLoadBookConfig(aiBook);
   document.activeElement?.blur?.();
   aiEl('epubAIScreen').classList.add('hidden');
   aiBook=null;
+  aiConfigChanged();return true;
 }
 let aiKeySnapshot=null;
 function aiRetryTime(value){
@@ -1159,7 +1176,6 @@ function aiCancel(notice=true){
 }
 function aiHandleVisibility(){
   if(document.hidden){
-    aiFlushConfig();
     // A temporary app switch is not a request to cancel the current chapter.
     // Invalidate only not-yet-started speculative prefetch.
     aiPrefetchEpoch++;
@@ -1229,15 +1245,17 @@ function aiPersistWork(j){
 }
 function aiQueueCapacityRetry(j,d,now=Date.now()){
   const deadline=Number(d.retryAt)*1000;
-  if(aiJob!==j||j.sample||![503,504].includes(Number(d.errorCode))||!Number.isFinite(deadline)||deadline<=0||deadline-now>300000||(j.overloadResumes||0)>=2||now-j.started>=900000)return false;
+  if(aiJob!==j||j.sample||![503,504].includes(Number(d.errorCode))||!Number.isFinite(deadline)||deadline<=0||deadline-now>300000||(j.overloadResumes||0)>=3||now-j.started>=900000)return false;
   aiPersistWork(j);
+  const history=Array.isArray(d.capacityTriedKeyIDs)?d.capacityTriedKeyIDs:[];
+  j.capacityTriedKeyIDs=[...new Set([...(j.capacityTriedKeyIDs||[]),...history].filter(id=>typeof id==='string'&&id.length>0&&id.length<=100))].slice(0,30);
   j.overloadResumes=(j.overloadResumes||0)+1;
   j.capacityRetryAt=Math.max(now,Math.ceil(deadline))+250;
   j.capacityWaitingUntil=j.capacityRetryAt;
-  j.capacityBookConfig=JSON.stringify([j.book.aiPrompt,j.book.aiDictionary,aiGlossaryEnabled(j.book,j.prefs)]);
+  j.capacityBookConfig=JSON.stringify([j.book.aiPrompt??'',j.book.aiDictionary??'',aiGlossaryEnabled(j.book,j.prefs)]);
   // Reject duplicate/late native responses while no request is in flight.
   j.requestId='';j.requestStarted=0;j.received=0;
-  j.stage='Chờ phục hồi quá tải '+j.overloadResumes+'/2';
+  j.stage='Chờ phục hồi quá tải '+j.overloadResumes+'/3';
   aiSetBusy();aiBanner('');aiProgress();return true;
 }
 function aiResumeCapacityRetry(j,now=Date.now()){
@@ -1247,7 +1265,7 @@ function aiResumeCapacityRetry(j,now=Date.now()){
   const onChapter=b?.epubIndex===j.index;
   const beforePrefetch=j.prefetch&&b?.epubIndex===j.index-1&&aiPrefs().prefetch!==false;
   if(!aiVisible()||b?.id!==j.book.id||b.aiReadOriginal||(!j.manual&&!aiAutoEnabled())||(!onChapter&&!beforePrefetch)){aiCancel(false);return;}
-  if(j.capacityBookConfig!==JSON.stringify([j.book.aiPrompt,j.book.aiDictionary,aiGlossaryEnabled(j.book,j.prefs)])){
+  if(j.capacityBookConfig!==JSON.stringify([j.book.aiPrompt??'',j.book.aiDictionary??'',aiGlossaryEnabled(j.book,j.prefs)])){
     aiJobError('Cài đặt truyện đã thay đổi. Bấm Dịch lại chương để dùng cài đặt mới.');return;
   }
   j.capacityRetryAt=0;j.capacityWaitingUntil=0;
@@ -1269,7 +1287,7 @@ function aiSendPart(){
   aiEl('epubAIMetrics').textContent=(transport==='full'?'Non-streaming':'Streaming')+' · nguyên tác '+(j.repair?j.repair.group.source:j.parts[j.partNo].source).length+' ký tự · yêu cầu '+(system.length+prompt.length)+' ký tự · chỉ dẫn '+system.length;
   aiProgress();
   if(aiJob!==j)return;
-  if(!aiPost({action:'translate',requestId:j.requestId,system,prompt,model:j.model,fastTranslation:j.sample||j.prefs.translationSpeed!=='quality',structured:!!j.structuredRetry||!!j.repair,transport,sample:!!j.sample,manual:!!j.manual}))aiJobError('Không gửi được yêu cầu Gemini.');
+  if(!aiPost({action:'translate',requestId:j.requestId,system,prompt,model:j.model,fastTranslation:j.sample||j.prefs.translationSpeed!=='quality',structured:!!j.structuredRetry||!!j.repair,transport,sample:!!j.sample,manual:!!j.manual,capacityTriedKeyIDs:j.capacityTriedKeyIDs||[]}))aiJobError('Không gửi được yêu cầu Gemini.');
 }
 function aiStart(book,data,{prefetch=false,force=false,sample=false}={}){
   if(!book||!data||!aiIsChinese(data.body))return false;
@@ -1452,26 +1470,30 @@ function aiReceive(encoded){
     aiJobError('Chưa lưu: '+e.message+(j.repair?.accepted?.length?' · Đã giữ '+j.repair.accepted.length+' đoạn hợp lệ. Bấm Dịch lại chương để bổ sung.':''));return;
   }
   j.structuredRetry=false;j.repair=null;j.repairAttempts=0;
+  // A valid response proves that this part recovered. Let the selected
+  // successful key serve subsequent parts without carrying stale exclusions.
+  j.capacityTriedKeyIDs=[];
   aiPersistWork(j);
   j.partNo++;aiSendPart();
 }
 async function aiOpen(){
   const book=aiActive();if(book?.type!=='epub'){alert('Hãy mở một sách EPUB trong thư viện.');return;}
-  aiFlushConfig();aiBook=book;aiLoadBookConfig(book);aiLoadSharedConfig();window.hbookAICloseReaderMenu?.();
+  aiBook=book;aiLoadBookConfig(book);aiLoadSharedConfig();window.hbookAICloseReaderMenu?.();
   aiEl('epubAIScreen').classList.remove('hidden');
-  aiPost({action:'keyStatus'});aiSetBusy();
+  aiPost({action:'keyStatus'});aiSetBusy();aiConfigChanged();
 }
 async function aiManual(sample=false){
   const book=aiActive();if(book?.type!=='epub')return;
   if(aiBook!==book){aiStatus('Hãy mở lại cài đặt của truyện đang đọc.');return;}
-  aiFlushConfig();aiClearBlock();
+  if(aiConfigHasChanges()){aiStatus('Bấm Lưu để áp dụng thay đổi trước khi dịch.');return;}
+  aiClearBlock();
   try{const data=sample?{index:book.epubIndex||0,chapter:'第1章 测试',body:'今天天气很好。'}:await originalChapter(book);if(!aiIsChinese(data.body)){aiStatus('Chương này không phải nguyên tác tiếng Trung. Hbook chỉ dịch Trung–Việt.');return;}
     if(aiHasKey===null){aiStatus('Kiểm tra API Key trước khi dịch.');aiPost({action:'keyStatus'});return;}
     if(!sample)book.aiReadOriginal=false;
     aiStart(book,data,{force:true,sample});
   }catch(e){aiStatus(e.message);}
 }
-function readerClosed(){if(aiConfigVisible())aiCloseConfig();aiCancel(false);aiBanner('');}
+function readerClosed(){if(aiConfigVisible())aiCloseConfig(true);aiCancel(false);aiBanner('');}
 function setupAi(){
   if(!aiEl('epubAIOpen'))return;
   setupFanqie();
@@ -1483,30 +1505,21 @@ function setupAi(){
   aiLoadSharedConfig();
   const model=String(pref.model||aiDefaultModel),select=aiEl('epubAIModel');
   if(/^gemini-[A-Za-z0-9._-]+$/u.test(model)){if(![...select.options].some(o=>o.value===model)){const o=document.createElement('option');o.value=model;o.textContent=model;select.appendChild(o);}select.value=model;}
-  aiEl('epubAIModel').onchange=()=>{
-    const wasWaiting=!!aiJob?.capacityWaitingUntil;
-    if(wasWaiting)aiCancel(false);
-    window.hbookAISetPrefs?.({model:select.value});aiPost({action:'keyStatus'});
-    if(wasWaiting)aiStatus('Đã đổi model. Bấm Dịch lại chương để dùng model mới.');
-  };
-  aiEl('epubAITranslationSpeed').onchange=()=>window.hbookAISetPrefs?.({translationSpeed:aiEl('epubAITranslationSpeed').value});
-  aiEl('epubAITransport').onchange=()=>window.hbookAISetPrefs?.({translationTransport:aiEl('epubAITransport').value});
-  for(const id of Object.keys(aiTextFields)){aiEl(id).oninput=aiQueueConfigSave;aiEl(id).onchange=aiFlushConfig;}
-  aiEl('epubAIUseGlossary').onchange=aiFlushConfig;
-  aiEl('epubAIAuto').onchange=()=>{window.hbookAISetPrefs?.({auto:aiEl('epubAIAuto').checked});if(!aiEl('epubAIAuto').checked)aiCancel(false);else{const b=aiActive();if(b?.type==='epub')originalChapter(b).then(d=>aiOnChapterOpened(b,d)).catch(()=>{});}};
-  aiEl('epubAIPrefetch').onchange=()=>{window.hbookAISetPrefs?.({prefetch:aiEl('epubAIPrefetch').checked});if(!aiEl('epubAIPrefetch').checked&&aiJob?.prefetch)aiCancel(false);else if(aiEl('epubAIPrefetch').checked){const b=aiActive();if(b?.epubEdits?.[b.epubIndex]?.translated)aiSchedulePrefetch(b,b.epubIndex);}};
-  aiEl('epubAIKeyList').onchange=()=>{aiClearBlock();aiPost({action:'selectKey',id:aiEl('epubAIKeyList').value});};
+  for(const id of ['epubAIModel','epubAITranslationSpeed','epubAITransport','epubAIUseGlossary','epubAIAuto','epubAIPrefetch'])aiEl(id).onchange=aiConfigChanged;
+  for(const id of Object.keys(aiTextFields)){aiEl(id).oninput=aiConfigChanged;aiEl(id).onchange=aiConfigChanged;}
+  aiEl('epubAIKeyList').onchange=()=>{aiClearBlock();if(aiJob?.capacityRetryAt)aiJob.capacityTriedKeyIDs=[];aiPost({action:'selectKey',id:aiEl('epubAIKeyList').value});};
   aiEl('epubAISaveKey').onclick=()=>{const key=aiEl('epubAIKey').value.trim();if(key.length<15){aiStatus('Nhập API key hợp lệ.');return;}aiPost({action:'saveKey',key});};
   aiEl('epubAIDeleteKey').onclick=()=>{const id=aiEl('epubAIKeyList').value;if(id&&confirm('Xóa khóa đang chọn?'))aiPost({action:'deleteKey',id});};
   aiEl('epubAITest').onclick=()=>{aiEl('epubAITest').disabled=true;aiStatus('Kiểm tra kết nối...');if(!aiPost({action:'test',requestId:'probe-'+Date.now()}))aiEl('epubAITest').disabled=false;};
   aiSetupTextActions();
   aiEl('epubAIOpen').onclick=aiOpen;
-  aiEl('epubAIClose').onclick=aiCloseConfig;
+  aiEl('epubAISave').onclick=()=>{aiStopPaste();aiFlushConfig();};
+  aiEl('epubAIClose').onclick=()=>aiCloseConfig();
   aiEl('epubAIRun').onclick=()=>aiManual(false);
   aiEl('epubAIProbe').onclick=()=>aiManual(true);
   aiEl('epubAICancel').onclick=()=>aiCancel();
   document.addEventListener('visibilitychange',aiHandleVisibility);
-  window.addEventListener('pagehide',aiFlushConfig);
+  window.addEventListener('pagehide',aiStopPaste);
   aiSetBusy();
 }
 // epub.js runs before app.js in deferred script order; wait for restored preferences.

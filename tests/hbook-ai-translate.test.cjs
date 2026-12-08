@@ -28,6 +28,76 @@ function capacityHarness(){
   return {h,clock,posts,book,job,prefs,context,elements,receive:d=>h.aiReceive(Buffer.from(JSON.stringify(d)).toString('base64'))};
 }
 
+function settingsHarness(){
+  const ids=['epubAIScreen','epubAISave','epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary','epubAIUseGlossary','epubAIDictionaryStatus','epubAIConfigBook','epubAIModel','epubAITranslationSpeed','epubAITransport','epubAIAuto','epubAIPrefetch'];
+  const fields=Object.fromEntries(ids.map(id=>[id,{value:'',checked:true,disabled:false,classList:{hidden:false,contains(){return this.hidden;},add(){this.hidden=true;}}}]));
+  const prefs={model:'gemini-3.5-flash-lite',translationSpeed:'quality',translationTransport:'stream',glossary:true};
+  const book={id:'settings-book',type:'epub',epubIndex:0,aiPrompt:'Keep prompt',aiDictionary:'名=Tên'};
+  const events=[];
+  const ctx={aiBook:book,aiJob:{prefetch:true,capacityWaitingUntil:123},aiEl:id=>fields[id],aiPrefs:()=>prefs,aiDefaultTranslation:'Default',aiDefaultModel:'gemini-3.6-flash',
+    aiStopPaste(){},aiTextFields:{},aiBookTerms:f.aiBookTerms,aiGlossaryEnabled:b=>(b.aiGlossaryEnabled??prefs.glossary)!==false,
+    aiStatus:s=>events.push({status:s}),aiCancel:()=>{events.push({cancel:true});ctx.aiJob=null;},aiPost:p=>events.push({post:p}),
+    document:{activeElement:{blur(){}}},confirm:()=>false,
+    window:{hbookAISetPrefs:change=>{events.push({shared:change});Object.assign(prefs,change);},hbookAISaveBooks:()=>events.push({book:true})}};
+  const a=src.indexOf('function aiConfigVisible('),b=src.indexOf('let aiKeySnapshot',a);
+  const h=vm.runInNewContext(src.slice(a,b)+'\n({aiLoadSharedConfig,aiLoadBookConfig,aiConfigChanged,aiConfigHasChanges,aiFlushConfig,aiCloseConfig})',ctx);
+  h.aiLoadBookConfig(book);h.aiLoadSharedConfig();h.aiConfigChanged();
+  return {h,ctx,prefs,book,fields,events};
+}
+
+test('Save enables only for real edits, reverting disables it, and typing does not mutate saved settings or a running job',()=>{
+  const {h,ctx,prefs,book,fields,events}=settingsHarness();
+  const saved=JSON.stringify({prefs,book}),job=ctx.aiJob;
+  assert.equal(fields.epubAISave.disabled,true);
+  for(const [id,key,value] of [['epubAISystemPrompt','value','New system'],['epubAIStylePrompt','value','New style'],['epubAIBookPrompt','value','New book prompt'],['epubAIBookDictionary','value','新=Mới'],['epubAIModel','value','gemini-3.8-flash'],['epubAITranslationSpeed','value','fast'],['epubAITransport','value','full'],['epubAIAuto','checked',false],['epubAIPrefetch','checked',false],['epubAIUseGlossary','checked',false]]){
+    const prior=fields[id][key];fields[id][key]=value;h.aiConfigChanged();
+    assert.equal(fields.epubAISave.disabled,false,id);
+    assert.equal(JSON.stringify({prefs,book}),saved,id);assert.equal(ctx.aiJob,job);assert.equal(events.length,0);
+    fields[id][key]=prior;h.aiConfigChanged();assert.equal(fields.epubAISave.disabled,true,id);
+  }
+});
+
+test('Explicit Save commits once, keeps the panel open, and applies prefetch cancellation only after saving',()=>{
+  const {h,ctx,prefs,book,fields,events}=settingsHarness();
+  fields.epubAIBookPrompt.value='Saved change';fields.epubAIPrefetch.checked=false;h.aiConfigChanged();
+  assert.equal(events.length,0);assert.ok(ctx.aiJob);
+  h.aiFlushConfig();
+  assert.equal(book.aiPrompt,'Saved change');assert.equal(prefs.prefetch,false);
+  assert.equal(events.filter(e=>e.shared).length,1);assert.equal(events.filter(e=>e.book).length,1);assert.equal(events.filter(e=>e.cancel).length,1);
+  assert.equal(fields.epubAISave.disabled,true);assert.equal(fields.epubAIScreen.classList.hidden,false);
+  const before=events.length;h.aiFlushConfig();assert.equal(events.length,before);
+});
+
+test('Close discards edits only after confirmation and never saves or cancels the reading job',()=>{
+  const {h,ctx,prefs,book,fields,events}=settingsHarness();
+  const saved=JSON.stringify({prefs,book}),job=ctx.aiJob;
+  fields.epubAIModel.value='gemini-3.8-flash';fields.epubAIBookDictionary.value='新=Mới';h.aiConfigChanged();
+  assert.equal(h.aiCloseConfig(),false);assert.equal(ctx.aiBook,book);assert.equal(fields.epubAIScreen.classList.hidden,false);
+  assert.equal(fields.epubAIModel.value,'gemini-3.8-flash');
+  ctx.confirm=()=>true;assert.equal(h.aiCloseConfig(),true);
+  assert.equal(JSON.stringify({prefs,book}),saved);assert.equal(events.length,0);assert.equal(ctx.aiJob,job);
+  assert.equal(fields.epubAIModel.value,prefs.model);assert.equal(fields.epubAIBookDictionary.value,book.aiDictionary);
+  assert.equal(fields.epubAIScreen.classList.hidden,true);assert.equal(fields.epubAISave.disabled,true);
+});
+
+test('Pasting or importing prompt text stages a draft and never writes before Save',()=>{
+  const {h,ctx,book,fields,events}=settingsHarness();
+  ctx.aiTextFields={epubAIBookPrompt:{book:true}};
+  ctx.aiValidateReplacement=(_id,value)=>value;ctx.aiFieldFeedback=()=>{};
+  const a=src.indexOf('function aiApplyReplacement('),b=src.indexOf('function aiRequestPaste(',a);
+  const apply=vm.runInNewContext(src.slice(a,b)+'\naiApplyReplacement',ctx);
+  for(const source of ['paste','file']){
+    apply('epubAIBookPrompt','Draft '+source,false,source);
+    assert.equal(fields.epubAIBookPrompt.value,'Draft '+source);assert.equal(book.aiPrompt,'Keep prompt');assert.equal(events.length,0);
+    assert.equal(fields.epubAISave.disabled,false);
+  }
+  h.aiFlushConfig();assert.equal(book.aiPrompt,'Draft file');
+  assert.equal(events.filter(e=>e.book).length,1);
+  assert.match(html,/<button id="epubAISave" type="button" disabled>Lưu<\/button>/);
+  assert.match(html,/<button id="epubAIClose" type="button">Đóng<\/button>/);
+  assert.doesNotMatch(src,/oninput=aiQueueConfigSave|onchange=aiFlushConfig|addEventListener\('pagehide',aiFlushConfig\)/);
+});
+
 test('Terminal 503 keeps checkpoint, resumes at deadline once, and rejects duplicate native replies',()=>{
   const {h,clock,posts,job,receive,elements}=capacityHarness();
   const results=job.results,repair=job.repair,prefs=job.prefs;
@@ -44,6 +114,36 @@ test('Terminal 503 keeps checkpoint, resumes at deadline once, and rejects dupli
   assert.equal(job.prefs,prefs);assert.equal(job.signature,'checkpoint');assert.equal(job.started,10000);
   assert.equal(job.watchdogStarted,73250);assert.notEqual(job.requestId,'original');
   receive(error);assert.equal(job.overloadResumes,1);assert.equal(posts.length,1);
+});
+
+test('Viewing settings and closing writes nothing, including inherited defaults on legacy books',()=>{
+  for(const glossary of [true,false]){
+    for(const stored of [{},{aiPrompt:'Giữ prompt',aiDictionary:'名=Tên',aiGlossaryEnabled:true}]){
+      const book={id:'legacy',type:'epub',...stored},before=JSON.stringify(book);
+      const prefs={glossary},beforePrefs=JSON.stringify(prefs);let writes=0;
+      const fields=Object.fromEntries(['epubAIModel','epubAITranslationSpeed','epubAITransport','epubAIAuto','epubAIPrefetch','epubAIScreen','epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary','epubAIUseGlossary','epubAIDictionaryStatus','epubAIConfigBook'].map(id=>[id,{value:'',checked:true,classList:{contains:()=>false,add(){}}}]));
+      const ctx={aiBook:book,aiPrefs:()=>prefs,aiEl:id=>fields[id],aiDefaultTranslation:'Default',aiDefaultModel:'gemini-3.5-flash-lite',aiStopPaste(){},aiTextFields:{},aiBookTerms:f.aiBookTerms,
+        aiGlossaryEnabled:b=>(b.aiGlossaryEnabled??prefs.glossary)!==false,document:{activeElement:{blur(){}}},
+        window:{hbookAISaveBooks:()=>writes++,hbookAISetPrefs:()=>writes++}};
+      const start=src.indexOf('function aiConfigVisible('),end=src.indexOf('let aiKeySnapshot',start);
+      const config=vm.runInNewContext(src.slice(start,end)+'\n({aiLoadSharedConfig,aiLoadBookConfig,aiCloseConfig,aiSaveBookConfig})',ctx);
+      config.aiLoadSharedConfig();config.aiLoadBookConfig(book);config.aiCloseConfig();
+      assert.equal(JSON.stringify(book),before);assert.equal(JSON.stringify(prefs),beforePrefs);assert.equal(writes,0);
+      // An actual edit is still saved, including clearing a previously stored prompt.
+      ctx.aiBook=book;fields.epubAIBookPrompt.value=stored.aiPrompt?'':'New prompt';config.aiSaveBookConfig();
+      assert.equal(writes,1);assert.equal(book.aiPrompt,stored.aiPrompt?'':'New prompt');
+    }
+  }
+});
+
+test('Default empty values do not invalidate an overload wait, while real book edits still do',()=>{
+  const {h,clock,job,book,posts}=capacityHarness();
+  delete book.aiPrompt;delete book.aiDictionary;
+  assert.equal(h.aiQueueCapacityRetry(job,{errorCode:503,retryAt:73}),true);
+  book.aiPrompt='';book.aiDictionary='';book.aiGlossaryEnabled=true;
+  clock.now=73250;h.aiProgress();
+  assert.equal(posts.filter(p=>p.action==='translate').length,1);
+  assert.equal(h.job(),job);
 });
 
 test('Capacity recovery pauses in background, resumes on return, and is cancelled by navigation or explicit stop',()=>{
@@ -68,17 +168,19 @@ test('Capacity recovery pauses in background, resumes on return, and is cancelle
   }
 });
 
-test('Recovery is bounded to two waits and never applies to quota, auth, sample, invalid or excessive deadlines',()=>{
+test('Recovery is bounded to three waits and never applies to quota, auth, sample, invalid or excessive deadlines',()=>{
   const {h,clock,job,posts}=capacityHarness();
   assert.equal(h.aiQueueCapacityRetry(job,{errorCode:503,retryAt:73}),true);
   clock.now=73250;h.aiProgress();
   assert.equal(h.aiQueueCapacityRetry(job,{errorCode:503,retryAt:140}),true);
   clock.now=140250;h.aiProgress();
-  assert.equal(h.aiQueueCapacityRetry(job,{errorCode:503,retryAt:205}),false);
-  assert.equal(posts.filter(p=>p.action==='translate').length,2);
-  h.aiReceive(Buffer.from(JSON.stringify({action:'translated',requestId:job.requestId,error:'still overloaded',errorCode:503,retryAt:205})).toString('base64'));
+  assert.equal(h.aiQueueCapacityRetry(job,{errorCode:503,retryAt:205}),true);
+  clock.now=205250;h.aiProgress();
+  assert.equal(h.aiQueueCapacityRetry(job,{errorCode:503,retryAt:270}),false);
+  assert.equal(posts.filter(p=>p.action==='translate').length,3);
+  h.aiReceive(Buffer.from(JSON.stringify({action:'translated',requestId:job.requestId,error:'still overloaded',errorCode:503,retryAt:270})).toString('base64'));
   assert.equal(h.job(),null);h.aiProgress();
-  assert.equal(posts.filter(p=>p.action==='translate').length,2);
+  assert.equal(posts.filter(p=>p.action==='translate').length,3);
   for(const errorCode of [401,402,403,429,0]){
     const x=capacityHarness();assert.equal(x.h.aiQueueCapacityRetry(x.job,{errorCode,retryAt:73}),false);
   }
@@ -92,6 +194,28 @@ test('Recovery is bounded to two waits and never applies to quota, auth, sample,
   assert.equal(delayed.posts.length,0);
   delayed.clock.now=80250;delayed.h.aiProgress();
   assert.equal(delayed.posts.filter(p=>p.action==='translate').length,1);
+});
+
+test('Capacity failures are carried between waits and an explicit API choice overrides the exclusions',()=>{
+  const {h,clock,job,posts,context,elements}=capacityHarness();
+  assert.equal(h.aiQueueCapacityRetry(job,{errorCode:503,retryAt:73,capacityTriedKeyIDs:['key-1','key-2','key-2',123,null]}),true);
+  clock.now=73250;h.aiProgress();
+  assert.deepEqual(Array.from(posts[0].capacityTriedKeyIDs),['key-1','key-2']);
+  assert.equal(h.aiQueueCapacityRetry(job,{errorCode:503,retryAt:140,capacityTriedKeyIDs:['key-1','key-2','key-3','key-4']}),true);
+  const handler=src.split('\n').find(l=>l.includes("aiEl('epubAIKeyList').onchange="));
+  vm.runInNewContext(handler,context);
+  elements.epubAIKeyList.value='key-7';elements.epubAIKeyList.onchange();
+  assert.equal(job.capacityTriedKeyIDs.length,0);
+  assert.equal(posts.at(-1).action,'selectKey');assert.equal(posts.at(-1).id,'key-7');
+  clock.now=140250;h.aiProgress();
+  assert.equal(posts.at(-1).action,'translate');assert.equal(posts.at(-1).capacityTriedKeyIDs.length,0);
+  const first=native.slice(native.indexOf('let capacityHistory'),native.indexOf('let first = initialCredential'));
+  assert.match(first,/prefix\(30\)/);assert.match(first,/intersection\(Set\(pool\.map \{ \$0\.id \}\)\)/);
+  assert.match(first,/priorCapacityIDs\.contains\(initialCredential\.id\)/);
+  assert.match(first,/geminiOverloadFallback\(pool, from: initialCredential, attempted: priorCapacityIDs/);
+  assert.match(native,/var attempted = priorCapacityIDs/);
+  assert.match(native,/case 503, 504:\s*capacityTriedKeyIDs\.insert\(credential\.id\)/);
+  assert.match(native,/payload\["capacityTriedKeyIDs"\] = Array\(capacityTriedKeyIDs\)\.sorted\(\)/);
 });
 
 test('Daily token display distinguishes partial migration from full days and preserves legacy totals',()=>{
@@ -122,14 +246,15 @@ test('Day rollover schedules a local refresh without sending a paid generation r
   timer();assert.equal(posts.length,1);assert.equal(posts[0].action,'keyStatus');
 });
 
-test('Native daily counters migrate without inventing history and reset across Pacific midnight and DST',t=>{
+test('Native daily counters reset across Pacific midnight/DST and overload selection reaches unused keys',t=>{
   const {spawnSync}=require('node:child_process'),os=require('node:os'),path=require('node:path');
   if(spawnSync('swift',['--version'],{encoding:'utf8'}).status!==0){t.skip('Swift unavailable locally; this runs on the macOS IPA workflow');return;}
   const code=native.slice(native.indexOf('private func geminiTokenCalendar('),native.indexOf('private func geminiKeyStatus('));
+  const selection=native.slice(native.indexOf('private func geminiOverloadFallback('),native.indexOf('private func geminiQuotaScope('));
   assert.doesNotMatch(code,/geminiMarkQuota|geminiQuotaPreference|removeObject/);
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hbook-daily-'));
   const file=path.join(dir,'main.swift');
-  fs.writeFileSync(file,'import Foundation\nstruct GeminiCredential { let id: String }\nfinal class Harness {\n'+code.replace(/private func /g,'func ')+'\n}\n'+`
+  fs.writeFileSync(file,'import Foundation\nstruct GeminiCredential { let id: String }\nfinal class Harness {\nvar blocked = Set<String>()\nvar legacy = Set<String>()\nfunc geminiCooldown(_ key: GeminiCredential) -> Double { blocked.contains(key.id) ? Date().timeIntervalSince1970 + 1000 : 0 }\nfunc geminiLegacyNeedsConfirmation(_ key: GeminiCredential, model: String) -> Bool { legacy.contains(key.id) }\n'+(code+selection).replace(/private func /g,'func ')+'\n}\n'+`
 let h = Harness()
 let key = GeminiCredential(id: "test-" + UUID().uuidString)
 let totalKey = "hbook.gemini.tokens." + key.id
@@ -156,6 +281,18 @@ for (stamp, hours) in [("2026-03-08T12:00:00Z", 23.0), ("2026-11-01T12:00:00Z", 
  assert(h.geminiTokenDayResetAt(date) - start == hours * 3600)
 }
 print("Native daily migration, reset and DST passed")
+let pool = (1...7).map { GeminiCredential(id: "key-" + String($0)) }
+var seen = Set(["key-1", "key-2"])
+assert(h.geminiOverloadFallback(pool, from: pool[0], attempted: seen, model: "same-model")?.id == "key-3")
+seen.formUnion(["key-3", "key-4"])
+assert(h.geminiOverloadFallback(pool, from: pool[0], attempted: seen, model: "same-model")?.id == "key-5")
+seen.formUnion(["key-5", "key-6"])
+assert(h.geminiOverloadFallback(pool, from: pool[0], attempted: seen, model: "same-model")?.id == "key-7")
+seen.insert("key-7")
+assert(h.geminiOverloadFallback(pool, from: pool[0], attempted: seen, model: "same-model") == nil)
+h.blocked.insert("key-3"); h.legacy.insert("key-4")
+assert(h.geminiOverloadFallback(pool, from: pool[0], attempted: ["key-1", "key-2"], model: "same-model")?.id == "key-5")
+print("Native overload selection skips failed, blocked and unconfirmed keys")
 `);
   try{const run=spawnSync('swift',[file],{encoding:'utf8',timeout:60000});assert.equal(run.status,0,run.stdout+'\n'+run.stderr);}finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
@@ -253,11 +390,11 @@ test('All editable translation settings have clear and replace-paste controls',(
 test('Global prompts restore after app.js and persist independently from the selected book',()=>{
   assert.match(src,/if\(typeof window\.hbookAIGetPrefs!=='function'\)document\.addEventListener\('DOMContentLoaded',setupAi/);
   assert.match(src,/aiBook=book;aiLoadBookConfig\(book\);aiLoadSharedConfig\(\)/);
-  assert.match(src,/window\.addEventListener\('pagehide',aiFlushConfig\)/);
-  const a=src.indexOf('let aiConfigTimer=null'),b=src.indexOf('function aiRenderKeyPool(',a);
+  assert.match(src,/window\.addEventListener\('pagehide',aiStopPaste\)/);
+  const a=src.indexOf('function aiConfigVisible('),b=src.indexOf('function aiRenderKeyPool(',a);
   let prefs={translationSystem:'Hệ thống đã lưu',translationStyle:'Phong cách đã lưu',glossary:true},writes=0;
-  const fields=Object.fromEntries(['epubAIScreen','epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary','epubAIUseGlossary','epubAIDictionaryStatus','epubAIConfigBook'].map(id=>[id,{value:'',checked:true,textContent:'',classList:{contains:()=>false}}]));
-  const ctx={aiEl:id=>fields[id],aiPrefs:()=>prefs,aiDefaultTranslation:'Mặc định',aiBook:null,aiStopPaste:()=>{},aiTextFields:{},aiFieldFeedback:()=>{},aiBookTerms:f.aiBookTerms,aiGlossaryEnabled:(book)=>(book.aiGlossaryEnabled??prefs.glossary)!==false,window:{hbookAISetPrefs:change=>{prefs={...prefs,...change}},hbookAISaveBooks:()=>{writes++}}};
+  const fields=Object.fromEntries(['epubAIModel','epubAITranslationSpeed','epubAITransport','epubAIAuto','epubAIPrefetch','epubAIScreen','epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary','epubAIUseGlossary','epubAIDictionaryStatus','epubAIConfigBook'].map(id=>[id,{value:'',checked:true,textContent:'',classList:{contains:()=>false}}]));
+  const ctx={aiEl:id=>fields[id],aiPrefs:()=>prefs,aiDefaultTranslation:'Mặc định',aiDefaultModel:'gemini-3.5-flash-lite',aiJob:null,aiStatus:()=>{},aiBook:null,aiStopPaste:()=>{},aiTextFields:{},aiFieldFeedback:()=>{},aiBookTerms:f.aiBookTerms,aiGlossaryEnabled:(book)=>(book.aiGlossaryEnabled??prefs.glossary)!==false,window:{hbookAISetPrefs:change=>{prefs={...prefs,...change}},hbookAISaveBooks:()=>{writes++}}};
   const c=vm.runInNewContext(src.slice(a,b)+'\n({aiLoadSharedConfig,aiLoadBookConfig,aiFlushConfig})',ctx);
   const first={id:'a',type:'epub',title:'Cơ Giáp',aiPrompt:'Dùng hắn',aiDictionary:'秦铮=Tần Tranh',aiMemory:'Quan hệ A',aiGlossaryEnabled:true};
   const second={id:'b',type:'epub',title:'Truyện B',aiGlossaryEnabled:true};
@@ -1140,7 +1277,7 @@ test('Waiting and resuming a queued request do not trigger a new JS submission o
   assert.equal(job.started,1000);
   assert.match(src,/secs>jobTimeout\+capacityAllowance/);
   assert.match(src,/Gemini quá tải · tự tiếp tục sau/);
-  assert.match(src,/if\(wasWaiting\)aiCancel\(false\)/);
+  assert.match(src,/changes\.shared\.model&&wasWaiting/);
   assert.match(src,/d\.capacityPaused\?'Chưa gửi yêu cầu'/);
 });
 
