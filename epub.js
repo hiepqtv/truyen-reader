@@ -723,15 +723,24 @@ function aiInspectTranslation(raw,group,finishReason,structured=false){
     if(ending&&text.slice(ending.index+ending[0].length).trim())throw Error('Có nội dung ngoài dấu kết thúc.');
     const main=ending?text.slice(0,ending.index).trimEnd():text;
     const matches=[...main.matchAll(/^[ \t]*\[P(\d{4,6})\][ \t]*/gmu)];
-    if(matches.length!==group.entries.length||matches[0]?.index!==0)throw Error('Thiếu hoặc thừa đoạn: '+matches.length+'/'+group.entries.length);
+    if(!matches.length||matches[0].index!==0)throw Error('Thiếu hoặc thừa đoạn: '+matches.length+'/'+group.entries.length);
     items=matches.map((m,i)=>({id:Number(m[1]),text:main.slice(m.index+m[0].length,matches[i+1]?.index??main.length).trim()}));
   }
-  if(items.length!==group.entries.length)throw Error('Thiếu hoặc thừa đoạn: '+items.length+'/'+group.entries.length);
-  if(items.some((item,i)=>!item||item.id!==group.entries[i].id||typeof item.text!=='string'))throw Error('Sai thứ tự hoặc nội dung mã đoạn.');
+  if(!items.length)throw Error('Thiếu hoặc thừa đoạn: 0/'+group.entries.length);
+  // A STOP response can omit an ID while still containing valid paragraphs.
+  // Accept only an ordered subset: foreign, duplicated or reordered IDs are
+  // ambiguous and must never be silently fitted to another source paragraph.
+  const positions=new Map(group.entries.map((e,i)=>[e.id,i])),byId=new Map();
+  let previous=-1;
+  for(const item of items){
+    const position=positions.get(item?.id);
+    if(!item||!Number.isInteger(item.id)||typeof item.text!=='string'||position===undefined||position<=previous)throw Error('Sai thứ tự hoặc nội dung mã đoạn.');
+    previous=position;byId.set(item.id,item);
+  }
   const accepted=[],invalid=[];
-  for(let i=0;i<group.entries.length;i++){
-    const e=group.entries[i];
-    try{accepted.push(aiValidateParagraph(e,items[i]));}
+  for(const e of group.entries){
+    if(!byId.has(e.id)){invalid.push({id:e.id,reason:'Thiếu đoạn '+aiMarker(e.id)+' ('+items.length+'/'+group.entries.length+').'});continue;}
+    try{accepted.push(aiValidateParagraph(e,byId.get(e.id)));}
     catch(error){invalid.push({id:e.id,reason:error.message});}
   }
   return {accepted,invalid};
@@ -1467,7 +1476,8 @@ function aiReceive(encoded){
     }
   }catch(e){
     if(d.finishReason==='STOP'&&!j.sample&&!j.structuredRetry&&!j.repair){j.structuredRetry=true;aiStatus('Định dạng chưa hợp lệ: '+e.message+' Thử lại một lần bằng JSON.');aiSendPart();return;}
-    aiJobError('Chưa lưu: '+e.message+(j.repair?.accepted?.length?' · Đã giữ '+j.repair.accepted.length+' đoạn hợp lệ. Bấm Dịch lại chương để bổ sung.':''));return;
+    const retryHint=j.prefetch?'Mở chương kế tiếp để tiếp tục phần thiếu.':'Bấm Dịch lại chương để bổ sung.';
+    aiJobError((j.prefetch?'Dịch trước chưa lưu: ':'Chưa lưu: ')+e.message+(j.repair?.accepted?.length?' · Đã giữ '+j.repair.accepted.length+' đoạn hợp lệ. '+retryHint:''));return;
   }
   j.structuredRetry=false;j.repair=null;j.repairAttempts=0;
   // A valid response proves that this part recovered. Let the selected

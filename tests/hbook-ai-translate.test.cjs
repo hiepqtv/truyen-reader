@@ -1109,6 +1109,80 @@ test('Partial repair retains even a small valid subset rather than retranslating
   assert.equal(plan.group.entries[0].id,1);
 });
 
+function missingRepairFixture(){
+  const entries=Array.from({length:84},(_,id)=>({id,text:id===0?'第123章 测试':'这是原文段落'+id,title:id===0}));
+  const group={entries,source:entries.map(e=>e.text).join('\n\n')};
+  const missing=new Set([12,37,80]);
+  const translations=entries.map(e=>({id:e.id,text:e.id===0?'Chương 123: Thử nghiệm':missing.has(e.id)?e.text:'Đoạn đã dịch '+e.id+'.'}));
+  const checked=f.aiInspectTranslation(JSON.stringify({translations}),group,'STOP',true);
+  const plan=f.aiPlanRepair(group,checked);
+  assert.equal(plan.accepted.length,81);assert.equal(plan.group.entries.length,3);
+  return {group,plan};
+}
+
+test('A 2/3 repair preserves 81 original and 2 new paragraphs, then repairs only the last missing ID',()=>{
+  const {group,plan}=missingRepairFixture(),before=JSON.stringify(plan.accepted);
+  const reply=JSON.stringify({translations:[{id:12,text:'Đoạn bổ sung 12.'},{id:80,text:'Đoạn bổ sung 80.'}]});
+  const checked=f.aiInspectTranslation(reply,plan.group,'STOP',true);
+  assert.deepEqual(Array.from(checked.accepted,e=>e.id),[12,80]);
+  assert.deepEqual(Array.from(checked.invalid,e=>e.id),[37]);
+  assert.throws(()=>f.aiDecodeTranslation(reply,plan.group,'STOP',true));
+  const next=f.aiPlanRepair(group,{accepted:[...plan.accepted,...checked.accepted],invalid:checked.invalid});
+  assert.equal(next.accepted.length,83);assert.equal(next.group.entries.length,1);assert.equal(next.group.entries[0].id,37);
+  const checkpoint=JSON.parse(JSON.stringify({index:2,signature:'same',results:[null],partial:{partNo:0,accepted:next.accepted}}));
+  const restored=f.aiRestoreWork([group],checkpoint,2,'same');
+  assert.equal(restored.repair.accepted.length,83);assert.equal(restored.repair.group.entries[0].id,37);
+  const final=f.aiInspectTranslation(JSON.stringify({translations:[{id:37,text:'Đoạn bổ sung 37.'}]}),next.group,'STOP',true);
+  const assembled=f.aiMergeRepair(group,next.accepted,final.accepted);
+  assert.equal(assembled.length,84);assert.equal(f.aiAssemble([group],[assembled]).body.split('\n\n').length,83);
+  assert.equal(JSON.stringify(plan.accepted),before);
+});
+
+test('Missing marker IDs are recoverable but unknown, duplicate, reordered and truncated responses stay rejected',()=>{
+  const group={entries:[{id:10,text:'第一段。'},{id:40,text:'第二段。'},{id:80,text:'第三段。'}]};
+  const checked=f.aiInspectTranslation('[P0010] Đoạn thứ nhất.\n[P0080] Đoạn thứ ba.',group,'STOP');
+  assert.deepEqual(Array.from(checked.accepted,e=>e.id),[10,80]);assert.equal(checked.invalid[0].id,40);
+  for(const items of [
+    [{id:10,text:'Một'},{id:10,text:'Trùng'}],
+    [{id:10,text:'Một'},{id:20,text:'Lạ'}],
+    [{id:80,text:'Ba'},{id:10,text:'Một'}],
+    [{id:'10',text:'Một'}],
+    [{id:10,text:123}]
+  ])assert.throws(()=>f.aiInspectTranslation(JSON.stringify({translations:items}),group,'STOP',true));
+  for(const raw of ['Lời bình\n[P0010] Một','[P0010] Một\n[P0010] Trùng','[P0080] Ba\n[P0010] Một','[P0010] Một\n[P0020] Lạ'])assert.throws(()=>f.aiInspectTranslation(raw,group,'STOP'));
+  assert.throws(()=>f.aiInspectTranslation('[P0010] Một',group,'MAX_TOKENS'));
+  const malformed=f.aiInspectTranslation(JSON.stringify({translations:[{id:10,text:'第一段。'},{id:80,text:'Đoạn thứ ba.'}]}),group,'STOP',true);
+  assert.deepEqual(Array.from(malformed.accepted,e=>e.id),[80]);assert.deepEqual(Array.from(malformed.invalid,e=>e.id),[10,40]);
+});
+
+test('Native repair response continues the same prefetch job and sends only the remaining paragraph',()=>{
+  const {group,plan}=missingRepairFixture();
+  const {h,job,context,receive,posts,book}=capacityHarness();
+  Object.assign(job,{index:2,prefetch:true,parts:[group],partNo:0,results:[null],repair:plan,repairAttempts:1});
+  job.prefs.translationSystem='Dịch đầy đủ.';
+  Object.assign(context,{aiInspectTranslation:f.aiInspectTranslation,aiPlanRepair:f.aiPlanRepair,aiMergeRepair:f.aiMergeRepair,aiPromptFor:(j,n)=>f.aiPromptFor(j,n)});
+  let completed;
+  context.aiComplete=()=>{completed=f.aiAssemble(job.parts,job.results);h.set(null);};
+  receive({action:'translated',requestId:job.requestId,finishReason:'STOP',text:JSON.stringify({translations:[{id:12,text:'Đoạn bổ sung 12.'},{id:80,text:'Đoạn bổ sung 80.'}]})});
+  assert.equal(h.job(),job);assert.equal(job.repair.accepted.length,83);assert.equal(job.repairAttempts,2);
+  assert.equal(book.epubAIWork.partial.accepted.length,83);assert.equal(posts.length,1);
+  assert.equal(posts[0].structured,true);assert.match(posts[0].prompt,/"id":37/);assert.doesNotMatch(posts[0].prompt,/"id":12|"id":80/);
+  receive({action:'translated',requestId:posts[0].requestId,finishReason:'STOP',text:JSON.stringify({translations:[{id:37,text:'Đoạn bổ sung 37.'}]})});
+  assert.equal(h.job(),null);assert.equal(posts.length,1);assert.equal(completed.title,'Chương 123: Thử nghiệm');assert.equal(completed.body.split('\n\n').length,83);
+});
+
+test('A failed next-chapter repair keeps the checkpoint and points to that chapter rather than retranslating the current one',()=>{
+  const {group,plan}=missingRepairFixture(),{h,job,context,receive,book,posts}=capacityHarness();
+  Object.assign(job,{index:2,prefetch:true,parts:[group],partNo:0,results:[null],repair:plan,repairAttempts:1});
+  job.prefs.translationSystem='Dịch đầy đủ.';
+  Object.assign(context,{aiInspectTranslation:f.aiInspectTranslation,aiPlanRepair:f.aiPlanRepair,aiMergeRepair:f.aiMergeRepair});
+  const statuses=[];context.aiStatus=s=>statuses.push(s);
+  receive({action:'translated',requestId:job.requestId,finishReason:'STOP',text:JSON.stringify({translations:[{id:12,text:'Đoạn bổ sung 12.'},{id:80,text:'Đoạn bổ sung 80.'}]})});
+  receive({action:'translated',requestId:posts[0].requestId,finishReason:'STOP',text:'{"translations":[]}'});
+  assert.equal(h.job(),null);assert.equal(posts.length,1);assert.equal(book.epubAIWork.index,2);assert.equal(book.epubAIWork.partial.accepted.length,83);
+  assert.match(statuses.at(-1),/Dịch trước chưa lưu/);assert.match(statuses.at(-1),/Mở chương kế tiếp/);assert.doesNotMatch(statuses.at(-1),/Bấm Dịch lại chương/);
+});
+
 
 test('Overload retains persistent model pauses and provider waits after one bounded recovery',()=>{
   const h=native.slice(native.indexOf('private let geminiOverloadPreference'),native.indexOf('private func geminiMarkQuota('));
