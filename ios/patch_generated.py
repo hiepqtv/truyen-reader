@@ -24,12 +24,12 @@ extension_sources[0].write_text((repo / "ios/SafariWebExtensionHandler.swift").r
 
 # The App Group entitlement must match an actual provisioning profile for BOTH
 # the app and extension when signed. Unsigned CI compilation does not need it.
-group_id = "group.com.hiepqtv.vibook"
+group_id = "group.com.hiepqtv.hbookai"
 entitlements = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>com.apple.security.application-groups</key>
-  <array><string>group.com.hiepqtv.vibook</string></array>
+  <array><string>group.com.hiepqtv.hbookai</string></array>
 </dict></plist>
 """
 ent_path = root / "TruyenReaderShared.entitlements"

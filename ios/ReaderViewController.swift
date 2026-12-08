@@ -11,7 +11,7 @@ import CryptoKit
 enum ReaderIncomingLink {
     static var packet: [String: Any]?
     static func accept(_ url: URL?) {
-        guard let url, url.scheme == "vibook", url.host == "import",
+        guard let url, url.scheme == "hbook-ai", url.host == "import",
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let encoded = components.queryItems?.first(where: { $0.name == "data" })?.value else { return }
         let normalized = encoded.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
@@ -37,7 +37,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .portrait }
 
-    private let groupID = "group.com.hiepqtv.vibook"
+    private let groupID = "group.com.hiepqtv.hbookai"
     // Reader HTML, JavaScript, CSS and images are packaged in Vibook.app.
     // No GitHub Pages request is necessary to launch or read saved chapters.
     private var localReaderFile: URL? {
@@ -402,7 +402,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
 
     private func showFatalReaderError(_ message: String) {
-        let alert = UIAlertController(title: "Hbook", message: message, preferredStyle: .alert)
+        let alert = UIAlertController(title: "Hbook_AI", message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Đóng", style: .default))
         present(alert, animated: true)
     }
@@ -661,7 +661,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var geminiActiveTasks: [String: URLSessionDataTask] = [:]
     private var geminiStreamTasks: [String: Task<Void, Never>] = [:]
     private var geminiActiveIDs = Set<String>()
-    private let geminiService = "com.hiepqtv.vibook.gemini-api"
+    private let geminiService = "com.hiepqtv.hbookai.gemini-api"
     private let geminiPoolAccount = "personal-keys-v2"
     private let geminiSelectedPreference = "hbook.gemini.selected"
     private let geminiQuotaPreference = "hbook.gemini.quotaUntil"
@@ -2065,7 +2065,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             completionHandler()
             return
         }
-        let alert = UIAlertController(title: "Hbook", message: message, preferredStyle: .alert)
+        let alert = UIAlertController(title: "Hbook_AI", message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Đóng", style: .default) { _ in
             completionHandler()
         })
@@ -2080,7 +2080,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             completionHandler(false)
             return
         }
-        let dialog = UIAlertController(title: "Hbook", message: message,
+        let dialog = UIAlertController(title: "Hbook_AI", message: message,
                                        preferredStyle: .alert)
         dialog.addAction(UIAlertAction(title: "Hủy", style: .cancel) { _ in
             completionHandler(false)

@@ -104,7 +104,7 @@
       for(let i=0;i<bytes.length;i+=8192)
         binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
       const encoded=btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-      return 'truyenreader://import?data='+encoded;
+      return 'hbook-ai://import?data='+encoded;
     }catch{return null}
   }
   async function prepareChapter(original,fingerprint){
@@ -131,7 +131,7 @@
       try { await api.runtime.sendMessage({type:'KEEP_LATEST_TAB',url:original.url}); }
       catch(e) { console.warn('Safari tab cleanup unavailable',e); }
       const direct=nativeChapterLink(prepared);
-      action.href=direct||(nativeOK?'truyenreader://open':READER);
+      action.href=direct||(nativeOK?'hbook-ai://open':READER);
       showPopup();
     }catch(e){
       if(generation===prepareGeneration){readyPacket=null;label('Không thể chuẩn bị chương: '+e.message);showErrorPopup()}

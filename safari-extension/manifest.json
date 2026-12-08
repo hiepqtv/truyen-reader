@@ -1,15 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "Hbook",
+  "name": "Hbook_AI",
   "version": "0.6.0",
-  "description": "Hbook: trình đọc truyện độc lập với GitHub Pages",
+  "description": "Hbook_AI: trình đọc truyện độc lập với GitHub Pages",
   "permissions": [
     "storage"
   ],
   "host_permissions": [],
   "content_scripts": [],
   "action": {
-    "default_title": "Hbook"
+    "default_title": "Hbook_AI"
   },
   "icons": {},
   "background": {

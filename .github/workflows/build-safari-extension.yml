@@ -1,4 +1,4 @@
-name: Build Hbook standalone IPA
+name: Build Hbook_AI standalone IPA
 
 on:
   workflow_dispatch:
@@ -89,8 +89,8 @@ jobs:
           echo "Using $EXT_TOOL"
           xcrun "$EXT_TOOL" safari-extension \
             --ios-only \
-            --app-name Hbook \
-            --bundle-identifier com.hiepqtv.vibook \
+            --app-name Hbook_AI \
+            --bundle-identifier com.hiepqtv.HbookAI \
             --swift \
             --copy-resources \
             --project-location "$PWD/build/generated" \
@@ -180,8 +180,8 @@ jobs:
             echo "::error::Reader still uses remote GitHub Pages"
             exit 1
           fi
-          /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Hbook' "$APP/Info.plist" || /usr/libexec/PlistBuddy -c 'Add :CFBundleDisplayName string Hbook' "$APP/Info.plist"
-          /usr/libexec/PlistBuddy -c 'Set :CFBundleName Hbook' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Hbook_AI' "$APP/Info.plist" || /usr/libexec/PlistBuddy -c 'Add :CFBundleDisplayName string Hbook_AI' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Set :CFBundleName Hbook_AI' "$APP/Info.plist"
           test "$(find "$APP/VibookWeb" -maxdepth 1 -type f | wc -l | xargs)" -ge 6
       - name: Package unsigned IPA for ESign
         run: |
@@ -194,9 +194,9 @@ jobs:
           # Register native deep link after the unsigned build, before ESign.
           /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes array' "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0 dict' "$APP/Info.plist"
-          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLName string com.hiepqtv.vibook' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLName string com.hiepqtv.HbookAI' "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes array' "$APP/Info.plist"
-          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string vibook' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string hbook-ai' "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" "$APP/Info.plist"
           find "$APP/PlugIns" -name Info.plist -maxdepth 2 -print0 | while IFS= read -r -d '' plist; do /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" "$plist"; done
           # Lock the containing app (not the Safari extension) to portrait.
@@ -214,9 +214,9 @@ jobs:
           PY
           cp -R "$APP" build/ipa/Payload/
           cd build/ipa
-          zip -q -r -y "Hbook-Build${GITHUB_RUN_NUMBER}.ipa" Payload
+          zip -q -r -y "Hbook_AI-Build${GITHUB_RUN_NUMBER}.ipa" Payload
           # Verify the portrait-only configuration in the IPA itself before release.
-          python3 - "Hbook-Build${GITHUB_RUN_NUMBER}.ipa" <<'PY'
+          python3 - "Hbook_AI-Build${GITHUB_RUN_NUMBER}.ipa" <<'PY'
           import plistlib, re, sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as archive:
               paths = [name for name in archive.namelist()
@@ -224,14 +224,35 @@ jobs:
               if len(paths) != 1:
                   raise SystemExit("Cannot identify the containing app Info.plist")
               info = plistlib.loads(archive.read(paths[0]))
+              app_root = paths[0][:-len("Info.plist")]
+              if info.get("CFBundleIdentifier") != "com.hiepqtv.HbookAI" or info.get("CFBundleDisplayName") != "Hbook_AI":
+                  raise SystemExit("Hbook_AI app identity missing; refusing an IPA that could replace Hbook")
+              schemes = [scheme for entry in info.get("CFBundleURLTypes", []) for scheme in entry.get("CFBundleURLSchemes", [])]
+              if schemes != ["hbook-ai"]:
+                  raise SystemExit("Hbook_AI must use its own URL scheme")
+              extensions = [name for name in archive.namelist()
+                            if re.fullmatch(re.escape(app_root) + r"PlugIns/[^/]+\.appex/Info\.plist", name)]
+              if len(extensions) != 1:
+                  raise SystemExit("Expected one independent Safari extension")
+              extension_info = plistlib.loads(archive.read(extensions[0]))
+              if extension_info.get("CFBundleIdentifier") != "com.hiepqtv.HbookAI.Extension":
+                  raise SystemExit("Hbook_AI extension identity missing")
+              native = archive.read(app_root + info["CFBundleExecutable"])
+              extension_root = extensions[0][:-len("Info.plist")]
+              extension_native = archive.read(extension_root + extension_info["CFBundleExecutable"])
+              for executable in [native, extension_native]:
+                  if b"group.com.hiepqtv.hbookai" not in executable or b"group.com.hiepqtv.vibook" in executable:
+                      raise SystemExit("Hbook_AI must use its own App Group")
+              if b"com.hiepqtv.hbookai.gemini-api" not in native or b"com.hiepqtv.vibook.gemini-api" in native:
+                  raise SystemExit("Hbook_AI must use its own Keychain service")
               for key in ("UISupportedInterfaceOrientations",
                           "UISupportedInterfaceOrientations~iphone",
                           "UISupportedInterfaceOrientations~ipad"):
                   if info.get(key) != ["UIInterfaceOrientationPortrait"]:
                       raise SystemExit("Portrait lock missing: " + key)
-              print("Verified portrait-only containing app in IPA")
+              print("Verified Hbook_AI identity, independent storage/Keychain routing, extension and portrait configuration")
           PY
-          unzip -l "Hbook-Build${GITHUB_RUN_NUMBER}.ipa" | grep '\.appex/'
+          unzip -l "Hbook_AI-Build${GITHUB_RUN_NUMBER}.ipa" | grep '\.appex/'
       # GitHub Releases assets are not Actions artifacts and do not consume
       # the Actions artifact-storage quota. The repository remains private.
       - name: Publish private Hbook IPA release
@@ -239,11 +260,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test -s "build/ipa/Hbook-Build${GITHUB_RUN_NUMBER}.ipa"
+          test -s "build/ipa/Hbook_AI-Build${GITHUB_RUN_NUMBER}.ipa"
           TAG="hbook-build-${GITHUB_RUN_NUMBER}-attempt-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$TAG" "build/ipa/Hbook-Build${GITHUB_RUN_NUMBER}.ipa" \
+          gh release create "$TAG" "build/ipa/Hbook_AI-Build${GITHUB_RUN_NUMBER}.ipa" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "Hbook build ${GITHUB_RUN_NUMBER} (unsigned IPA)" \
-            --notes "Unsigned Hbook IPA for ESign. Branch: ${GITHUB_REF_NAME}. Commit: ${GITHUB_SHA}. Keep the app bundle ID when signing to preserve data." \
+            --title "Hbook_AI build ${GITHUB_RUN_NUMBER} (unsigned IPA)" \
+            --notes "Unsigned independent Hbook_AI IPA for ESign. Branch: ${GITHUB_REF_NAME}. Commit: ${GITHUB_SHA}. Keep com.hiepqtv.HbookAI when signing to install alongside Hbook. This app has separate library, settings and API credentials." \
             --prerelease

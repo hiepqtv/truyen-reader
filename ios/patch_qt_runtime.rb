@@ -5,6 +5,12 @@ repo = Pathname.new(__dir__).parent
 project_path = Dir.glob(root.join('**/*.xcodeproj').to_s).first or abort 'Missing Xcode project'
 project = Xcodeproj::Project.open(project_path)
 target = project.targets.find { |t| t.product_type == 'com.apple.product-type.application' } or abort 'Missing containing app'
+extension = project.targets.find { |t| t.product_type == 'com.apple.product-type.app-extension' } or abort 'Missing Safari extension'
+{target => 'com.hiepqtv.HbookAI', extension => 'com.hiepqtv.HbookAI.Extension'}.each do |app_target, identifier|
+  app_target.build_configurations.each do |config|
+    config.build_settings['PRODUCT_BUNDLE_IDENTIFIER'] = identifier
+  end
+end
 group = project.main_group.new_group('Hbook QT AI')
 %w[HbookQTNative.mm HbookQTService.swift].each do |name|
   ref = group.new_file(repo.join('ios/qt', name).to_s)

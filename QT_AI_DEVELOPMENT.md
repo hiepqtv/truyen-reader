@@ -1,5 +1,19 @@
 # Hbook QT AI → Gemini: development branch
 
+## Independent Hbook_AI app
+
+This branch now packages **Hbook_AI**, installed alongside the original Hbook.
+The app bundle ID is `com.hiepqtv.HbookAI`, the Safari extension ID is
+`com.hiepqtv.HbookAI.Extension`, the App Group is `group.com.hiepqtv.hbookai`,
+the Gemini Keychain service is `com.hiepqtv.hbookai.gemini-api`, and inbound links
+use `hbook-ai://`. The app starts with its own library, preferences and credentials;
+it does not migrate or share the original Hbook data automatically. Import books,
+prompts and glossary files into this app separately when needed.
+
+CI checks the packaged IPA's actual identifiers, scheme and native namespaces
+before publishing `Hbook_AI-BuildN.ipa`. Keep this new bundle ID when signing.
+The original `experiment/hbook-fanqie-public` worktree remains unchanged.
+
 ## Branch and return point
 
 - Development: `experiment/hbook-qt-ai-gemini`, worktree `/workspace/hbook-qt-ai`.
@@ -12,7 +26,7 @@
 
 `qt/qt-terms.js` is an independent, side-effect-free foundation for confirmed names and story terms. It parses the same first-definition-wins TXT convention as the reader, reports bad/duplicate lines, indexes overlapping terms, prioritizes story definitions over common names, retains source offsets and creates/validates independent protected slots for every occurrence. It rejects lost/duplicated/modified slots; it does not replace pronouns globally.
 
-The optional QT draft path is now connected to the reader and disabled by default. It adds a local MNN CPU runtime and a separate data installer. Existing prompts, user dictionary files, saved chapters, reading position, fonts, bundle ID, credentials and provider cooldowns retain their existing behavior. Model weights and shared dictionaries are downloaded directly from the public Vbook source after the user selects Download; pinned SHA256 digests are checked before an atomic installation. The ZIPFoundation package and MNN runtime are pinned dependencies with their own licenses.
+The optional QT draft path is now connected to the reader and disabled by default. It adds a local MNN CPU runtime and a separate data installer. Reader formats, prompt/glossary handling, font controls and provider cooldown behavior are retained. Hbook_AI has an independent app identity and storage; it starts with its own library, preferences and credentials. Model weights and shared dictionaries are downloaded directly from the public Vbook source after the user selects Download; pinned SHA256 digests are checked before an atomic installation. The ZIPFoundation package and MNN runtime are pinned dependencies with their own licenses.
 
 Validation: `node --test tests/hbook-qt-terms.test.cjs` and the existing reader suites. In restricted local environments use `node --test --test-isolation=none tests/*.test.cjs safari-extension/pronouns.test.cjs`.
 

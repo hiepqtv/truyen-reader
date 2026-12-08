@@ -419,7 +419,7 @@ test('Streaming, Keychain, quota stop, reader cancellation and one-chapter prefe
   assert.match(native,/"thinkingLevel": "MINIMAL"/);assert.match(native,/"thinkingLevel": "LOW"/);
   assert.match(src,/function aiSchedulePrefetch/);assert.match(src,/originalChapter\(book,index\+1\)/);assert.match(src,/aiJob\.prefetch=false/);
   assert.match(src,/action:'translate'/);assert.match(src,/action:'cancel'/);assert.match(src,/epubAIWork/);
-  assert.match(html,/id="epubAIPrefetch"/);assert.match(workflow,/Hbook-Build\$\{GITHUB_RUN_NUMBER\}\.ipa/);
+  assert.match(html,/id="epubAIPrefetch"/);assert.match(workflow,/Hbook_AI-Build\$\{GITHUB_RUN_NUMBER\}\.ipa/);
   assert.match(workflow,/__HBOOK_BUILD__/);
 });
 
@@ -849,7 +849,7 @@ test('Compact translation labels preserve persisted values, controls and useful 
   const a=html.indexOf('<section id="epubAIScreen"'),b=html.indexOf('<div id="epubAIReaderStatus"',a),ui=html.slice(a,b);
   assert.match(ui,/<option value="stream">Streaming<\/option><option value="full">Non-streaming<\/option>/);
   assert.match(ui,/<option value="fast">Nhanh<\/option><option value="quality">Chất lượng<\/option>/);
-  assert.match(ui,/Hbook Build __HBOOK_BUILD__/);
+  assert.match(ui,/Hbook_AI Build __HBOOK_BUILD__/);
   assert.doesNotMatch(ui,/hiện ký tự đang nhận|mặc định model|Áp dụng cho mọi truyện|Các truyện khác có thiết lập riêng|Bản dịch được lưu để đọc offline/);
   for(const id of ['epubAIModel','epubAITranslationSpeed','epubAITransport','epubAIAuto','epubAIPrefetch','epubAIRun','epubAICancel','epubAIKeyList','epubAIKeyInfo','epubAITest','epubAIProbe','epubAIStatus','epubAIMetrics','epubAIConfigBook','epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary']){
     assert.ok(ui.includes('id="'+id+'"'),id+' retained');
