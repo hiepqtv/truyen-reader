@@ -166,6 +166,7 @@ jobs:
           fi
           if test -s build/qt-runtime/MNN-LICENSE.txt; then
             cp build/qt-runtime/MNN-LICENSE.txt "$APP/VibookWeb/"
+            cp ios/qt/ZIPFoundation-LICENSE.txt "$APP/VibookWeb/"
           fi
           HBOOK_HTML="$APP/VibookWeb/index.html" python3 -c 'import os, pathlib; p=pathlib.Path(os.environ["HBOOK_HTML"]); p.write_text(p.read_text().replace("__HBOOK_BUILD__", os.environ["GITHUB_RUN_NUMBER"]))'
           cp build/epub-deps/node_modules/jszip/dist/jszip.min.js "$APP/VibookWeb/"
