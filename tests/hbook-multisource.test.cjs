@@ -301,3 +301,46 @@ test('User replacement dictionary applies to saved Gemini chapters from EPUB and
   assert.match(app,/function renderContent\(\).*const display=readerBodyForDisplay\(b\)/);
   assert.match(app,/setTimeout\(\(\)=>\{if\(!\$\('reader'\)\.classList\.contains\('hidden'\)\)\{paginate\(\);setPage\(Math\.round\(fraction\*\(pages-1\)\)\)/);
 });
+
+test('Saved translations join comma-broken dialogue on display without changing words, cache or reading progress',()=>{
+  const a=app.indexOf('function readerParagraphsForDisplay('),b=app.indexOf('function paginate(){',a);
+  const h=vm.runInNewContext(app.slice(a,b)+'\n({readerParagraphsForDisplay})');
+  const source=[
+    'Sau khi chắc chắn Tần Tranh đã nắm rõ, Chu Minh khôi phục lại chiến trường về nguyên trạng của nền tảng thử nghiệm, dặn dò:',
+    '“Khi sử dụng nền tảng này cậu phải chú ý, nếu là thông số dữ liệu được nhập từ thực tế thì dùng xong phải xóa đi ngay,',
+    'nếu cứ lưu trữ mãi trong nền tảng thử nghiệm của cậu, đoạn dữ liệu này có nguy cơ bị rò rỉ đấy,',
+    'những kẻ muốn bất lợi cho cậu sẽ dựa vào thông số cậu từng sử dụng để định vị vị trí ngoài đời thực của thông số đó.”',
+    'Tần Tranh giật mình thon thót, hắn vừa định nhập thông số của mình.'
+  ];
+  const body=source.join('\n\n');
+  for(const sourceType of [undefined,'fanqie','ixdzs','webcn']){
+    const book={type:'epub',source:sourceType,epubIndex:120,body,position:8,readPageCount:20,epubEdits:{120:{translated:true,body}}};
+    const before=JSON.stringify(book);
+    const paragraphs=h.readerParagraphsForDisplay(book,body);
+    assert.equal(paragraphs.length,3);assert.equal(paragraphs[0],source[0]);assert.equal(paragraphs[2],source[4]);
+    assert.equal(paragraphs[1],source.slice(1,4).join(' '));
+    assert.equal(paragraphs.join('').replace(/\s/gu,''),body.replace(/\s/gu,''));
+    assert.equal(JSON.stringify(book),before);
+  }
+});
+
+test('Dialogue layout preserves real boundaries, speaker changes, lists, source text and standalone narrative',()=>{
+  const a=app.indexOf('function readerParagraphsForDisplay('),b=app.indexOf('function paginate(){',a);
+  const {readerParagraphsForDisplay:paragraphs}=vm.runInNewContext(app.slice(a,b)+'\n({readerParagraphsForDisplay})');
+  const book={type:'epub',epubIndex:0,epubEdits:{0:{translated:true}}};
+  for(const [open,close] of [['“','”'],['"','"'],['「','」'],['『','』']]){
+    assert.deepEqual(Array.from(paragraphs(book,open+'Đi thôi,\n\nnhanh lên.'+close)),[open+'Đi thôi, nhanh lên.'+close]);
+  }
+  for(const body of [
+    '“Đi thôi,\n\n“Tôi chưa muốn đi.”',
+    '“Tôi đã bảo,\n\n— đợi một lát.”',
+    '“Các mục gồm,\n\n1. Mục thứ nhất.”',
+    '“Các mục gồm,\n\n• mục thứ nhất.”',
+    '“Đi thôi.\n\nnhanh lên.”',
+    '“Lời trước đã xong.”\n\nlời kể tiếp theo,\n\nmột đoạn kể khác.',
+    'lời kể chưa kết thúc,\n\nnhưng vẫn là hai đoạn do tác giả chia.'
+  ])assert.equal(paragraphs(book,body).length,body.split('\n\n').length,body);
+  const body='“Đi thôi,\n\nnhanh lên.”';
+  for(const other of [{...book,aiReadOriginal:true},{type:'epub',epubIndex:0,epubEdits:{0:{translated:false}}},{body}])assert.equal(paragraphs(other,body).length,2);
+  assert.equal(paragraphs(book,'“Đi thôi,\nnhanh lên.”').length,1);
+});

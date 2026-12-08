@@ -630,7 +630,27 @@ function readerBodyForDisplay(b){
   // source and translated chapter cache must remain untouched.
   return isTranslated?replaceForDisplay(body,false):replaceForDisplay(stripWebsiteFooter(body));
 }
-function renderContent(){const b=active();if(!b)return;const host=$('readerText');host.replaceChildren();const display=readerBodyForDisplay(b);let chunks=display.split(/\n\s*\n/).filter(Boolean);if(chunks.length===1)chunks=display.split('\n').filter(Boolean);for(const t of chunks){const p=document.createElement('p');p.textContent=t.replace(/\n/g,' ');host.append(p)}}
+function readerParagraphsForDisplay(b,display){
+  let chunks=display.split(/\n\s*\n/).filter(Boolean);
+  if(chunks.length===1)chunks=display.split('\n').filter(Boolean);
+  chunks=chunks.map(t=>t.replace(/\n/g,' '));
+  if(b.type!=='epub'||b.aiReadOriginal||!b.epubEdits?.[b.epubIndex]?.translated)return chunks;
+  const out=[],quotes=[],pairs={'“':'”','「':'」','『':'』'};
+  for(const text of chunks){
+    const previous=out[out.length-1]||'';
+    // Join only a lowercase continuation inside an unfinished quotation.
+    // Keep speaker changes, lists, narrative paragraphs and completed sentences.
+    if(quotes.length&&/[,，]\s*$/u.test(previous)&&/^\s*\p{Ll}/u.test(text))out[out.length-1]=previous.trimEnd()+' '+text.trimStart();
+    else out.push(text);
+    for(const ch of text){
+      if(pairs[ch])quotes.push(pairs[ch]);
+      else if(ch==='"'){if(quotes[quotes.length-1]==='"')quotes.pop();else quotes.push('"');}
+      else if(ch===quotes[quotes.length-1])quotes.pop();
+    }
+  }
+  return out;
+}
+function renderContent(){const b=active();if(!b)return;const host=$('readerText');host.replaceChildren();const display=readerBodyForDisplay(b);for(const t of readerParagraphsForDisplay(b,display)){const p=document.createElement('p');p.textContent=t;host.append(p)}}
 function paginate(){if($('reader').classList.contains('hidden'))return;syncReaderViewport();renderContent();const area=$('readArea'),host=$('readerText');const areaW=area.getBoundingClientRect().width;const inset=areaW<=360?20:25;const innerW=Math.max(1,areaW-inset*2);const stride=innerW+inset*2;host.style.columnWidth=innerW+'px';host.style.columnGap=(inset*2)+'px';host.scrollLeft=0; // Nội dung nhiều cột được cuộn ngang theo từng trang.
 // scrollWidth is computed for all horizontally flowed columns in the fixed-height container.
 const fullWidth=host.scrollWidth;pages=Math.max(1,Math.ceil((fullWidth+1)/stride));setPage(Math.min(page,pages-1),false)}
