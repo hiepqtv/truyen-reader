@@ -184,7 +184,7 @@ test('Editor validation rejects changed numbers and repairs only the missing or 
   const checked=f.aiInspectTranslation(output,x.job.parts[0],'STOP');
   assert.deepEqual(Array.from(checked.accepted,e=>e.id),[0,2]);assert.equal(checked.invalid[0].id,1);assert.match(checked.invalid[0].reason,/số liệu/);
   x.job.repair=f.aiPlanRepair(x.job.parts[0],checked);const out=f.aiPromptFor(x.job,0);
-  assert.doesNotMatch(out.system+out.prompt,/\p{Script=Han}/u);assert.match(out.prompt,/100 điểm/);
+  assert.doesNotMatch(out.system+out.prompt,/\p{Script=Han}/u);assert.match(out.prompt,/\[\[HBN1_0\|100\]\] điểm/);
   const fixed=f.aiInspectTranslation(JSON.stringify({translations:[{id:1,text:x.job.qtDrafts[1]}]}),x.job.repair.group,'STOP',true);
   const merged=f.aiMergeRepair(x.job.parts[0],x.job.repair.accepted,fixed.accepted);
   assert.equal(merged.length,3);assert.match(merged[1].text,/100 điểm/);
@@ -196,6 +196,63 @@ test('Editor protection binds each code to its original ID even when QT reorders
   const out=f.aiPromptFor(job,0);assert.match(out.prompt,/\[\[HBC1_1\|LY2-01\]\]/);assert.match(out.prompt,/\[\[HBC1_0\|QJ3-01\]\]/);
   const edited='[P0000] Chương 4: Thử nghiệm\n[P0001] [[HBC1_1|LY2-01]] khởi động trước [[HBC1_0|QJ3-01]].';
   const decoded=f.aiDecodeTranslation(edited,parts[0],'STOP');assert.equal(decoded[1].text,'LY2-01 khởi động trước QJ3-01.');
+});
+
+test('Editor numeric markers round-trip exact decimals, signs, repeated counts and code digits without leaking markers',()=>{
+  const x=qtHarness();x.job.qtDrafts=Object.fromEntries(x.validReply().translations.map(e=>[e.id,e.text]));
+  x.job.qtDrafts[1]='LY2-01 nhận 3 vật tư, 3 viên đạn, +12.500 điểm, -0,5%, 20‰ và mã 0213.';
+  x.job.structuredRetry=true;
+  const out=f.aiPromptFor(x.job,0);
+  const payload=JSON.parse(out.prompt.split('BẢN NHÁP TIẾNG VIỆT CẦN BIÊN TẬP:\n')[1].split('\n\n')[0]);
+  const row=payload.translations[1];
+  assert.match(row.text,/\[\[HBC1_0\|LY2-01\]\]/);
+  assert.match(row.text,/\[\[HBN1_0\|3\]\]/);assert.match(row.text,/\[\[HBN1_1\|3\]\]/);
+  assert.match(row.text,/\[\[HBN1_2\|\+12\.500\]\]/);assert.match(row.text,/\[\[HBN1_3\|-0,5%\]\]/);
+  assert.match(row.text,/\[\[HBN1_4\|20‰\]\]/);assert.match(row.text,/\[\[HBN1_5\|0213\]\]/);
+  assert.doesNotMatch(row.text,/HBN[^\]]*HBC|HBC[^\]]*HBN/);
+  row.text=row.text.replace('nhận','được cấp');
+  const decoded=f.aiDecodeTranslation(JSON.stringify(payload),x.job.parts[0],'STOP',true);
+  assert.equal(decoded[1].text,x.job.qtDrafts[1].replace('nhận','được cấp'));
+  assert.doesNotMatch(JSON.stringify(decoded),/\[\[HB[CN]/);
+  assert.doesNotMatch(out.system+out.prompt,/\p{Script=Han}/u);
+});
+
+test('Damaged, duplicated or foreign numeric markers and actual number changes stay rejected',()=>{
+  const x=qtHarness();x.job.qtDrafts=Object.fromEntries(x.validReply().translations.map(e=>[e.id,e.text]));
+  x.job.qtDrafts[1]='Tần Tranh nhận 3 vật tư trên cơ giáp LY2-01.';
+  f.aiPromptFor(x.job,0);
+  const group={entries:[x.job.parts[0].entries[1]]};
+  const valid='Tần Tranh nhận [[HBN1_0|3]] vật tư trên cơ giáp LY2-01.';
+  for(const text of [valid.replace('|3','|4'),valid.replace('HBN1_0','HBN2_0'),valid+' [[HBN1_0|3]]',valid.replace(']]',']'),valid.replace('[[HBN1_0|3]]','ba'),valid.replace('[[HBN1_0|3]]','4')]){
+    const checked=f.aiInspectTranslation(JSON.stringify({translations:[{id:1,text}]}),group,'STOP',true);
+    assert.equal(checked.accepted.length,0,text);assert.match(checked.invalid[0].reason,/số liệu/);
+  }
+  assert.equal(f.aiInspectTranslation(JSON.stringify({translations:[{id:1,text:x.job.qtDrafts[1]}]}),group,'STOP',true).accepted.length,1);
+});
+
+test('One numeric failure among 97 paragraphs gets a second bounded repair without losing the other 96',()=>{
+  for(const recover of [true,false]){
+    const {h,job,context,receive,posts,book}=capacityHarness();
+    const entries=Array.from({length:97},(_,id)=>({id,text:id===0?'第1章 测试':'这是测试原文段落。',title:id===0}));
+    const group={entries,source:entries.map(e=>e.text).join('\n\n')};
+    Object.assign(job,{parts:[group],partNo:0,results:[null],repair:null,repairAttempts:0,index:0,qtDrafts:Object.fromEntries(entries.map(e=>[e.id,e.title?'Chương 1: Thử nghiệm':e.id===61?'Hắn nhận 3 vật tư.':'Đoạn văn hợp lệ.']))});
+    job.prefs.qtDraft=true;book.epubIndex=0;
+    Object.assign(context,{aiInspectTranslation:f.aiInspectTranslation,aiPlanRepair:f.aiPlanRepair,aiMergeRepair:f.aiMergeRepair,aiPromptFor:f.aiPromptFor});
+    let completed;
+    context.aiComplete=()=>{completed=f.aiAssemble(job.parts,job.results);h.set(null);};
+    h.aiSendPart();
+    const initial=entries.map(e=>'[P'+String(e.id).padStart(4,'0')+'] '+(e.id===61?'Hắn nhận ba vật tư.':job.qtDrafts[e.id])).join('\n');
+    receive({action:'translated',requestId:job.requestId,finishReason:'STOP',text:initial});
+    assert.equal(job.repair.accepted.length,96);assert.equal(job.repairAttempts,1);
+    const wrong=JSON.stringify({translations:[{id:61,text:'Hắn nhận ba vật tư.'}]});
+    receive({action:'translated',requestId:job.requestId,finishReason:'STOP',text:wrong});
+    assert.equal(h.job(),job);assert.equal(job.repairAttempts,2);assert.equal(book.epubAIWork.partial.accepted.length,96);
+    assert.equal(posts.length,3);assert.match(posts[2].prompt,/"id":61/);assert.doesNotMatch(posts[2].prompt,/"id":60|"id":62/);
+    receive({action:'translated',requestId:job.requestId,finishReason:'STOP',text:recover?JSON.stringify({translations:[{id:61,text:'Hắn nhận [[HBN61_0|3]] vật tư.'}]}):wrong});
+    assert.equal(h.job(),null);assert.equal(posts.length,3);
+    if(recover){assert.equal(completed.body.split('\n\n').length,96);assert.match(completed.body,/Hắn nhận 3 vật tư/);assert.doesNotMatch(completed.body,/HBN/);}
+    else{assert.equal(completed,undefined);assert.equal(book.epubAIWork.partial.accepted.length,96);assert.equal(book.epubEdits,undefined);}
+  }
 });
 
 test('Disabling QT explicitly retains direct Gemini translation with original source and its private glossary',()=>{
@@ -1297,7 +1354,7 @@ test('Checkpoint keeps valid paragraphs across failed repair, restart and manual
   assert.match(p.prompt,/\[\[HBC1_0\|LY2-01\]\]/);
   assert.match(src,/j\.repair=plan;j\.repairAttempts=1;aiPersistWork\(j\)/);
   assert.match(src,/if\(plan\)\{j\.repair=plan;aiPersistWork\(j\);\}/);
-  assert.match(src,/checked\.accepted\.length&&j\.repairAttempts<2/);
+  assert.match(src,/if\(plan&&j\.repairAttempts<2\)/);
   assert.match(src,/aiRestoreWork\(parts,sample\?null:book\.epubAIWork,data\.index,signature\)/);
   assert.match(src,/partial\};\s*window\.hbookAISaveBooks/);
 });
