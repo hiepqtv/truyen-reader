@@ -1019,9 +1019,22 @@ async function aiReceiveFile(id,input){
   }catch(e){if(aiImportStillCurrent(p))aiFieldFeedback(id,e.message,true);}
   finally{if(aiFilePending===p)aiFilePending=null;}
 }
+// Select only the requested field, synchronously within the user tap.
+// Do not replace text, read the clipboard, or trigger a settings save.
+function aiSelectAllText(id){
+  if(!Object.prototype.hasOwnProperty.call(aiTextFields,id))return false;
+  const el=aiEl(id);
+  if(!el||typeof el.value!=='string'||!el.value.length)return false;
+  el.focus({preventScroll:true});
+  el.select();
+  el.setSelectionRange(0,el.value.length);
+  return true;
+}
 function aiSetupTextActions(){
   for(const id of Object.keys(aiTextFields)){
     const clear=document.querySelector('[data-ai-clear="'+id+'"]'),paste=document.querySelector('[data-ai-paste="'+id+'"]');
+    const select=document.querySelector('[data-ai-select="'+id+'"]');
+    if(select)select.onclick=()=>aiSelectAllText(id);
     if(!clear||!paste)continue;
     clear.onclick=()=>{
       aiStopPaste();

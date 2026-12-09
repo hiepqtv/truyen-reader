@@ -367,6 +367,7 @@ test('Structured fallback validates IDs and content without END',()=>{
 test('All editable translation settings have clear and replace-paste controls',()=>{
   const ids=['epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary'];
   for(const id of ids){
+    assert.ok(html.includes('data-ai-select="'+id+'"'),id+' select all');
     assert.ok(html.includes('data-ai-clear="'+id+'"'),id+' clear');
     assert.ok(html.includes('data-ai-paste="'+id+'"'),id+' paste');
     assert.ok(html.includes('data-ai-import="'+id+'"'),id+' import TXT');
@@ -1385,4 +1386,38 @@ test('Reader banner displays only translation errors; progress and successful sa
   assert.match(src,/aiStatus\(message\);/);
   assert.match(src,/Dịch trước đã lưu':'Đã lưu bản dịch/);
   assert.match(src,/aiBanner\(message,'error'\)/);
+});
+
+
+test('Select all targets each editable field without changing or saving its text',()=>{
+  const ids=['epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary'];
+  const fields=Object.fromEntries(ids.map((id,i)=>[id,{
+    value:('Đoạn '+i+'：中文 🌙\n').repeat(i===3?20000:4),
+    selectionStart:0,selectionEnd:0,focusCalls:0,selectCalls:0,
+    focus(){this.focusCalls++;},
+    select(){this.selectCalls++;},
+    setSelectionRange(start,end){this.selectionStart=start;this.selectionEnd=end;}
+  }]));
+  const buttons=Object.fromEntries(ids.flatMap(id=>['select','clear','paste','import'].map(action=>['[data-ai-'+action+'="'+id+'"]',{}])));
+  const a=src.indexOf('const aiTextFields='),b=src.indexOf('function aiValidateReplacement(',a);
+  const c=src.indexOf('function aiSelectAllText('),d=src.indexOf('// Shared prompts are persisted',c);
+  const before=ids.map(id=>fields[id].value);
+  const ctx={aiEl:id=>fields[id],aiImportFileId:id=>id+'File',document:{querySelector:q=>buttons[q]},aiConfigChanged:()=>assert.fail('Selection must not save settings'),aiPost:()=>assert.fail('Selection must not read the clipboard')};
+  const h=vm.runInNewContext(src.slice(a,b)+src.slice(c,d)+'\n({aiSelectAllText,aiSetupTextActions})',ctx);
+  h.aiSetupTextActions();
+  for(const [i,id] of ids.entries()){
+    const el=fields[id];
+    buttons['[data-ai-select="'+id+'"]'].onclick();
+    assert.equal(el.selectionStart,0);
+    assert.equal(el.selectionEnd,before[i].length);
+    assert.equal(el.focusCalls,1);
+    assert.equal(el.selectCalls,1);
+    assert.equal(el.value,before[i]);
+    for(const next of ids.slice(i+1))assert.equal(fields[next].focusCalls,0);
+  }
+  assert.equal(h.aiSelectAllText('epubAIKey'),false);
+  assert.equal(h.aiSelectAllText('__proto__'),false);
+  fields[ids[0]].value='';
+  assert.equal(h.aiSelectAllText(ids[0]),false);
+  assert.equal(fields[ids[0]].focusCalls,1);
 });
