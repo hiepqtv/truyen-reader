@@ -1,5 +1,8 @@
 # Hbook QT AI → Gemini: development branch
 
+The active direction now uses [QT dictionary references with direct Gemini translation](QT_REFERENCE_DEVELOPMENT.md).
+The draft pipeline documented below is retained as historical context and for Build 302 rollback; it is no longer the normal reader path.
+
 ## Independent Hbook_AI app
 
 This branch now packages **Hbook_AI**, installed alongside the original Hbook.

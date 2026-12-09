@@ -45,6 +45,7 @@ inline std::vector<std::pair<std::string,std::string>> flatDictionary(const std:
     std::vector<std::pair<std::string,std::string>> out;for(size_t i=0;i<count;i++){auto key=rows[count+i];if(key.rfind("\xef\xbb\xbf",0)==0)key.erase(0,3);out.push_back({key,rows[i]});}return out;
 }
 struct Term {std::string source,target;};
+struct ReferenceTerm {std::string source,target,kind;int occurrences;};
 struct Segment {std::string source,target;int type;};
 struct QTResult {std::string text;std::vector<Segment> segments;};
 class Dictionary {
@@ -71,6 +72,53 @@ public:
         }
     }
     size_t vpCount()const{return vp.count();}size_t nameCount()const{return names.count();}size_t ruleCount()const{return rules.size();}
+    // Suggestions only: never substitute source text or promote these to story
+    // definitions. Exclude ordinary VP words/pronouns and private-term spans.
+    std::vector<ReferenceTerm> references(const std::string &source,const std::vector<Term> &story)const{
+        std::map<std::string,ReferenceTerm> candidates;
+        auto meanings=[](const std::string &raw){
+            std::string out;size_t start=0;int count=0;
+            while(start<raw.size()&&count<3){auto end=raw.find("¦",start);auto value=raw.substr(start,end==std::string::npos?end:end-start);
+                if(value.empty()||hasHan(value)||value.find('\n')!=std::string::npos||value.find('=')!=std::string::npos||value.size()>140)return std::string();
+                if(!out.empty())out+=" / ";out+=value;count++;if(end==std::string::npos)break;start=end+std::string("¦").size();}
+            return out.size()<=180?out:std::string();
+        };
+        const std::vector<std::string> technical={"序列","机甲","装甲","系统","技能","异能","诡异","奇物","执念","功法","境界","灵气","法术","战舰","飞船","武器","设备","通讯","通信"};
+        size_t at=0;
+        while(at<source.size()){
+            const Term *own=nullptr;for(auto &t:story)if(!t.source.empty()&&termBoundary(source,at,t.source)&&(!own||t.source.size()>own->source.size()))own=&t;
+            if(own){at+=own->source.size();continue;}
+            size_t next=at;auto cp=codepoint(source,next);if(!han(cp)){at=next;continue;}
+            std::string bestKey,bestValue,bestKind;size_t p=at;
+            for(int length=1;length<=12&&p<source.size();length++){
+                if(!han(codepoint(source,p)))break;
+                if(length<2)continue;
+                auto key=source.substr(at,p-at);
+                // Do not let a shared compound consume a private key inside it.
+                bool overlaps=false;for(auto &t:story)if(!t.source.empty()&&key.find(t.source)!=std::string::npos){overlaps=true;break;}
+                if(overlaps)continue;
+                bool pronoun=false;pronouns.lookup(key,&pronoun);if(pronoun)continue;
+                bool named=false;auto raw=names.lookup(key,&named);std::string kind="name";
+                if(!named){bool domain=false;for(auto &tag:technical)if(key.find(tag)!=std::string::npos){domain=true;break;}
+                    if(!domain)continue;bool found=false;raw=vp.lookup(key,&found);if(!found)continue;kind="term";}
+                if(named&&length>6)continue;
+                auto value=meanings(raw);if(value.empty())continue;
+                bestKey=key;bestValue=value;bestKind=kind;
+            }
+            if(!bestKey.empty()){
+                auto it=candidates.find(bestKey);if(it==candidates.end())candidates.emplace(bestKey,ReferenceTerm{bestKey,bestValue,bestKind,1});else it->second.occurrences++;
+                at+=bestKey.size();
+            }else at=next;
+        }
+        std::vector<ReferenceTerm> ranked;for(auto &item:candidates)ranked.push_back(item.second);
+        std::sort(ranked.begin(),ranked.end(),[](const auto &a,const auto &b){
+            if(a.kind!=b.kind)return a.kind=="name";
+            if(a.occurrences!=b.occurrences)return a.occurrences>b.occurrences;
+            if(a.source.size()!=b.source.size())return a.source.size()>b.source.size();return a.source<b.source;});
+        std::vector<ReferenceTerm> out;size_t bytes=0;
+        for(auto &item:ranked){size_t size=item.source.size()+item.target.size()+8;if(bytes+size>1800)continue;out.push_back(item);bytes+=size;if(out.size()>=30)break;}
+        return out;
+    }
     std::vector<Term> termsAt(const std::string &source,const std::vector<Term> &story,bool common)const{
         auto r=translate(source,story,common);std::vector<Term> out;std::set<std::string> seen;
         for(auto &s:r.segments)if(s.type==2&&seen.insert(s.source).second)out.push_back({s.source,s.target});return out;

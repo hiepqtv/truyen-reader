@@ -619,7 +619,7 @@ function receiveSave(id,ok){const p=saved.get(id);if(!p)return;saved.delete(id);
 function remove(book){if(aiJob?.book.id===book.id)aiCancel(false);if(isOnlineBook(book)){if(fanqiePanel?.book.id===book.id)fanqieClose();return;}missingCovers.delete(book.id);coverJobs.delete(book.id);zips.delete(book.id);bridge()?.postMessage({action:'delete',id:book.id});}
 
 const aiEl=id=>document.getElementById(id);
-const aiPrefs=()=>window.hbookAIGetPrefs?.()||{};
+const aiPrefs=()=>aiDirectPrefs(window.hbookAIGetPrefs?.()||{});
 const aiActive=()=>window.hbookAIGetActive?.();
 const aiVisible=()=>window.hbookAIReaderVisible?.()!==false;
 const aiStatus=s=>{const el=aiEl('epubAIStatus');if(el)el.textContent=s;};
@@ -628,6 +628,30 @@ const aiDefaultModel='gemini-3.6-flash';
 function aiIsChinese(value){
   const s=String(value||'');const han=(s.match(/\p{Script=Han}/gu)||[]).length;
   return han>=5&&han/Math.max(1,s.replace(/\s/gu,'').length)>0.22;
+}
+// Keep old editor prompts/settings intact for Build 302 rollback. Users coming
+// from editing get a separate direct-translation profile, including its form.
+function aiDirectPrefs(raw){
+  const separate=raw.qtDirectSystem!==undefined||raw.qtDirectStyle!==undefined||raw.qtDraft===true||/Bạn là biên tập viên văn học tiếng Việt|Chỉ biên tập bản nháp tiếng Việt/u.test(raw.translationSystem||'');
+  return {...raw,qtDraft:false,qtReference:raw.qtReference!==false,qtDirectProfile:separate,
+    ...(separate?{translationSystem:raw.qtDirectSystem??aiReferenceDefaultSystem(),translationStyle:raw.qtDirectStyle??raw.translationStyle??''}:{})};
+}
+function aiReferenceDefaultSystem(){
+  return 'Bạn là dịch giả kiêm biên tập viên tiểu thuyết. Dịch đầy đủ từ {source_language} sang {target_language}, viết thành văn xuôi tự nhiên, rõ nghĩa như tiểu thuyết đã xuất bản tại Việt Nam.\n\nHiểu nghĩa cả đoạn trước khi viết; xác định đúng ai nói, ai làm gì, với ai, ở đâu và lúc nào. Giữ đầy đủ tình tiết, đối tượng, quan hệ, điểm nhìn, phủ định, điều kiện, mức độ, trình tự và số liệu. Không thêm, bỏ, tóm tắt hoặc suy diễn.\n\nDịch theo ý và cấu trúc tiếng Việt, không bám từng chữ hay thứ tự câu tiếng Trung. Được đổi trật tự, tách hoặc nối câu trong cùng mã đoạn, lược từ đệm và diễn đạt trùng. Sửa câu còn mang văn convert, bị động vụng và danh từ hóa gượng. Không thêm hình ảnh, cảm xúc hoặc kịch tính.\n\nƯu tiên từ điển riêng đúng ngữ cảnh, cụm đầy đủ trước tên rút gọn. Không đổi tên người thành danh từ thông thường, không biến nhãn định danh thành tên người hoặc gộp tên gần âm. Tên gốc Hán dùng âm Hán Việt; tên nước ngoài giữ dạng Latin đã xác lập. Giữ mã hiệu, số liệu, ký hiệu và đơn vị.\n\nPhân biệt lời kể, độc thoại và hội thoại. Theo yêu cầu riêng về nam chính; các nhân vật khác xưng hô đúng quan hệ, giới tính, tuổi tác và điểm nhìn. Không áp đại từ lời kể lên lời thoại hoặc thay đại từ máy móc.\n\nGiữ đủ mã đoạn, thứ tự, số chương và mọi mốc bảo vệ Hbook. Chỉ biên tập trong cùng mã đoạn. Hội thoại dùng “…”; không biến lời kể thành lời nói. Không chèn ngắt đoạn giữa câu vì dấu phẩy.\n\n{source_prompt}\n\n{style_prompt}\n\n{custom_instruction}\n\nRà soát nhanh: đủ ý, đúng chủ thể, hành động, tên, xưng hô, chính tả, số liệu và định dạng. Chỉ xuất bản dịch hoàn chỉnh theo định dạng Hbook; không in nguyên tác, chú thích, giải thích hoặc nhiều phương án.';
+}
+function aiReferenceText(job,source){
+  if(job.prefs?.qtReference!==true)return '';
+  const own=aiBookTerms(job.book.aiDictionary),seen=new Set();let size=0;
+  const rows=[];
+  for(const item of job.qtReferenceTerms||[]){
+    if(!item||typeof item.source!=='string'||typeof item.target!=='string'||!['name','term'].includes(item.kind))continue;
+    const from=item.source.normalize('NFC'),to=item.target.normalize('NFC');
+    if(!/^[\p{Script=Han}]{2,12}$/u.test(from)||!to.trim()||to.length>180||/[\r\n=\[\]]|\p{Script=Han}/u.test(to)||!source.includes(from)||seen.has(from)||own.some(e=>e.from===from))continue;
+    const line=from+' = '+to;
+    if(size+line.length>1800)continue;
+    rows.push(line);seen.add(from);size+=line.length;if(rows.length>=30)break;
+  }
+  return rows.length?'\n\nGỢI Ý TỪ ĐIỂN QT CHUNG (có thể sai hoặc nhiều nghĩa; chỉ tham khảo, nguyên tác và từ điển riêng được ưu tiên; không ghép tên rời thành thực thể mới, không bắt chước văn convert):\n'+rows.join('\n'):'';
 }
 function aiBookTerms(value){
   const seen=new Set(),result=[];
@@ -864,7 +888,7 @@ function aiCompactInstructions(value){
   return out.join('\n\n');
 }
 function aiTranslationInstructions(book,source,prefs=aiPrefs(),structured=false){
-  const terms=aiGlossaryEnabled(book,prefs)?aiLocalBookTerms(book.aiDictionary,source):'';
+  const terms=prefs.qtReference===true||aiGlossaryEnabled(book,prefs)?aiLocalBookTerms(book.aiDictionary,source):'';
   const fields={
     source_language:'tiếng Trung (zh)',target_language:'tiếng Việt (vi)',
     style_prompt:String(prefs.translationStyle||'').slice(0,20000),
@@ -971,7 +995,7 @@ function aiPromptFor(job,partNo){
   const protectedEntries=group.entries.map(e=>({id:e.id,...aiProtectCodes(e)}));
   const source=structured?JSON.stringify(protectedEntries.map(e=>({id:e.id,text:e.text}))):protectedEntries.map(e=>aiMarker(e.id)+' '+e.text).join('\n\n');
   const codeRule=protectedEntries.some(e=>e.map.size)?'\nGiữ nguyên mỗi mốc [[HBC...|...]] đúng một lần tại vị trí tương ứng; không đổi, bỏ hoặc thêm mã hiệu từ từ điển.':'';
-  const system=aiTranslationInstructions(job.book,group.source,job.prefs,structured)+codeRule;
+  const system=aiTranslationInstructions(job.book,group.source,job.prefs,structured)+aiReferenceText(job,group.source)+codeRule;
   return {system,
     prompt:['Dịch đúng mốc; không xuất lại ngữ cảnh.',
       context?'CUỐI CHƯƠNG TRƯỚC (tham khảo):\n'+context:'',
@@ -1127,6 +1151,7 @@ function aiLoadSharedConfig(){
   if(aiEl('epubQTEnabled'))aiEl('epubQTEnabled').checked=prefs.qtDraft===true;
   if(aiEl('epubQTStyle'))aiEl('epubQTStyle').value=['hd','co','nt'].includes(prefs.qtStyle)?prefs.qtStyle:'hd';
   if(aiEl('epubQTCommonNames'))aiEl('epubQTCommonNames').checked=prefs.qtCommonNames===true;
+  if(aiEl('epubQTReference'))aiEl('epubQTReference').checked=prefs.qtReference!==false;
 }
 function aiConfigChanges(){
   const changes={shared:{},book:{}};
@@ -1137,6 +1162,7 @@ function aiConfigChanges(){
   if(aiEl('epubQTEnabled')){saved.qtDraft=prefs.qtDraft===true;form.qtDraft=aiEl('epubQTEnabled').checked;}
   if(aiEl('epubQTStyle')){saved.qtStyle=['hd','co','nt'].includes(prefs.qtStyle)?prefs.qtStyle:'hd';form.qtStyle=aiEl('epubQTStyle').value;}
   if(aiEl('epubQTCommonNames')){saved.qtCommonNames=prefs.qtCommonNames===true;form.qtCommonNames=aiEl('epubQTCommonNames').checked;}
+  if(aiEl('epubQTReference')){saved.qtReference=prefs.qtReference!==false;form.qtReference=aiEl('epubQTReference').checked;}
   for(const key of Object.keys(form)){if(form[key]!==saved[key])changes.shared[key]=form[key];}
   const book={aiPrompt:aiEl('epubAIBookPrompt').value.slice(0,30000),aiDictionary:aiEl('epubAIBookDictionary').value.slice(0,500000),aiGlossaryEnabled:aiEl('epubAIUseGlossary').checked};
   for(const [key,value] of Object.entries(book)){
@@ -1153,6 +1179,9 @@ function aiConfigChanged(){
 }
 function aiSaveSharedConfig(){
   const change=aiConfigChanges().shared;
+  if(aiPrefs().qtDirectProfile){
+    for(const [key,destination] of [['translationSystem','qtDirectSystem'],['translationStyle','qtDirectStyle']])if(Object.prototype.hasOwnProperty.call(change,key)){change[destination]=change[key];delete change[key];}
+  }
   if(Object.keys(change).length)window.hbookAISetPrefs?.(change);
 }
 function aiSaveBookConfig(){
@@ -1179,7 +1208,7 @@ function aiFlushConfig(){
   aiConfigChanged();
   if(!Object.keys(changes.shared).length&&!Object.keys(changes.book).length)return;
   const wasWaiting=!!aiJob?.capacityWaitingUntil;
-  const qtChanged=['qtDraft','qtStyle','qtCommonNames'].some(k=>Object.prototype.hasOwnProperty.call(changes.shared,k));
+  const qtChanged=['qtDraft','qtStyle','qtCommonNames','qtReference'].some(k=>Object.prototype.hasOwnProperty.call(changes.shared,k));
   if((changes.shared.model&&wasWaiting)||qtChanged||changes.shared.auto===false||(changes.shared.prefetch===false&&aiJob?.prefetch))aiCancel(false);
   if(changes.shared.model)aiPost({action:'keyStatus'});
   aiStatus(changes.shared.model&&wasWaiting?'Đã lưu model mới. Bấm Dịch lại chương để dùng model mới.':'Đã lưu cài đặt.');
@@ -1412,11 +1441,35 @@ function aiPrepareQT(j,group){
     j.qtPreparing=false;j.qtRequestId='';j.watchdogStarted=Date.now();aiSendPart();
   }).catch(error=>{if(aiJob!==j)return;j.qtPreparing=false;j.qtRequestId='';aiJobError(error.message);});
 }
+function aiPrepareQTReference(j,group){
+  if(j.qtPreparing)return;
+  const service=window.HbookQT;
+  const key=aiFingerprint(JSON.stringify([group.source,j.book.aiDictionary||'',service?.referenceVersion||'']));
+  j.qtReferenceCache ||= new Map();
+  if(j.qtReferenceCache.has(key)){j.qtReferenceTerms=j.qtReferenceCache.get(key);j.qtReferenceGroup=group.source;return false;}
+  const own=aiBookTerms(j.book.aiDictionary).filter(e=>group.source.includes(e.from));
+  if(!service?.lookup||own.length>2000){j.qtReferenceTerms=[];j.qtReferenceGroup=group.source;j.qtReferenceCache.set(key,[]);j.qtReferenceNotice='Không tra QT';return false;}
+  j.qtPreparing=true;j.stage='Tra từ điển QT trên máy';j.requestId='';j.requestStarted=0;aiProgress();
+  const request=service.lookup({text:group.source,terms:own.map(e=>({source:e.from}))});j.qtRequestId=request.id;
+  const finish=(terms,notice)=>{
+    if(aiJob!==j)return;
+    j.qtReferenceCache.set(key,terms);j.qtReferenceTerms=terms;j.qtReferenceGroup=group.source;j.qtReferenceNotice=notice;
+    j.qtPreparing=false;j.qtRequestId='';j.watchdogStarted=Date.now();aiSendPart();
+  };
+  request.promise.then(data=>{
+    if(data.version!==service.referenceVersion||!Array.isArray(data.terms)||data.terms.length>30)throw Error('Sai dữ liệu gợi ý QT.');
+    // aiReferenceText also validates each suggestion against this source and
+    // the private dictionary immediately before assembling every request.
+    finish(data.terms,'QT tham khảo '+data.terms.length+' mục');
+  }).catch(()=>finish([],'QT chưa sẵn sàng · dịch trực tiếp'));
+  return true;
+}
 function aiSendPart(){
   const j=aiJob;if(!j)return;
   while(j.partNo<j.parts.length&&j.results[j.partNo])j.partNo++;
   if(j.partNo>=j.parts.length){aiComplete();return;}
   const pendingGroup=j.repair?j.repair.group:j.parts[j.partNo];
+  if(j.prefs.qtReference===true&&!j.sample&&j.qtReferenceGroup!==pendingGroup.source&&aiPrepareQTReference(j,pendingGroup)!==false)return;
   if(j.prefs.qtDraft===true&&(!j.qtDrafts||pendingGroup.entries.some(e=>typeof j.qtDrafts[e.id]!=='string'))){aiPrepareQT(j,pendingGroup);return;}
   j.requestId='tr-'+Date.now()+'-'+Math.random().toString(36).slice(2,9);
   j.received=0;j.requestStarted=Date.now();j.networkRetried=false;j.fallbackCount=0;j.fallbackNotice='';j.stage='Chờ xác nhận gửi';
@@ -1426,7 +1479,7 @@ function aiSendPart(){
   const transport=j.sample?'stream':j.prefs.translationTransport==='full'?'full':'stream';
   j.transport=transport;
   const inputLabel=j.prefs.qtDraft===true?'Biên tập · nguyên tác không gửi · nháp '+pendingGroup.entries.reduce((n,e)=>n+(j.qtDrafts[e.id]?.length||0),0):'nguyên tác '+pendingGroup.source.length;
-  aiEl('epubAIMetrics').textContent=(transport==='full'?'Non-streaming':'Streaming')+' · '+inputLabel+' ký tự · yêu cầu '+(system.length+prompt.length)+' ký tự · chỉ dẫn '+system.length;
+  aiEl('epubAIMetrics').textContent=(transport==='full'?'Non-streaming':'Streaming')+' · '+inputLabel+' ký tự · yêu cầu '+(system.length+prompt.length)+' ký tự · chỉ dẫn '+system.length+(j.qtReferenceNotice?' · '+j.qtReferenceNotice:'');
   aiProgress();
   if(aiJob!==j)return;
   if(!aiPost({action:'translate',requestId:j.requestId,system,prompt,model:j.model,fastTranslation:j.sample||j.prefs.translationSpeed!=='quality',structured:!!j.structuredRetry||!!j.repair,transport,sample:!!j.sample,editorOnly:j.prefs.qtDraft===true,manual:!!j.manual,capacityTriedKeyIDs:j.capacityTriedKeyIDs||[]}))aiJobError('Không gửi được yêu cầu Gemini.');
@@ -1443,7 +1496,7 @@ function aiStart(book,data,{prefetch=false,force=false,sample=false}={}){
   let parts;
   try{parts=aiBuildTranslationParts(source);}catch(e){aiStatus(e.message);return false;}
   if(parts.length>80){aiStatus('Chương quá lớn để dịch an toàn.');return false;}
-  const qtConfig=prefs.qtDraft===true?{qtDraft:true,qtMode:'edit-vi-v1',qtStyle:prefs.qtStyle||'hd',qtCommonNames:prefs.qtCommonNames===true,qtVersion:window.HbookQT?.version||''}:{};
+  const qtConfig=prefs.qtReference===true?{qtReference:true,qtMode:'reference-v1',qtVersion:window.HbookQT?.referenceVersion||''}:prefs.qtDraft===true?{qtDraft:true,qtMode:'edit-vi-v1',qtStyle:prefs.qtStyle||'hd',qtCommonNames:prefs.qtCommonNames===true,qtVersion:window.HbookQT?.version||''}:{};
   const signature=aiFingerprint(JSON.stringify({source:source.body,title:data.chapter,model,prefs:{system:prefs.translationSystem,style:prefs.translationStyle,speed:prefs.translationSpeed,glossary:aiGlossaryEnabled(book,prefs),...qtConfig},custom:book.aiPrompt,dict:book.aiDictionary,memory:'',version:9}));
   // Explicit retranslation resumes only unfinished work with the same source,
   // model and prompts. Completed chapters remain separate and intact.
@@ -1572,7 +1625,7 @@ function aiReceive(encoded){
   aiClearBlock();
   j.received=String(d.text||'').length;
   j.metrics.calls++;j.metrics.tokens+=Number(d.tokens||0);j.metrics.thoughts+=Number(d.thoughtTokens||0);
-  aiEl('epubAIMetrics').textContent=(d.modelUsed||j.model)+' · '+j.metrics.calls+' phản hồi · '+j.metrics.tokens+' token · suy luận '+j.metrics.thoughts+' · '+(d.thinkingMode||'mặc định')+' · '+(d.transport==='full'?'Non-streaming':'Streaming')+(d.keyLabel?' · '+d.keyLabel:'')+' · lượt cuối '+(d.elapsedSeconds??'?')+'s'+(d.networkRetried?' · thử lại 1':'')+(d.recoveryKind==='stream'?' · phục hồi Non-streaming':d.recoveryKind==='overload'?' · phục hồi quá tải':'')+(d.fallbackNotice?' · '+d.fallbackNotice:'');
+  aiEl('epubAIMetrics').textContent=(d.modelUsed||j.model)+' · '+j.metrics.calls+' phản hồi · '+j.metrics.tokens+' token · suy luận '+j.metrics.thoughts+' · '+(d.thinkingMode||'mặc định')+' · '+(d.transport==='full'?'Non-streaming':'Streaming')+(d.keyLabel?' · '+d.keyLabel:'')+' · lượt cuối '+(d.elapsedSeconds??'?')+'s'+(d.networkRetried?' · thử lại 1':'')+(d.recoveryKind==='stream'?' · phục hồi Non-streaming':d.recoveryKind==='overload'?' · phục hồi quá tải':'')+(d.fallbackNotice?' · '+d.fallbackNotice:'')+(j.qtReferenceNotice?' · '+j.qtReferenceNotice:'');
   // A connectivity probe tests generation itself, not the chapter parser.
   if(j.sample){
     const value=String(d.text||'').trim();
@@ -1651,8 +1704,8 @@ function setupAi(){
   const model=String(pref.model||aiDefaultModel),select=aiEl('epubAIModel');
   if(/^gemini-[A-Za-z0-9._-]+$/u.test(model)){if(![...select.options].some(o=>o.value===model)){const o=document.createElement('option');o.value=model;o.textContent=model;select.appendChild(o);}select.value=model;}
   for(const id of ['epubAIModel','epubAITranslationSpeed','epubAITransport','epubAIUseGlossary','epubAIAuto','epubAIPrefetch'])aiEl(id).onchange=aiConfigChanged;
-  for(const id of ['epubQTEnabled','epubQTStyle','epubQTCommonNames'])if(aiEl(id))aiEl(id).onchange=aiConfigChanged;
-  if(aiEl('epubQTInstall'))aiEl('epubQTInstall').onclick=()=>{if(aiJob){aiStatus('Hãy hủy lượt dịch trước khi tải lại dữ liệu QT.');return;}window.HbookQT?.install();};
+  for(const id of ['epubQTEnabled','epubQTStyle','epubQTCommonNames','epubQTReference'])if(aiEl(id))aiEl(id).onchange=aiConfigChanged;
+  if(aiEl('epubQTInstall'))aiEl('epubQTInstall').onclick=()=>{if(aiJob){aiStatus('Hãy hủy lượt dịch trước khi tải lại dữ liệu QT.');return;}window.HbookQT?.installDictionary();};
   if(aiEl('epubQTCancelInstall'))aiEl('epubQTCancelInstall').onclick=()=>window.HbookQT?.cancelInstall();
   for(const id of Object.keys(aiTextFields)){aiEl(id).oninput=aiConfigChanged;aiEl(id).onchange=aiConfigChanged;}
   aiEl('epubAIKeyList').onchange=()=>{aiClearBlock();if(aiJob?.capacityRetryAt)aiJob.capacityTriedKeyIDs=[];aiPost({action:'selectKey',id:aiEl('epubAIKeyList').value});};

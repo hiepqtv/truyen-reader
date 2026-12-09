@@ -37,3 +37,13 @@ test('QT assets install only on explicit action and do not mutate reading or pro
   x.receive({action:'status',ready:true,installing:false});assert.equal(x.api.ready,true);assert.equal(x.elements.epubQTInstall.disabled,false);
   const unsupported=harness(false).api;await assert.rejects(unsupported.request({entries:[]}).promise,/runtime/);
 });
+test('Dictionary-only status and lookup do not require a model or accept draft packets as reference results',async()=>{
+  const x=harness();x.receive({action:'status',ready:false,dictionaryReady:true,installing:false});
+  assert.equal(x.api.ready,false);assert.equal(x.api.dictionaryReady,true);assert.match(x.elements.epubQTDataStatus.textContent,/Từ điển QT/);
+  const request=x.api.lookup({text:'机甲',terms:[{source:'机甲'}]});assert.equal(x.posts.at(-1).action,'lookup');
+  x.receive({action:'draft',requestId:request.id,translations:[]});assert.equal(x.timers.size,1);
+  x.receive({action:'lookup',requestId:request.id,terms:[],version:x.api.referenceVersion});
+  assert.equal((await request.promise).version,x.api.referenceVersion);assert.equal(x.timers.size,0);
+  x.api.installDictionary();assert.equal(x.posts.at(-1).action,'installDictionary');
+  const missing=harness(false);await assert.rejects(missing.api.lookup({text:'机甲'}).promise,/tra từ/);
+});

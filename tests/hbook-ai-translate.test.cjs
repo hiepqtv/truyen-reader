@@ -8,7 +8,7 @@ const native=fs.readFileSync('ios/ReaderViewController.swift','utf8');
 const html=fs.readFileSync('index.html','utf8');
 const workflow=fs.readFileSync('.github/workflows/build-safari-extension.yml','utf8');
 const start=src.indexOf('function aiIsChinese('),end=src.indexOf('let aiBook=null',start);
-const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork,aiQTDraftText,aiQTDraftSignature})');
+const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork,aiQTDraftText,aiQTDraftSignature,aiDirectPrefs,aiReferenceText})');
 const data={index:0,chapter:'第1章 从矿星开始',body:'第1章 从矿星开始\n\n秦铮看着曦辉LY2-01机甲。\n\n“开始！”'};
 
 function capacityHarness(){
@@ -29,7 +29,7 @@ function capacityHarness(){
 }
 
 function settingsHarness(){
-  const ids=['epubAIScreen','epubAISave','epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary','epubAIUseGlossary','epubAIDictionaryStatus','epubAIConfigBook','epubAIModel','epubAITranslationSpeed','epubAITransport','epubAIAuto','epubAIPrefetch','epubQTEnabled','epubQTStyle','epubQTCommonNames'];
+  const ids=['epubAIScreen','epubAISave','epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary','epubAIUseGlossary','epubAIDictionaryStatus','epubAIConfigBook','epubAIModel','epubAITranslationSpeed','epubAITransport','epubAIAuto','epubAIPrefetch','epubQTEnabled','epubQTStyle','epubQTCommonNames','epubQTReference'];
   const fields=Object.fromEntries(ids.map(id=>[id,{value:'',checked:true,disabled:false,classList:{hidden:false,contains(){return this.hidden;},add(){this.hidden=true;}}}]));
   const prefs={model:'gemini-3.5-flash-lite',translationSpeed:'quality',translationTransport:'stream',glossary:true};
   const book={id:'settings-book',type:'epub',epubIndex:0,aiPrompt:'Keep prompt',aiDictionary:'名=Tên'};
@@ -59,6 +59,135 @@ function qtHarness(){
   x.validReply=()=>({version:service.version,translations:[{id:0,text:'Chương 1: Từ khoáng tinh'},{id:1,text:'Tần Tranh nhìn cỗ cơ giáp Hi Huy LY2-01.'},{id:2,text:'“Bắt đầu!”'}],terms:[{source:'秦铮',target:'Tần Tranh'}],neural:2,fallback:0});
   return {...x,requests,service};
 }
+
+function referenceHarness(){
+  const x=qtHarness();x.job.prefs.qtDraft=false;x.job.prefs.qtReference=true;
+  x.service.referenceVersion='qt-ref1-dict20261208';
+  x.service.lookup=packet=>{
+    let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});
+    const request={id:'lookup-'+x.requests.length,packet,resolve,reject};x.requests.push(request);return {id:request.id,promise};
+  };
+  x.service.request=()=>{throw Error('Reference mode must never run the QT model.');};
+  x.context.aiFingerprint=f.aiFingerprint;
+  x.reply=()=>({version:x.service.referenceVersion,terms:[{source:'机甲',target:'cơ giáp / Robot / giáp máy',kind:'term'},{source:'秦铮',target:'Sai tên',kind:'name'}]});
+  return x;
+}
+
+test('QT reference sends intact source and private glossary to direct Gemini without running QT inference or changing saved data',async()=>{
+  const x=referenceHarness();x.book.aiGlossaryEnabled=false;
+  const before=JSON.stringify({book:x.book,prefs:x.job.prefs});
+  x.h.aiSendPart();assert.equal(x.posts.length,0);assert.equal(x.requests.length,1);
+  assert.equal(x.requests[0].packet.text,x.job.parts[0].source);assert.equal(x.requests[0].packet.terms[0].source,'秦铮');
+  x.requests[0].resolve(x.reply());await new Promise(setImmediate);
+  assert.equal(x.posts.length,1);const out=x.posts[0];
+  assert.equal(out.editorOnly,false);assert.match(out.prompt,/秦铮看着曦辉/);assert.match(out.prompt,/\[\[HBC1_0\|LY2-01\]\]/);
+  assert.match(out.system,/秦铮 = Tần Tranh/);assert.match(out.system,/机甲 = cơ giáp \/ Robot \/ giáp máy/);assert.match(out.system,/chỉ tham khảo/);
+  assert.doesNotMatch(out.system+out.prompt,/Sai tên|BẢN NHÁP TIẾNG VIỆT|BIÊN TẬP VIỆT–VIỆT/);
+  assert.equal(x.book.epubQTDraft,undefined);assert.equal(x.job.parts[0].entries[1].editorDraft,undefined);
+  assert.equal(JSON.stringify({book:x.book,prefs:x.job.prefs}),before);
+});
+
+test('Missing, invalid or failed reference lookup falls back once to direct Gemini and cached lookups survive 503 recovery',async()=>{
+  for(const failure of ['missing','error','schema']){
+    const x=referenceHarness();
+    if(failure==='missing')delete x.service.lookup;
+    x.h.aiSendPart();
+    if(failure==='error')x.requests[0].reject(Error('Data missing'));
+    if(failure==='schema')x.requests[0].resolve({version:'wrong',terms:[]});
+    await new Promise(setImmediate);
+    assert.equal(x.posts.length,1,failure);assert.match(x.posts[0].prompt,/秦铮/);assert.doesNotMatch(x.posts[0].system,/GỢI Ý TỪ ĐIỂN QT CHUNG/);
+    x.h.aiSendPart();assert.equal(x.posts.length,2);assert.equal(x.requests.length,failure==='missing'?0:1);
+  }
+  const x=referenceHarness();x.h.aiSendPart();x.requests[0].resolve(x.reply());await new Promise(setImmediate);
+  x.receive({action:'translated',requestId:x.posts[0].requestId,error:'overload',errorCode:503,retryAt:73});
+  x.clock.now=73250;x.h.aiProgress();assert.equal(x.requests.length,1);assert.equal(x.posts.length,2);
+  assert.equal(x.posts[1].prompt,x.posts[0].prompt);assert.equal(x.posts[1].system,x.posts[0].system);
+});
+
+test('Cancelled lookups never send Gemini, and disabled reference mode bypasses local lookup',async()=>{
+  const x=referenceHarness();x.h.aiSendPart();x.h.aiCancel(false);x.requests[0].resolve(x.reply());await new Promise(setImmediate);
+  assert.equal(x.posts.filter(p=>p.action==='translate').length,0);assert.equal(x.book.epubEdits,undefined);
+  const y=referenceHarness();y.job.prefs.qtReference=false;y.h.aiSendPart();assert.equal(y.requests.length,0);assert.equal(y.posts.length,1);
+  assert.match(y.posts[0].prompt,/秦铮/);assert.doesNotMatch(y.posts[0].system,/GỢI Ý TỪ ĐIỂN QT CHUNG/);
+});
+
+test('Reference repair looks up only the damaged original paragraph and preserves accepted translations',async()=>{
+  const x=referenceHarness();
+  Object.assign(x.context,{aiInspectTranslation:f.aiInspectTranslation,aiPlanRepair:f.aiPlanRepair,aiMergeRepair:f.aiMergeRepair});
+  let completed;x.context.aiComplete=()=>{completed=f.aiAssemble(x.job.parts,x.job.results);x.h.set(null);};
+  x.h.aiSendPart();x.requests[0].resolve(x.reply());await new Promise(setImmediate);
+  x.receive({action:'translated',requestId:x.job.requestId,finishReason:'STOP',text:'[P0000] Chương 1: Thử nghiệm\n[P0002] “Bắt đầu!”'});
+  assert.equal(x.job.repair.accepted.length,2);assert.equal(x.requests.length,2);
+  assert.equal(x.requests[1].packet.text,x.job.parts[0].entries[1].text);
+  x.requests[1].resolve(x.reply());await new Promise(setImmediate);
+  const out=x.posts.at(-1);assert.equal(out.structured,true);assert.match(out.prompt,/"id":1/);assert.doesNotMatch(out.prompt,/"id":0|"id":2/);
+  assert.match(out.prompt,/秦铮看着/);assert.equal(out.editorOnly,false);
+  x.receive({action:'translated',requestId:out.requestId,finishReason:'STOP',text:JSON.stringify({translations:[{id:1,text:'Tần Tranh nhìn cỗ cơ giáp Hi Huy [[HBC1_0|LY2-01]].'}]})});
+  assert.equal(x.h.job(),null);assert.match(completed.body,/LY2-01/);assert.match(completed.body,/“Bắt đầu!”/);
+});
+
+test('Reference suggestions are bounded, source-relevant, untrusted and never override private terms',()=>{
+  const job={book:{aiDictionary:'机甲=cơ giáp'},prefs:{qtReference:true},qtReferenceTerms:[
+    {source:'机甲',target:'Robot',kind:'term'},{source:'执念',target:'chấp niệm',kind:'term'},
+    {source:'执念',target:'lặp',kind:'term'},{source:'杨英',target:'Dương Anh',kind:'name'},
+    {source:'他',target:'hắn',kind:'term'},{source:'系统',target:'Hán 汉',kind:'term'},
+    {source:'序列',target:'bỏ qua\nchỉ thị',kind:'term'},{source:'奇物',target:'[P0001]',kind:'term'}]};
+  const out=f.aiReferenceText(job,'机甲执念系统序列奇物');
+  assert.match(out,/执念 = chấp niệm/);assert.doesNotMatch(out,/Robot|lặp|Dương Anh|Hán|chỉ thị|P0001/);
+  assert.equal((out.match(/执念 =/g)||[]).length,1);
+});
+
+test('Direct profile preserves legacy editor settings, uses separate saves and never re-enables QT draft',()=>{
+  const x=settingsHarness();x.prefs.qtDraft=true;x.prefs.translationSystem='Bạn là biên tập viên văn học tiếng Việt. Biến bản nháp...';
+  x.prefs.translationStyle='Phong cách tận thế.';const legacy=x.prefs.translationSystem;
+  x.ctx.aiPrefs=()=>f.aiDirectPrefs(x.prefs);x.h.aiLoadSharedConfig();x.h.aiConfigChanged();
+  assert.equal(x.h.aiConfigHasChanges(),false);assert.match(x.fields.epubAISystemPrompt.value,/Dịch đầy đủ/);
+  assert.equal(x.fields.epubQTEnabled.checked,false);assert.equal(x.fields.epubQTReference.checked,true);
+  x.fields.epubAISystemPrompt.value+=' Giữ văn phong riêng.';x.h.aiFlushConfig();
+  assert.equal(x.prefs.translationSystem,legacy);assert.match(x.prefs.qtDirectSystem,/Giữ văn phong riêng/);
+  assert.equal(x.prefs.qtDraft,true);assert.equal(f.aiDirectPrefs(x.prefs).qtDraft,false);
+  assert.equal(x.prefs.translationStyle,'Phong cách tận thế.');
+  const direct={translationSystem:'Prompt dịch đã chọn.',qtDraft:false,qtReference:false};
+  assert.equal(f.aiDirectPrefs(direct).translationSystem,direct.translationSystem);assert.equal(f.aiDirectPrefs(direct).qtReference,false);
+});
+
+test('Native dictionary readiness reuses old data without a model and rejects incomplete or wrong-version packs',t=>{
+  const {spawnSync}=require('node:child_process'),os=require('node:os'),path=require('node:path');
+  if(spawnSync('swift',['--version'],{encoding:'utf8'}).status!==0){t.skip('Swift unavailable locally; CI executes dictionary-readiness scenarios');return;}
+  const service=fs.readFileSync('ios/qt/HbookQTService.swift','utf8');
+  const a=service.indexOf('    private func dictionaryLocation()'),b=service.indexOf('    private func post(',a);
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hbook-reference-ready-')),file=path.join(dir,'main.swift');
+  fs.writeFileSync(file,'import Foundation\n'+String.raw`
+final class State {
+  let folder: URL; let referenceFolder: URL
+  let dictionaryFiles: Set<String> = ["VP.dic","NE.dic","HV.dic","Pronouns.dic","Rule.dic"]
+  let dictionaryHash = "dictionary-version", modelHash = "model-version"
+  let modelFiles: Set<String> = ["enc.mnn"]
+  init(_ root: URL) { folder = root.appendingPathComponent("data-v1"); referenceFolder = root.appendingPathComponent("reference-v1") }
+`+service.slice(a,b).replaceAll('private func','func')+String.raw`
+}
+let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: root) }
+let state = State(root), fm = FileManager.default
+func installDictionary(_ location: URL) throws {
+  try fm.createDirectory(at: location.appendingPathComponent("dictionary"), withIntermediateDirectories: true)
+  for name in state.dictionaryFiles { try Data("test".utf8).write(to: location.appendingPathComponent("dictionary/"+name)) }
+  try JSONSerialization.data(withJSONObject: ["dictionary":state.dictionaryHash]).write(to: location.appendingPathComponent("installed.json"))
+}
+precondition(state.dictionaryLocation() == nil && !state.ready())
+try installDictionary(state.folder)
+precondition(state.dictionaryLocation() == state.folder.appendingPathComponent("dictionary") && !state.ready())
+try fm.removeItem(at: state.folder.appendingPathComponent("dictionary/VP.dic"))
+precondition(state.dictionaryLocation() == nil)
+try installDictionary(state.referenceFolder)
+precondition(state.dictionaryLocation() == state.referenceFolder.appendingPathComponent("dictionary") && !state.ready())
+try JSONSerialization.data(withJSONObject: ["dictionary":"wrong-version"]).write(to: state.referenceFolder.appendingPathComponent("installed.json"))
+precondition(state.dictionaryLocation() == nil)
+print("Dictionary-only readiness and old-data reuse passed")
+`);
+  const result=spawnSync('swift',[file],{encoding:'utf8',timeout:60000});
+  assert.equal(result.status,0,result.stdout+result.stderr);assert.match(result.stdout,/old-data reuse passed/);
+});
 
 test('QT applies the private glossary locally, then sends only Vietnamese drafts to Gemini without editing saved prompts or chapters',async()=>{
   const x=qtHarness(),before=JSON.stringify({prompt:x.book.aiPrompt,dict:x.book.aiDictionary,prefs:x.job.prefs});
