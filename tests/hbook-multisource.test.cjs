@@ -344,3 +344,34 @@ test('Dialogue layout preserves real boundaries, speaker changes, lists, source 
   for(const other of [{...book,aiReadOriginal:true},{type:'epub',epubIndex:0,epubEdits:{0:{translated:false}}},{body}])assert.equal(paragraphs(other,body).length,2);
   assert.equal(paragraphs(book,'“Đi thôi,\nnhanh lên.”').length,1);
 });
+
+
+test('Library displays Vietnamese aliases for existing Chinese works without changing source metadata',()=>{
+  const a=app.indexOf('function bookTitleKey('),b=app.indexOf('// Cover thumbnails',a);
+  const h=vm.runInNewContext(app.slice(a,b)+'\n({bookDisplayTitle,bookOriginalTitle})');
+  const samples=[
+    ['末世重生：我靠先知横扫一切','Trọng Sinh Mạt Thế: Biết Trước Tương Lai, Quét Ngang Tất Cả'],
+    ['機甲時代：我覺醒了古武系統','Cơ Giáp Võ Thần: Từ Khoáng Tinh Bắt Đầu'],
+    ['机甲时代: 我觉醒了古武系统','Cơ Giáp Võ Thần: Từ Khoáng Tinh Bắt Đầu'],
+    ['序列公路求生：我在末日升级物资','Danh Sách Đường Cái Cầu Sinh: Ta Tại Tận Thế Thăng Cấp Vật Tư'],
+    ['序列公路求生：我在末日升級物資','Danh Sách Đường Cái Cầu Sinh: Ta Tại Tận Thế Thăng Cấp Vật Tư']
+  ];
+  for(const [title,expected] of samples){
+    const book={id:'book',title,chapter:'Chương 135',url:'https://example.com/book',epubIndex:134,position:2,epubEdits:{134:{body:'Bản dịch',translated:true}}};
+    const before=JSON.stringify(book);
+    assert.equal(h.bookDisplayTitle(book),expected);
+    assert.equal(h.bookOriginalTitle(book),title);
+    assert.equal(JSON.stringify(book),before);
+    book.libraryTitle='Tên tiếng Việt do người đọc chọn';
+    assert.equal(h.bookDisplayTitle(book),'Tên tiếng Việt do người đọc chọn');
+    assert.equal(h.bookOriginalTitle(book),title);
+    assert.equal(h.bookDisplayTitle(JSON.parse(JSON.stringify(book))),book.libraryTitle);
+  }
+  assert.equal(h.bookDisplayTitle({title:'末世重生：我靠先知横扫一切续集'}),'末世重生：我靠先知横扫一切续集');
+  assert.equal(h.bookDisplayTitle({title:'Truyện mới'}),'Truyện mới');
+  assert.equal(h.bookDisplayTitle({title:'Chương 3 - Truyện mới'}),'Truyện mới');
+  assert.match(app,/rows\.unshift\(\['Tên gốc',bookOriginalTitle\(b\)\]\)/);
+  assert.match(app,/bookDisplayTitle\(b\)\+' '\+\(b\.title\|\|''\)/);
+  assert.match(fs.readFileSync('index.html','utf8'),/id="bookInfoTitleInput"[^>]*placeholder="Nhập tên tiếng Việt của truyện"/);
+  assert.match(fs.readFileSync('style.css','utf8'),/\.book-title\{[^}]*-webkit-line-clamp:3/);
+});

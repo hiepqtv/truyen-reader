@@ -63,11 +63,28 @@ function bookCoverTheme(b){
   for(const ch of (b.title||''))code=(code*31+ch.charCodeAt(0))|0;
   return coverThemes[Math.abs(code)%coverThemes.length];
 }
-function bookDisplayTitle(b){
-  if(typeof b.libraryTitle==='string'&&b.libraryTitle.trim())return b.libraryTitle.trim();
+// Localized aliases are display metadata only. Use exact normalized source
+// titles; never change the source title, identity, cache or reading position.
+function bookTitleKey(title){
+  return String(title||'').normalize('NFKC').replace(/\s+/gu,'').trim();
+}
+const libraryVietnameseTitles=new Map([
+  ['末世重生：我靠先知横扫一切','Trọng Sinh Mạt Thế: Biết Trước Tương Lai, Quét Ngang Tất Cả'],
+  ['末世重生：我靠先知橫掃一切','Trọng Sinh Mạt Thế: Biết Trước Tương Lai, Quét Ngang Tất Cả'],
+  ['机甲时代：我觉醒了古武系统','Cơ Giáp Võ Thần: Từ Khoáng Tinh Bắt Đầu'],
+  ['機甲時代：我覺醒了古武系統','Cơ Giáp Võ Thần: Từ Khoáng Tinh Bắt Đầu'],
+  ['序列公路求生：我在末日升级物资','Danh Sách Đường Cái Cầu Sinh: Ta Tại Tận Thế Thăng Cấp Vật Tư'],
+  ['序列公路求生：我在末日升級物資','Danh Sách Đường Cái Cầu Sinh: Ta Tại Tận Thế Thăng Cấp Vật Tư']
+].map(([source,title])=>[bookTitleKey(source),title]));
+function bookOriginalTitle(b){
   // Chapter import uses webpage document.title for new books. Strip chapter
   // prefix so the library groups by work title rather than current chapter.
-  return String(b.title||'Truyện chưa đặt tên').replace(/^Chương\\s*\\d+[^-–|]*[-–|]\\s*/i,'').trim();
+  return String(b.title||'Truyện chưa đặt tên').replace(/^Chương\s*\d+[^-–|]*[-–|]\s*/i,'').trim();
+}
+function bookDisplayTitle(b){
+  if(typeof b.libraryTitle==='string'&&b.libraryTitle.trim())return b.libraryTitle.trim();
+  const original=bookOriginalTitle(b);
+  return libraryVietnameseTitles.get(bookTitleKey(original))||original;
 }
 // Cover thumbnails are persisted with book metadata for offline library use.
 function safeCoverData(value){
@@ -242,6 +259,7 @@ function renderBookInfo(b){
   $('bookInfoCover').replaceChildren(makeLibraryCover(b));
   const details=$('bookInfoDetails');details.replaceChildren();
   const rows=[['Chương đang mở',b.chapter||'Chưa đọc'],['Mục lục',s.total==null?'Chưa xác định':s.total.toLocaleString('vi-VN')+' mục']];
+  if(bookOriginalTitle(b)!==bookDisplayTitle(b))rows.unshift(['Tên gốc',bookOriginalTitle(b)]);
   if(s.percent!=null)rows.push(['Vị trí theo mục lục',s.percent+'%']);
   if(s.translated!=null)rows.push(['Bản dịch đã lưu',s.translated.toLocaleString('vi-VN')+' chương']);
   if(s.lastRead)rows.push(['Mở gần nhất',s.lastRead]);
@@ -279,7 +297,7 @@ function sortRecentLibrary(items){
 function renderBooks(){
   const host=$('books');host.replaceChildren();
   const query=libraryQuery.trim().toLocaleLowerCase('vi');
-  let visible=books.filter(b=>(bookDisplayTitle(b)+' '+(b.chapter||'')+' '+(b.libraryAuthor??b.author??b.fanqieAuthor??'')).toLocaleLowerCase('vi').includes(query));
+  let visible=books.filter(b=>(bookDisplayTitle(b)+' '+(b.title||'')+' '+(b.chapter||'')+' '+(b.libraryAuthor??b.author??b.fanqieAuthor??'')).toLocaleLowerCase('vi').includes(query));
   if(librarySort==='recent')visible=sortRecentLibrary(visible);
   $('librarySortBtn').setAttribute('aria-pressed',String(librarySort==='recent'));
   if(!visible.length){
