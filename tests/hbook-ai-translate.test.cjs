@@ -783,7 +783,7 @@ test('Compact translation labels preserve persisted values, controls and useful 
     assert.ok(ui.includes('id="'+id+'"'),id+' retained');
   }
   assert.match(src,/translationTransport:aiEl\('epubAITransport'\)\.value/);
-  assert.match(src,/j\.sample\?'stream':j\.prefs\.translationTransport==='full'\?'full':'stream'/);
+  assert.match(src,/j\.sample\?'stream':j\.prefs\.translationTransport==='full'\|\|\(j\.repair&&j\.repairAttempts>=2\)\?'full':'stream'/);
   assert.match(src,/system\.length\+prompt\.length/);
   assert.match(src,/d\.error/);
   assert.match(src,/j\.metrics\.tokens/);
