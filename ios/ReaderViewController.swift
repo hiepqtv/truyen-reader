@@ -4,6 +4,20 @@ import UniformTypeIdentifiers
 import Security
 import CryptoKit
 
+// Editing requests must use the supplied Vietnamese draft, including probes.
+private func hbookGeminiGenerationBody(system: String, prompt: String, generation: [String: Any], sample: Bool, editorOnly: Bool) -> [String: Any]? {
+    if editorOnly && (system.range(of: "\\p{Han}", options: .regularExpression) != nil || prompt.range(of: "\\p{Han}", options: .regularExpression) != nil) {
+        return nil
+    }
+    if sample && !editorOnly {
+        return ["contents": [["role": "user", "parts": [["text": "请将下面这句话翻译成越南语，只输出译文：今天天气很好。"]]]],
+                "generationConfig": generation]
+    }
+    return ["systemInstruction": ["parts": [["text": system]]],
+            "contents": [["role": "user", "parts": [["text": prompt]]]],
+            "generationConfig": generation]
+}
+
 // Container app: full-screen Kindle-style reader. No Safari address bar.
 // The existing PWA renderer is reused in a dedicated WKWebView; its storage is
 // independent from Safari and persists across app launches.
@@ -1251,6 +1265,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 return
             }
             let sample = packet["sample"] as? Bool ?? false
+            let editorOnly = packet["editorOnly"] as? Bool ?? false
             // Carry only local credential IDs across a chapter's capacity waits,
             // never secrets. Filter against the current pool, including deletions.
             let capacityHistory = sample ? [] : Array((packet["capacityTriedKeyIDs"] as? [String] ?? []).prefix(30))
@@ -1325,14 +1340,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             }
             let thinking = generation["thinkingConfig"] as? [String: Any] ?? [:]
             let thinkingMode = (thinking["thinkingLevel"] as? String) ?? ((thinking["thinkingBudget"] as? Int).map { "budget:\($0)" }) ?? "mặc định"
-            // The probe uses the known model's lowest supported thinking setting,
-            // without the chapter protocol, system prompt or response schema.
-            let body: [String: Any] = sample
-                ? ["contents": [["role": "user", "parts": [["text": "请将下面这句话翻译成越南语，只输出译文：今天天气很好。"]]]],
-                   "generationConfig": generation]
-                : ["systemInstruction": ["parts": [["text": system]]],
-                   "contents": [["role": "user", "parts": [["text": prompt]]]],
-                   "generationConfig": generation]
+            guard let body = hbookGeminiGenerationBody(system: system, prompt: prompt, generation: generation, sample: sample, editorOnly: editorOnly) else {
+                geminiActiveIDs.remove(requestID)
+                geminiRespond(["action": "translated", "requestId": requestID, "error": "Yêu cầu biên tập còn chữ Hán; nguyên tác chưa được gửi Gemini."])
+                return
+            }
             guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else {
                 geminiActiveIDs.remove(requestID)
                 geminiRespond(["action": "translated", "requestId": requestID, "error": "Không tạo được yêu cầu dịch."])

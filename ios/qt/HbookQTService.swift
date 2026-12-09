@@ -79,7 +79,11 @@ final class HbookQTService: NSObject, WKScriptMessageHandler {
         }
         let ids = entries.compactMap { $0["id"] as? Int }
         guard Set(ids).count == ids.count, ids.allSatisfy({ $0 >= 0 && $0 <= 1000000 }), entries.reduce(0, { $0 + (($1["text"] as? String)?.utf8.count ?? 0) }) <= 150000 else { return }
-        let terms = Array((packet["terms"] as? [[String: String]] ?? []).prefix(2000))
+        let terms = packet["terms"] as? [[String: String]] ?? []
+        guard terms.count <= 2000 else {
+            post(["action": "draft", "requestId": id, "error": "QT: quá nhiều mục từ điển trong một nhóm."])
+            return
+        }
         let common = packet["commonNames"] as? Bool ?? false
         cancel(nil)
         lock.lock(); activeID = id; lock.unlock()

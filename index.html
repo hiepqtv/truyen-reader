@@ -77,10 +77,10 @@
   <label class="ai-field">Mức suy luận <select id="epubAITranslationSpeed"><option value="fast">Nhanh</option><option value="quality">Chất lượng</option></select></label>
   <label class="ai-field">Chế độ dịch <select id="epubAITransport"><option value="stream">Streaming</option><option value="full">Non-streaming</option></select></label>
   <details><summary>QT AI dịch nháp</summary>
-  <label class="dictionary-switch"><input id="epubQTEnabled" type="checkbox"> QT AI dịch nháp → Gemini hoàn thiện</label>
+  <label class="dictionary-switch"><input id="epubQTEnabled" type="checkbox"> QT AI dịch nháp → Gemini biên tập</label>
   <label class="ai-field">Phong cách bản nháp <select id="epubQTStyle"><option value="hd">Hiện đại</option><option value="co">Cổ trang</option><option value="nt">Ngôn tình</option></select></label>
   <label class="dictionary-switch"><input id="epubQTCommonNames" type="checkbox"> Dùng thêm Name chung</label>
-  <p class="hint">Từ điển riêng luôn được ưu tiên. Gemini đối chiếu nguyên tác để sửa nghĩa và văn phong. Bản nháp có thể tăng token đầu vào.</p>
+  <p class="hint">QT luôn áp dụng từ điển riêng trên máy. Gemini chỉ nhận nháp tiếng Việt và yêu cầu biên tập, không nhận nguyên tác hay từ điển Trung=Việt. Lỗi nghĩa trong nháp có thể còn sau biên tập.</p>
   <p id="epubQTDataStatus" class="hint" role="status">Chưa kiểm tra dữ liệu QT AI.</p>
   <div class="controls"><button id="epubQTInstall" type="button">Tải dữ liệu QT AI</button><button id="epubQTCancelInstall" type="button" hidden>Hủy tải</button></div>
   <p class="hint">Tải một lần mô hình và bộ QT từ kho Vbook (khoảng 90 MB tải xuống). Dữ liệu nằm riêng trên máy, không thay từ điển truyện. Nguồn: Darkrai9x/vbook-settings; mô hình phát triển từ HachimiMT.</p>
@@ -102,7 +102,8 @@
   </details>
   <details><summary>Cài đặt riêng</summary><p class="hint"><strong id="epubAIConfigBook"></strong></p>
   <div class="ai-field ai-editable"><label for="epubAIBookPrompt">Yêu cầu riêng</label><div class="ai-text-actions"><button type="button" data-ai-clear="epubAIBookPrompt" aria-label="Xóa Yêu cầu riêng">Xóa</button><button type="button" data-ai-paste="epubAIBookPrompt" aria-label="Dán thay thế Yêu cầu riêng">Dán</button><button type="button" data-ai-import="epubAIBookPrompt" aria-label="Nhập tệp TXT">Nhập TXT</button><input id="epubAIBookPromptFile" type="file" accept=".txt,text/plain" hidden></div><textarea id="epubAIBookPrompt" rows="5" maxlength="30000"></textarea><p id="epubAIBookPromptFeedback" class="ai-field-feedback hidden" role="status" aria-live="polite"></p></div>
-  <label class="dictionary-switch"><input id="epubAIUseGlossary" type="checkbox" checked> Dùng từ điển riêng</label>
+  <label class="dictionary-switch"><input id="epubAIUseGlossary" type="checkbox" checked> Dùng từ điển khi dịch Gemini trực tiếp</label>
+  <p class="hint">Khi bật QT AI, từ điển riêng luôn được áp dụng ở QT.</p>
   <div class="ai-field ai-editable"><label for="epubAIBookDictionary">Từ điển Trung=Việt</label><div class="ai-text-actions"><button type="button" data-ai-clear="epubAIBookDictionary" aria-label="Xóa Từ điển Trung=Việt">Xóa</button><button type="button" data-ai-paste="epubAIBookDictionary" aria-label="Dán thay thế Từ điển Trung=Việt">Dán</button><button type="button" data-ai-import="epubAIBookDictionary" aria-label="Nhập tệp TXT">Nhập TXT</button><input id="epubAIDictionaryFile" type="file" accept=".txt,text/plain" hidden></div><textarea id="epubAIBookDictionary" rows="5" maxlength="500000" placeholder="秦铮=Tần Tranh"></textarea><p id="epubAIBookDictionaryFeedback" class="ai-field-feedback hidden" role="status" aria-live="polite"></p></div>
   <p id="epubAIDictionaryStatus" class="hint"></p>
   </details>

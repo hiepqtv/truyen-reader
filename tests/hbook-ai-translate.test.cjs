@@ -8,7 +8,7 @@ const native=fs.readFileSync('ios/ReaderViewController.swift','utf8');
 const html=fs.readFileSync('index.html','utf8');
 const workflow=fs.readFileSync('.github/workflows/build-safari-extension.yml','utf8');
 const start=src.indexOf('function aiIsChinese('),end=src.indexOf('let aiBook=null',start);
-const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork})');
+const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork,aiQTDraftText,aiQTDraftSignature})');
 const data={index:0,chapter:'第1章 从矿星开始',body:'第1章 从矿星开始\n\n秦铮看着曦辉LY2-01机甲。\n\n“开始！”'};
 
 function capacityHarness(){
@@ -55,19 +55,21 @@ function qtHarness(){
     const request={id:'local-'+requests.length,packet,resolve,reject};requests.push(request);return {id:request.id,promise};
   },cancel(id){const request=requests.find(r=>r.id===id);if(request)request.reject(Error('cancelled'));}};
   x.context.window.HbookQT=service;
-  Object.assign(x.context,{aiBookTerms:f.aiBookTerms,aiPromptFor:f.aiPromptFor});
-  x.validReply=()=>({version:service.version,translations:parts[0].entries.map(e=>({id:e.id,text:e.title?'Chương 1: Từ khoáng tinh':'Nháp '+e.id+' LY2-01.'})),terms:[{source:'秦铮',target:'Tần Tranh'}],neural:2,fallback:0});
+  Object.assign(x.context,{aiBookTerms:f.aiBookTerms,aiPromptFor:f.aiPromptFor,aiQTDraftText:f.aiQTDraftText,aiQTDraftSignature:f.aiQTDraftSignature});
+  x.validReply=()=>({version:service.version,translations:[{id:0,text:'Chương 1: Từ khoáng tinh'},{id:1,text:'Tần Tranh nhìn cỗ cơ giáp Hi Huy LY2-01.'},{id:2,text:'“Bắt đầu!”'}],terms:[{source:'秦铮',target:'Tần Tranh'}],neural:2,fallback:0});
   return {...x,requests,service};
 }
 
-test('QT draft precedes Gemini, keeps original source and saves a separate cache without editing prompts or chapters',async()=>{
+test('QT applies the private glossary locally, then sends only Vietnamese drafts to Gemini without editing saved prompts or chapters',async()=>{
   const x=qtHarness(),before=JSON.stringify({prompt:x.book.aiPrompt,dict:x.book.aiDictionary,prefs:x.job.prefs});
   x.h.aiSendPart();assert.equal(x.requests.length,1);assert.equal(x.posts.length,0);assert.equal(x.job.qtPreparing,true);
   assert.equal(x.requests[0].packet.style,'hd');assert.equal(x.requests[0].packet.terms[0].target,'Tần Tranh');
   x.clock.now+=500000;x.h.aiProgress();assert.equal(x.h.job(),x.job);assert.equal(x.posts.length,0);
   x.requests[0].resolve(x.validReply());await new Promise(setImmediate);
   assert.equal(x.posts.length,1);assert.equal(x.posts[0].action,'translate');
-  assert.match(x.posts[0].prompt,/秦铮/);assert.match(x.posts[0].prompt,/BẢN NHÁP QT AI/);assert.match(x.posts[0].system,/không chỉ sửa ngữ pháp/);
+  assert.equal(x.posts[0].editorOnly,true);
+  assert.doesNotMatch(JSON.stringify(x.posts[0]),/\p{Script=Han}/u);assert.match(x.posts[0].prompt,/BẢN NHÁP TIẾNG VIỆT/);assert.match(x.posts[0].system,/BIÊN TẬP VIỆT–VIỆT/);
+  assert.match(x.posts[0].prompt,/Tần Tranh/);assert.match(x.posts[0].prompt,/\[\[HBC1_0\|LY2-01\]\]/);
   assert.equal(x.book.epubQTDraft.translations.length,3);assert.equal(x.book.epubEdits,undefined);
   assert.equal(JSON.stringify({prompt:x.book.aiPrompt,dict:x.book.aiDictionary,prefs:x.job.prefs}),before);
 });
@@ -79,6 +81,18 @@ test('QT cache resumes without a second local pass, while changed source setting
   x.h.aiCancel(false);await new Promise(setImmediate);
   const y=qtHarness();y.book.epubQTDraft={index:0,signature:y.job.signature,version:'old-model',translations:y.validReply().translations};
   y.h.aiSendPart();assert.equal(y.requests.length,1);y.h.aiCancel(false);await new Promise(setImmediate);
+});
+
+test('Editing instructions and Gemini model changes reuse QT, while private dictionary and QT style changes require a fresh draft',async()=>{
+  const x=qtHarness();x.h.aiSendPart();x.requests[0].resolve(x.validReply());await new Promise(setImmediate);
+  x.job.qtDrafts=null;x.job.signature='new-editor-work';x.book.aiPrompt='Tự xưng tôi.';
+  x.job.model='gemini-3.8-flash';x.job.prefs.translationSystem='Biên tập gọn hơn.';
+  x.h.aiSendPart();assert.equal(x.requests.length,1);assert.equal(x.posts.length,2);assert.match(x.posts[1].system,/Tự xưng tôi/);
+  x.job.qtDrafts=null;x.book.aiDictionary+='\n新=Thuật ngữ mới';x.h.aiSendPart();assert.equal(x.requests.length,2);
+  x.h.aiCancel(false);await new Promise(setImmediate);
+  const y=qtHarness();y.h.aiSendPart();y.requests[0].resolve(y.validReply());await new Promise(setImmediate);
+  y.job.qtDrafts=null;y.job.prefs.qtStyle='co';y.h.aiSendPart();assert.equal(y.requests.length,2);
+  y.h.aiCancel(false);await new Promise(setImmediate);
 });
 
 test('Cancellation and malformed QT responses cannot call Gemini or overwrite completed translations',async()=>{
@@ -102,7 +116,122 @@ test('503 recovery reuses the completed local draft and preserves Gemini provide
   assert.equal(x.job.capacityRetryAt,73250);assert.equal(x.requests.length,1);
   x.clock.now=73249;x.h.aiProgress();assert.equal(x.posts.length,1);
   x.clock.now=73250;x.h.aiProgress();assert.equal(x.posts.length,2);assert.equal(x.requests.length,1);
-  assert.match(x.posts[1].prompt,/BẢN NHÁP QT AI/);
+  assert.match(x.posts[1].prompt,/BẢN NHÁP TIẾNG VIỆT/);assert.doesNotMatch(JSON.stringify(x.posts[1]),/\p{Script=Han}/u);
+});
+
+test('QT always receives matching private terms even with direct-Gemini glossary disabled and over 2000 unrelated terms',async()=>{
+  const x=qtHarness();x.book.aiGlossaryEnabled=false;x.job.prefs.glossary=false;
+  x.book.aiDictionary=Array.from({length:2100},(_,i)=>'无关术语'+i+'=Không liên quan '+i).concat('秦铮=Tần Tranh').join('\n');
+  const saved=x.book.aiDictionary;
+  x.h.aiSendPart();assert.equal(x.requests[0].packet.terms.length,1);
+  assert.equal(x.requests[0].packet.terms[0].source,'秦铮');assert.equal(x.requests[0].packet.terms[0].target,'Tần Tranh');
+  x.requests[0].resolve(x.validReply());await new Promise(setImmediate);
+  assert.equal(x.posts.length,1);assert.doesNotMatch(JSON.stringify(x.posts[0]),/\p{Script=Han}|Không liên quan/u);
+  assert.equal(x.book.aiDictionary,saved);assert.equal(x.book.aiGlossaryEnabled,false);
+});
+
+test('Editor requests exclude all original contexts and glossary keys in normal, structured and repair modes while retaining user preferences',()=>{
+  const x=qtHarness();x.job.qtDrafts=Object.fromEntries(x.validReply().translations.map(e=>[e.id,e.text]));
+  x.job.parts.push({source:'下一组原文绝不上传',entries:[{id:3,text:'下一组原文绝不上传',title:false}]});
+  x.book.epubEdits={[-1]:{body:'上一章原文绝不上传',translated:false}};
+  x.book.aiDictionary+='\n褚澈=Chử Triệt';x.book.aiPrompt='褚澈 = Chử Triệt. Nam chính tự xưng tôi, lời kể dùng hắn.';
+  x.job.prefs.translationSystem='Biên tập từ {source_language} sang {target_language}.\n{style_prompt}\n{custom_instruction}\n{source_prompt}';
+  x.job.prefs.translationStyle='台/架 dùng cỗ/chiếc. Giữ văn phong hiện đại.';
+  const before=JSON.stringify({prefs:x.job.prefs,prompt:x.book.aiPrompt,dict:x.book.aiDictionary});
+  for(const structured of [false,true]){
+    x.job.structuredRetry=structured;const out=f.aiPromptFor(x.job,0);
+    assert.doesNotMatch(out.system+out.prompt,/\p{Script=Han}/u);
+    assert.match(out.system,/Nam chính tự xưng tôi, lời kể dùng hắn/);assert.match(out.system,/Giữ văn phong hiện đại/);
+    assert.match(out.prompt,/Tần Tranh/);assert.doesNotMatch(out.prompt,/NGỮ CẢNH SAU|VĂN BẢN CẦN DỊCH|TỪ ĐIỂN/u);
+  }
+  x.job.repair={group:{entries:[x.job.parts[0].entries[1]],source:'秦铮看着曦辉LY2-01机甲。'},context:'Chương 1: Từ khoáng tinh',issues:'[P0001] Thiếu đoạn.'};
+  const repaired=f.aiPromptFor(x.job,0);assert.doesNotMatch(repaired.system+repaired.prompt,/\p{Script=Han}/u);
+  const payload=JSON.parse(repaired.prompt.split('BẢN NHÁP TIẾNG VIỆT CẦN BIÊN TẬP:\n')[1].split('\n\n')[0]);
+  assert.deepEqual(payload.translations.map(e=>e.id),[1]);
+  assert.equal(JSON.stringify({prefs:x.job.prefs,prompt:x.book.aiPrompt,dict:x.book.aiDictionary}),before);
+});
+
+test('Unresolved Chinese and corrupted draft codes stop locally without falling back to sending original source to Gemini',async()=>{
+  for(const invalid of ['han','missing-code','extra-code','changed-code']){
+    const x=qtHarness();x.book.epubEdits={0:{translated:true,body:'Bản đã lưu'}};
+    x.h.aiSendPart();const reply=x.validReply();
+    if(invalid==='han')reply.translations[1].text+=' 未知字';
+    if(invalid==='missing-code')reply.translations[1].text=reply.translations[1].text.replace('LY2-01','');
+    if(invalid==='extra-code')reply.translations[1].text+=' QJ3-01';
+    if(invalid==='changed-code')reply.translations[1].text=reply.translations[1].text.replace('LY2-01','LY3-02');
+    x.requests[0].resolve(reply);await new Promise(setImmediate);
+    assert.equal(x.posts.length,0,invalid);assert.equal(x.h.job(),null,invalid);
+    assert.equal(x.book.epubEdits[0].body,'Bản đã lưu');assert.equal(x.book.epubQTDraft,undefined);
+  }
+  const missing=qtHarness();missing.job.qtDrafts={0:'Chương 1',1:'Còn chữ 源 LY2-01',2:'Bắt đầu!'};
+  missing.h.aiSendPart();assert.equal(missing.posts.length,0);assert.equal(missing.h.job(),null);
+});
+
+test('QT generation probes also use Vietnamese-only editing and never replace a real chapter draft cache',async()=>{
+  const x=qtHarness();x.job.sample=true;
+  x.book.epubQTDraft={keep:'real chapter cache'};
+  x.h.aiSendPart();assert.equal(x.requests.length,1);assert.equal(x.posts.length,0);
+  x.requests[0].resolve(x.validReply());await new Promise(setImmediate);
+  assert.equal(x.posts[0].sample,true);assert.equal(x.posts[0].editorOnly,true);assert.doesNotMatch(JSON.stringify(x.posts[0]),/\p{Script=Han}/u);
+  assert.deepEqual(x.book.epubQTDraft,{keep:'real chapter cache'});assert.equal(x.book.epubEdits,undefined);
+});
+
+test('Editor validation rejects changed numbers and repairs only the missing or damaged Vietnamese draft IDs',()=>{
+  const x=qtHarness();x.job.qtDrafts=Object.fromEntries(x.validReply().translations.map(e=>[e.id,e.text]));
+  x.job.qtDrafts[1]='Tần Tranh nhận 100 điểm, tỷ lệ 50%, trên cơ giáp LY2-01.';
+  f.aiPromptFor(x.job,0);
+  const output='[P0000] Chương 1: Từ khoáng tinh\n[P0001] Tần Tranh nhận 101 điểm, tỷ lệ 50%, trên cơ giáp LY2-01.\n[P0002] “Bắt đầu!”';
+  const checked=f.aiInspectTranslation(output,x.job.parts[0],'STOP');
+  assert.deepEqual(Array.from(checked.accepted,e=>e.id),[0,2]);assert.equal(checked.invalid[0].id,1);assert.match(checked.invalid[0].reason,/số liệu/);
+  x.job.repair=f.aiPlanRepair(x.job.parts[0],checked);const out=f.aiPromptFor(x.job,0);
+  assert.doesNotMatch(out.system+out.prompt,/\p{Script=Han}/u);assert.match(out.prompt,/100 điểm/);
+  const fixed=f.aiInspectTranslation(JSON.stringify({translations:[{id:1,text:x.job.qtDrafts[1]}]}),x.job.repair.group,'STOP',true);
+  const merged=f.aiMergeRepair(x.job.parts[0],x.job.repair.accepted,fixed.accepted);
+  assert.equal(merged.length,3);assert.match(merged[1].text,/100 điểm/);
+});
+
+test('Editor protection binds each code to its original ID even when QT reorders codes',()=>{
+  const parts=f.aiBuildTranslationParts({index:0,chapter:'第4章 测试',body:'QJ3-01和LY2-01机甲启动。'});
+  const job={parts,index:0,book:{},prefs:{qtDraft:true},qtDrafts:{0:'Chương 4: Thử nghiệm',1:'LY2-01 khởi động trước QJ3-01.'}};
+  const out=f.aiPromptFor(job,0);assert.match(out.prompt,/\[\[HBC1_1\|LY2-01\]\]/);assert.match(out.prompt,/\[\[HBC1_0\|QJ3-01\]\]/);
+  const edited='[P0000] Chương 4: Thử nghiệm\n[P0001] [[HBC1_1|LY2-01]] khởi động trước [[HBC1_0|QJ3-01]].';
+  const decoded=f.aiDecodeTranslation(edited,parts[0],'STOP');assert.equal(decoded[1].text,'LY2-01 khởi động trước QJ3-01.');
+});
+
+test('Disabling QT explicitly retains direct Gemini translation with original source and its private glossary',()=>{
+  const x=qtHarness();x.job.prefs.qtDraft=false;
+  x.job.qtDrafts=Object.fromEntries(x.validReply().translations.map(e=>[e.id,e.text]));
+  const out=f.aiPromptFor(x.job,0);assert.match(out.prompt,/秦铮/);assert.match(out.system,/秦铮 = Tần Tranh/);
+  assert.doesNotMatch(out.system,/CHẾ ĐỘ BIÊN TẬP VIỆT–VIỆT/);
+});
+
+test('Native Gemini body never substitutes a Chinese probe in editing mode and rejects Chinese before serialization',t=>{
+  const {spawnSync}=require('node:child_process'),os=require('node:os'),path=require('node:path');
+  if(spawnSync('swift',['--version'],{encoding:'utf8'}).status!==0){t.skip('Swift unavailable locally; CI executes this native request-body test');return;}
+  const a=native.indexOf('private func hbookGeminiGenerationBody('),b=native.indexOf('// Container app:',a);
+  assert.ok(a>=0&&b>a);
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hbook-editor-body-')),file=path.join(dir,'main.swift');
+  fs.writeFileSync(file,'import Foundation\n'+native.slice(a,b)+String.raw`
+let system = "Biên tập tiếng Việt, giữ tên Trần Dã và xưng tôi."
+let prompt = "[P0000] Chương 1\n[P0001] Trần Dã nhận 100 điểm."
+for sample in [false, true] {
+    guard let body = hbookGeminiGenerationBody(system: system, prompt: prompt, generation: ["temperature": 0.25], sample: sample, editorOnly: true) else { fatalError("Editing body missing") }
+    let encoded = String(data: try JSONSerialization.data(withJSONObject: body), encoding: .utf8)!
+    assert(encoded.range(of: "\\p{Han}", options: .regularExpression) == nil)
+    let instruction = body["systemInstruction"] as! [String: Any]
+    assert((instruction["parts"] as! [[String: String]])[0]["text"] == system)
+    let user = (body["contents"] as! [[String: Any]])[0]
+    assert((user["parts"] as! [[String: String]])[0]["text"] == prompt)
+    assert(hbookGeminiGenerationBody(system: system, prompt: "原文绝不上传", generation: [:], sample: sample, editorOnly: true) == nil)
+    assert(hbookGeminiGenerationBody(system: "原文绝不上传", prompt: prompt, generation: [:], sample: sample, editorOnly: true) == nil)
+}
+let directProbe = hbookGeminiGenerationBody(system: "unused", prompt: "unused", generation: [:], sample: true, editorOnly: false)!
+assert(directProbe["systemInstruction"] == nil)
+let user = (directProbe["contents"] as! [[String: Any]])[0]
+assert((user["parts"] as! [[String: String]])[0]["text"]!.contains("今天天气很好"))
+print("Native editor-only payload and source rejection passed")
+`);
+  try{const run=spawnSync('swift',[file],{encoding:'utf8',timeout:60000});assert.equal(run.status,0,run.stdout+'\n'+run.stderr);}finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 
 test('QT settings remain staged until Save, and Close discards them without changing reader data',()=>{
@@ -684,7 +813,8 @@ test('Temporary app switches keep the current request and silent cancellation cl
 });
 
 test('Minimal generation probe uses fixed text, one selected credential and skips chapter-format validation',()=>{
-  assert.match(native,/let body: \[String: Any\] = sample\s*\? \["contents":/);
+  assert.match(native,/if sample && !editorOnly \{/);
+  assert.match(native,/let editorOnly = packet\["editorOnly"\] as\? Bool \?\? false/);
   assert.match(native,/let fast = sample \|\|/);
   assert.match(native,/if !sample && !overloadRetry/);
   assert.match(native,/if invalidKey \{\s*if sample \{/);
@@ -700,9 +830,9 @@ test('Minimal generation probe uses fixed text, one selected credential and skip
 test('Streaming probe honors minimum thinking, preserves HTTP status on transport failure and does not change the model after listModels',()=>{
   assert.match(native,/useFull = !sample && packet\["transport"\]/);
   assert.match(native,/if !sample && packet\["structured"\]/);
-  const a=native.indexOf('let body: [String: Any] = sample'),b=native.indexOf('guard let bodyData',a);
+  const a=native.indexOf('private func hbookGeminiGenerationBody('),b=native.indexOf('// Container app:',a);
   assert.ok(a>=0&&b>a);
-  assert.match(native.slice(a,b),/\? \["contents":[\s\S]*?"generationConfig": generation\]/);
+  assert.match(native.slice(a,b),/if sample && !editorOnly[\s\S]*?"generationConfig": generation\]/);
   assert.match(native,/let requestTimeout: TimeInterval = sample \? 75 : \(fast \? 100 : 180\)/);
   assert.equal((native.match(/request\.timeoutInterval = requestTimeout/g)||[]).length,2);
   assert.match(native,/upstreamResponse = response/);
