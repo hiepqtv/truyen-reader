@@ -324,7 +324,7 @@ test('Saved translations join comma-broken dialogue on display without changing 
   }
 });
 
-test('Dialogue layout preserves real boundaries, speaker changes, lists, source text and standalone narrative',()=>{
+test('Comma continuation layout preserves completed sentences, speaker changes, lists and source text',()=>{
   const a=app.indexOf('function readerParagraphsForDisplay('),b=app.indexOf('function paginate(){',a);
   const {readerParagraphsForDisplay:paragraphs}=vm.runInNewContext(app.slice(a,b)+'\n({readerParagraphsForDisplay})');
   const book={type:'epub',epubIndex:0,epubEdits:{0:{translated:true}}};
@@ -337,8 +337,13 @@ test('Dialogue layout preserves real boundaries, speaker changes, lists, source 
     '“Các mục gồm,\n\n1. Mục thứ nhất.”',
     '“Các mục gồm,\n\n• mục thứ nhất.”',
     '“Đi thôi.\n\nnhanh lên.”',
-    '“Lời trước đã xong.”\n\nlời kể tiếp theo,\n\nmột đoạn kể khác.',
-    'lời kể chưa kết thúc,\n\nnhưng vẫn là hai đoạn do tác giả chia.'
+    '“Lời trước đã xong.”\n\nLời kể tiếp theo.\n\nMột đoạn kể khác.',
+    'Hắn nhìn về phía cửa,\n\n“Có ai không?”',
+    'Hắn nhìn quanh,\n\nTrịnh Lâm đã tới.',
+    'Các mục gồm,\n\na. Mục thứ nhất.',
+    'Các mục gồm,\n\nii. Mục thứ hai.',
+    'Các mục gồm,\n\n【Thông tin hệ thống】',
+    'a. Mục thứ nhất,\n\nb. Mục thứ hai.'
   ])assert.equal(paragraphs(book,body).length,body.split('\n\n').length,body);
   const body='“Đi thôi,\n\nnhanh lên.”';
   for(const other of [{...book,aiReadOriginal:true},{type:'epub',epubIndex:0,epubEdits:{0:{translated:false}}},{body}])assert.equal(paragraphs(other,body).length,2);
@@ -374,4 +379,31 @@ test('Library displays Vietnamese aliases for existing Chinese works without cha
   assert.match(app,/bookDisplayTitle\(b\)\+' '\+\(b\.title\|\|''\)/);
   assert.match(fs.readFileSync('index.html','utf8'),/id="bookInfoTitleInput"[^>]*placeholder="Nhập tên tiếng Việt của truyện"/);
   assert.match(fs.readFileSync('style.css','utf8'),/\.book-title\{[^}]*-webkit-line-clamp:3/);
+});
+
+
+test('Comma-broken narrative joins on display for translated EPUB and online books without changing saved text',()=>{
+  const a=app.indexOf('function readerParagraphsForDisplay('),b=app.indexOf('function paginate(){',a);
+  const {readerParagraphsForDisplay:paragraphs}=vm.runInNewContext(app.slice(a,b)+'\n({readerParagraphsForDisplay})');
+  const fragments=[
+    'Mấy năm trước Trần Bình Uyên đến chỗ Trịnh Lâm uống rượu, trên bức tường trưng bày,',
+    'từng thấy mấy cây nỏ nhập khẩu còn rất mới,',
+    'được đặt ngay ngắn.',
+    'Hắn nhớ lại chuyện năm đó.',
+    '“Tôi hiểu rồi,”',
+    'anh ta đáp.'
+  ];
+  const body=fragments.join('\n\n');
+  for(const source of [undefined,'fanqie','ixdzs','webcn']){
+    const book={id:'book',type:'epub',source,epubIndex:4,position:3,body,epubEdits:{4:{translated:true,body}}};
+    const before=JSON.stringify(book);
+    const result=Array.from(paragraphs(book,body));
+    assert.deepEqual(result,[fragments.slice(0,3).join(' '),fragments[3],fragments[4],fragments[5]]);
+    assert.equal(result.join('').replace(/\s/gu,''),body.replace(/\s/gu,''));
+    assert.equal(JSON.stringify(book),before);
+    assert.equal(paragraphs({...book,aiReadOriginal:true},body).length,6);
+    assert.equal(paragraphs({...book,epubEdits:{4:{translated:false}}},body).length,6);
+    assert.equal(paragraphs(book,'Hắn quay lại，\n\nrồi bước đi.').length,1);
+    assert.equal(paragraphs(book,'Hắn quay lại,\n\n rồi bước đi.').length,1);
+  }
 });

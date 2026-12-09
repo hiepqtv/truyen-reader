@@ -653,18 +653,16 @@ function readerParagraphsForDisplay(b,display){
   if(chunks.length===1)chunks=display.split('\n').filter(Boolean);
   chunks=chunks.map(t=>t.replace(/\n/g,' '));
   if(b.type!=='epub'||b.aiReadOriginal||!b.epubEdits?.[b.epubIndex]?.translated)return chunks;
-  const out=[],quotes=[],pairs={'“':'”','「':'」','『':'』'};
+  const out=[];
+  // Chinese web novels frequently start a new source paragraph mid-sentence.
+  // Repair clear comma-broken continuations in both narration and dialogue
+  // for display only. Keep new speakers, headings, lists and system/table rows.
+  const structured=t=>/^\s*(?:[【\[［]|[•*|]|[-–—]\s|(?:\d+|\p{L}|[ivxlcdm]+)[.)、]\s)/iu.test(t);
   for(const text of chunks){
     const previous=out[out.length-1]||'';
-    // Join only a lowercase continuation inside an unfinished quotation.
-    // Keep speaker changes, lists, narrative paragraphs and completed sentences.
-    if(quotes.length&&/[,，]\s*$/u.test(previous)&&/^\s*\p{Ll}/u.test(text))out[out.length-1]=previous.trimEnd()+' '+text.trimStart();
+    if(/[,，]\s*$/u.test(previous)&&/^\s*\p{Ll}/u.test(text)&&!structured(previous)&&!structured(text))
+      out[out.length-1]=previous.trimEnd()+' '+text.trimStart();
     else out.push(text);
-    for(const ch of text){
-      if(pairs[ch])quotes.push(pairs[ch]);
-      else if(ch==='"'){if(quotes[quotes.length-1]==='"')quotes.pop();else quotes.push('"');}
-      else if(ch===quotes[quotes.length-1])quotes.pop();
-    }
   }
   return out;
 }
