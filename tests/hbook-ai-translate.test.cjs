@@ -1463,3 +1463,31 @@ test('Repeated malformed repair responses stop after a single extra full respons
   assert.equal(h.job(),null);assert.equal(posts.length,1);
   assert.equal(book.epubAIWork.partial.accepted.length,81);
 });
+
+
+test('Malformed inline paragraph markers cannot leak into saved prose or checkpoints',()=>{
+  const group={entries:[{id:0,text:'第21章 防线崩溃',title:true},{id:1,text:'他大吼出声。',title:false},{id:2,text:'“是钢甲蟑！”',title:false}],source:'测试'};
+  for(const marker of ['[P002]','[P2]','[P0002]','[p02]','[ P 0 0 2 ]','［Ｐ００２］','[END]','[ end ]']){
+    const bad='Hắn gầm lên. '+marker+' “Là gián giáp thép!”';
+    const items=[{id:0,text:'Chương 21: Tuyến phòng thủ sụp đổ'},{id:1,text:bad},{id:2,text:'“Là gián giáp thép!”'}];
+    const inspected=f.aiInspectTranslation(JSON.stringify({translations:items}),group,'STOP',true);
+    assert.deepEqual(Array.from(inspected.accepted,e=>e.id),[0,2]);
+    assert.equal(inspected.invalid[0].id,1);assert.match(inspected.invalid[0].reason,/sai mốc/);
+    const plan=f.aiPlanRepair(group,inspected);
+    assert.deepEqual(Array.from(plan.group.entries,e=>e.id),[1]);
+    assert.throws(()=>f.aiAssemble([group],[items]),/chưa hợp lệ/);
+    const work={index:20,signature:'same',results:[items]};
+    const restored=f.aiRestoreWork([group],work,20,'same');
+    assert.equal(restored.repair.accepted.length,2);
+    const repaired=f.aiDecodeTranslation('{"translations":[{"id":1,"text":"Hắn gầm lên."}]}',plan.group,'STOP',true);
+    const merged=f.aiMergeRepair(group,plan.accepted,repaired);
+    assert.equal(f.aiAssemble([group],[merged]).body,'Hắn gầm lên.\n\n“Là gián giáp thép!”');
+  }
+  const plain='[P0000] Chương 21: Tuyến phòng thủ sụp đổ\n[P0001] Hắn gầm lên. [P002] “Là gián giáp thép!”\n[P0002] “Là gián giáp thép!”';
+  const checked=f.aiInspectTranslation(plain,group,'STOP');
+  assert.deepEqual(Array.from(checked.accepted,e=>e.id),[0,2]);
+  assert.match(checked.invalid[0].reason,/sai mốc/);
+  const shortened='[P0000] Chương 21: Tuyến phòng thủ sụp đổ\n[P0001] Hắn gầm lên.\n[P002] “Là gián giáp thép!”';
+  assert.throws(()=>f.aiDecodeTranslation(shortened,group,'STOP'));
+  assert.doesNotThrow(()=>f.aiDecodeTranslation('[P0000] Chương 21: Tuyến phòng thủ sụp đổ\n[P0001] Hắn gầm lên.\n[P0002] “Là gián giáp thép!”',group,'STOP'));
+});

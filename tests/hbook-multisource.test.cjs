@@ -407,3 +407,20 @@ test('Comma-broken narrative joins on display for translated EPUB and online boo
     assert.equal(paragraphs(book,'Hắn quay lại,\n\n rồi bước đi.').length,1);
   }
 });
+
+
+test('Legacy inline marker plus exact next-paragraph duplicate is repaired only on display',()=>{
+  const a=app.indexOf('function readerParagraphsForDisplay('),b=app.indexOf('function paginate(){',a);
+  const {readerParagraphsForDisplay:paragraphs}=vm.runInNewContext(app.slice(a,b)+'\n({readerParagraphsForDisplay})');
+  const quote='“Là gián giáp thép!”',prefix='Hắn gầm lên.';
+  const body=prefix+' [P002] '+quote+'\n\n'+quote+'\n\nTriệu Sơn Hà đứng dậy.';
+  const book={type:'epub',epubIndex:20,body,position:3,epubEdits:{20:{translated:true,body}}};
+  const before=JSON.stringify(book);
+  assert.deepEqual(Array.from(paragraphs(book,body)),[prefix,quote,'Triệu Sơn Hà đứng dậy.']);
+  assert.equal(JSON.stringify(book),before);
+  assert.deepEqual(Array.from(paragraphs({...book,aiReadOriginal:true},body)),body.split('\n\n'));
+  const intentional=quote+'\n\n'+quote;
+  assert.deepEqual(Array.from(paragraphs(book,intentional)),[quote,quote]);
+  const unmatched=prefix+' [P002] Nội dung khác.\n\n'+quote;
+  assert.deepEqual(Array.from(paragraphs(book,unmatched)),unmatched.split('\n\n'));
+});

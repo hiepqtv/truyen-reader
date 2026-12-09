@@ -653,6 +653,15 @@ function readerParagraphsForDisplay(b,display){
   if(chunks.length===1)chunks=display.split('\n').filter(Boolean);
   chunks=chunks.map(t=>t.replace(/\n/g,' '));
   if(b.type!=='epub'||b.aiReadOriginal||!b.epubEdits?.[b.epubIndex]?.translated)return chunks;
+  // Older saved translations could contain a malformed inline ID followed
+  // by an exact duplicate of the next paragraph. Hide only that proven
+  // duplicate on display. Never deduplicate ordinary repeated prose.
+  for(let i=0;i+1<chunks.length;i++){
+    const m=/\[\s*[Pp]\s*\d(?:\s*\d)*\s*\]\s*/u.exec(chunks[i]);
+    if(!m||m.index===0)continue;
+    const prefix=chunks[i].slice(0,m.index).trimEnd(),tail=chunks[i].slice(m.index+m[0].length).trim();
+    if(prefix&&tail&&tail===chunks[i+1].trim()&&!/\[\s*[Pp]\s*\d/u.test(tail))chunks[i]=prefix;
+  }
   const out=[];
   // Chinese web novels frequently start a new source paragraph mid-sentence.
   // Repair clear comma-broken continuations in both narration and dialogue
