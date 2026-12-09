@@ -1095,7 +1095,7 @@ test('Checkpoint keeps valid paragraphs across failed repair, restart and manual
   assert.match(p.prompt,/\[\[HBC1_0\|LY2-01\]\]/);
   assert.match(src,/j\.repair=plan;j\.repairAttempts=1;aiPersistWork\(j\)/);
   assert.match(src,/if\(plan\)\{j\.repair=plan;aiPersistWork\(j\);\}/);
-  assert.match(src,/checked\.accepted\.length&&j\.repairAttempts<2/);
+  assert.match(src,/if\(plan&&j\.repairAttempts<2\)/);
   assert.match(src,/aiRestoreWork\(parts,sample\?null:book\.epubAIWork,data\.index,signature\)/);
   assert.match(src,/partial\};\s*window\.hbookAISaveBooks/);
 });
@@ -1420,4 +1420,46 @@ test('Select all targets each editable field without changing or saving its text
   fields[ids[0]].value='';
   assert.equal(h.aiSelectAllText(ids[0]),false);
   assert.equal(fields[ids[0]].focusCalls,1);
+});
+
+
+test('A resumed single invalid paragraph gets a focused bounded retry with full transport, preserving all 44 accepted paragraphs',()=>{
+  const entries=Array.from({length:45},(_,id)=>({id,text:id===0?'第12章 测试':'测试段落'+id,title:id===0}));
+  const group={entries,source:entries.map(e=>e.text).join('\n\n')};
+  const raw=JSON.stringify({translations:entries.map(e=>({id:e.id,text:e.id===0?'Chương 12: Thử nghiệm':e.id===26?'Miêu nhân 猫人.':'Bản dịch '+e.id+'.'}))});
+  const plan=f.aiPlanRepair(group,f.aiInspectTranslation(raw,group,'STOP',true));
+  assert.equal(plan.accepted.length,44);
+  const checkpoint=JSON.parse(JSON.stringify({index:1,signature:'same',results:[null],partial:{partNo:0,accepted:plan.accepted,invalid:plan.invalid}}));
+  const restored=f.aiRestoreWork([group],checkpoint,1,'same');
+  assert.match(restored.repair.issues,/Đoạn 26 còn chữ Hán/);
+  const {h,job,context,receive,posts,book}=capacityHarness();
+  Object.assign(job,{index:1,prefetch:false,parts:[group],partNo:0,results:[null],repair:restored.repair,repairResumed:true,repairAttempts:1});
+  job.prefs.translationSystem='Dịch đầy đủ.';job.prefs.translationTransport='stream';
+  Object.assign(context,{aiInspectTranslation:f.aiInspectTranslation,aiPlanRepair:f.aiPlanRepair,aiMergeRepair:f.aiMergeRepair,aiPromptFor:(j,n)=>f.aiPromptFor(j,n)});
+  let completed;
+  context.aiComplete=()=>{completed=f.aiAssemble(job.parts,job.results);h.set(null);};
+  const bad='{"translations":[{"id":26,"text":"猫人"}]}';
+  receive({action:'translated',requestId:job.requestId,finishReason:'STOP',text:bad});
+  assert.equal(h.job(),job);assert.equal(job.repairAttempts,2);assert.equal(posts.length,1);
+  assert.equal(book.epubAIWork.partial.accepted.length,44);
+  assert.equal(posts[0].transport,'full');assert.equal(job.prefs.translationTransport,'stream');
+  assert.equal(posts[0].structured,true);assert.match(posts[0].prompt,/"id":26/);assert.doesNotMatch(posts[0].prompt,/"id":25|"id":27/);
+  assert.match(posts[0].system,/không còn ký tự Hán/);assert.match(posts[0].system,/không xóa chữ Hán để che lỗi/);
+  receive({action:'translated',requestId:posts[0].requestId,finishReason:'STOP',text:'{"translations":[{"id":26,"text":"Miêu nhân."}]}'});
+  assert.equal(h.job(),null);assert.equal(posts.length,1);
+  assert.equal(completed.body.split('\n\n').length,44);
+  assert.equal(completed.body.split('\n\n')[25],'Miêu nhân.');
+});
+
+test('Repeated malformed repair responses stop after a single extra full response attempt',()=>{
+  const {group,plan}=missingRepairFixture(),{h,job,context,receive,book,posts}=capacityHarness();
+  Object.assign(job,{index:2,prefetch:false,parts:[group],partNo:0,results:[null],repair:plan,repairAttempts:1});
+  job.prefs.translationTransport='stream';
+  Object.assign(context,{aiInspectTranslation:f.aiInspectTranslation,aiPlanRepair:f.aiPlanRepair,aiMergeRepair:f.aiMergeRepair});
+  const invalid='{"translations":[]}';
+  receive({action:'translated',requestId:job.requestId,finishReason:'STOP',text:invalid});
+  assert.equal(job.repairAttempts,2);assert.equal(posts.length,1);assert.equal(posts[0].transport,'full');
+  receive({action:'translated',requestId:posts[0].requestId,finishReason:'STOP',text:invalid});
+  assert.equal(h.job(),null);assert.equal(posts.length,1);
+  assert.equal(book.epubAIWork.partial.accepted.length,81);
 });

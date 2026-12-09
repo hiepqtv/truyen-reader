@@ -779,7 +779,8 @@ function aiPlanRepair(group,checked){
   for(const e of entries){neighbors.add(e.id-1);neighbors.add(e.id+1);}
   const context=accepted.filter(e=>neighbors.has(e.id)).map(e=>aiMarker(e.id)+' '+e.text).join('\n\n').slice(0,2200);
   const issues=checked.invalid.filter(x=>ids.has(x.id)).map(x=>aiMarker(x.id)+' '+x.reason).join('\n').slice(0,900);
-  return {accepted,group:{entries,source:entries.map(e=>e.text).join('\n\n')},context,issues};
+  const invalid=checked.invalid.filter(x=>ids.has(x.id)).map(x=>({id:x.id,reason:String(x.reason||'Đoạn chưa được xác nhận.').slice(0,300)}));
+  return {accepted,group:{entries,source:entries.map(e=>e.text).join('\n\n')},context,issues,invalid};
 }
 // Validate stored paragraphs again before resuming an incomplete translation.
 function aiValidatedAccepted(group,items){
@@ -809,7 +810,8 @@ function aiRestoreWork(parts,work,index,signature){
     const saved=work.partial?.partNo===partNo?work.partial.accepted:work.results[partNo];
     const accepted=aiValidatedAccepted(group,saved);
     const ids=new Set(accepted.map(e=>e.id));
-    const invalid=group.entries.filter(e=>!ids.has(e.id)).map(e=>({id:e.id,reason:'Đoạn chưa được xác nhận.'}));
+    const savedIssues=new Map((work.partial?.partNo===partNo&&Array.isArray(work.partial.invalid)?work.partial.invalid:[]).filter(x=>Number.isInteger(x?.id)&&typeof x.reason==='string').map(x=>[x.id,x.reason.slice(0,300)]));
+    const invalid=group.entries.filter(e=>!ids.has(e.id)).map(e=>({id:e.id,reason:savedIssues.get(e.id)||'Đoạn chưa được xác nhận.'}));
     if(accepted.length===group.entries.length){results[partNo]=accepted;partNo++;}
     else repair=aiPlanRepair(group,{accepted,invalid});
   }
@@ -893,7 +895,10 @@ function aiPromptFor(job,partNo){
   const protectedEntries=group.entries.map(e=>({id:e.id,...aiProtectCodes(e)}));
   const source=structured?JSON.stringify(protectedEntries.map(e=>({id:e.id,text:e.text}))):protectedEntries.map(e=>aiMarker(e.id)+' '+e.text).join('\n\n');
   const codeRule=protectedEntries.some(e=>e.map.size)?'\nGiữ nguyên mỗi mốc [[HBC...|...]] đúng một lần tại vị trí tương ứng; không đổi, bỏ hoặc thêm mã hiệu từ từ điển.':'';
-  const system=aiTranslationInstructions(job.book,group.source,job.prefs,structured)+codeRule;
+  const repairRule=job.repair?'\nDỊCH BỔ SUNG: Chỉ dịch lại nguyên tác của các ID được yêu cầu. Không chép nguyên văn chữ Hán vào trường text, kể cả tên, thuật ngữ, ví dụ và lời giải thích. Dịch đúng ngữ cảnh hoặc chuyển tên riêng sang âm Hán Việt theo quy ước; không xóa chữ Hán để che lỗi, không bỏ ý. Giữ nguyên ID, số liệu, mốc bảo vệ và định dạng JSON.': '';
+  const focused=job.repair&&(job.repairResumed||job.repairAttempts>=2);
+  const focusRule=focused?'\nĐây là lượt sửa đoạn chưa đạt. Đọc lại nguyên tác, viết lại cả câu bằng tiếng Việt, kiểm tra từng trường text không còn ký tự Hán. Đoạn dịch lân cận và từ điển chỉ là tham khảo; không đưa nội dung tham khảo vào JSON.': '';
+  const system=aiTranslationInstructions(job.book,group.source,job.prefs,structured)+codeRule+repairRule+focusRule;
   return {system,
     prompt:['Dịch đúng mốc; không xuất lại ngữ cảnh.',
       context?'CUỐI CHƯƠNG TRƯỚC (tham khảo):\n'+context:'',
@@ -1261,7 +1266,7 @@ function aiJobError(message,code=0,retryAt=0){
 }
 function aiPersistWork(j){
   if(j.sample)return;
-  const partial=j.repair?.accepted?.length?{partNo:j.partNo,accepted:j.repair.accepted.slice()}:null;
+  const partial=j.repair?.accepted?.length?{partNo:j.partNo,accepted:j.repair.accepted.slice(),invalid:j.repair.invalid||[]}:null;
   j.book.epubAIWork={index:j.index,signature:j.signature,results:j.results.slice(),partial};
   window.hbookAISaveBooks?.();
 }
@@ -1304,7 +1309,8 @@ function aiSendPart(){
   j.received=0;j.requestStarted=Date.now();j.networkRetried=false;j.fallbackCount=0;j.fallbackNotice='';j.stage='Chờ xác nhận gửi';
   j.capacityWaitingUntil=0;j.capacityWaitSerial=0;j.capacityWaitPrior=j.capacityWaitAllowance||0;
   const {system,prompt}=aiPromptFor(j,j.partNo);
-  const transport=j.sample?'stream':j.prefs.translationTransport==='full'?'full':'stream';
+  // A bounded second repair uses full response, without changing saved transport or model.
+  const transport=j.sample?'stream':j.prefs.translationTransport==='full'||(j.repair&&j.repairAttempts>=2)?'full':'stream';
   j.transport=transport;
   aiEl('epubAIMetrics').textContent=(transport==='full'?'Non-streaming':'Streaming')+' · nguyên tác '+(j.repair?j.repair.group.source:j.parts[j.partNo].source).length+' ký tự · yêu cầu '+(system.length+prompt.length)+' ký tự · chỉ dẫn '+system.length;
   aiProgress();
@@ -1327,7 +1333,7 @@ function aiStart(book,data,{prefetch=false,force=false,sample=false}={}){
   // Explicit retranslation resumes only unfinished work with the same source,
   // model and prompts. Completed chapters remain separate and intact.
   const work=aiRestoreWork(parts,sample?null:book.epubAIWork,data.index,signature);
-  aiJob={book,index:data.index,data,parts,results:work.results,signature,partNo:work.partNo,model,prefs,prefetch,sample,manual:force||sample,started:Date.now(),received:0,requestId:'',structuredRetry:false,repair:work.repair,repairAttempts:work.repair?1:0,metrics:{calls:0,tokens:0,thoughts:0}};
+  aiJob={book,index:data.index,data,parts,results:work.results,signature,partNo:work.partNo,model,prefs,prefetch,sample,manual:force||sample,started:Date.now(),received:0,requestId:'',structuredRetry:false,repair:work.repair,repairResumed:!!work.repair,repairAttempts:work.repair?1:0,metrics:{calls:0,tokens:0,thoughts:0}};
   aiEl('epubAIMetrics').textContent='';
   aiSetBusy();aiTicker=setInterval(aiProgress,1000);aiSendPart();return true;
 }
@@ -1467,10 +1473,11 @@ function aiReceive(encoded){
       else{
         const plan=aiPlanRepair(group,{accepted:[...j.repair.accepted,...checked.accepted],invalid:checked.invalid});
         if(plan){j.repair=plan;aiPersistWork(j);}
-        // Retry only the still-invalid subset, at most twice automatically,
-        // and only if the previous repair made measurable progress.
-        if(plan&&checked.accepted.length&&j.repairAttempts<2){
-          j.repairAttempts++;aiSendPart();return;
+        // One focused retry is allowed even when the remaining subset made
+        // no progress (e.g. a single paragraph still contains Han characters).
+        // Keep all accepted paragraphs and never retry the entire chapter.
+        if(plan&&j.repairAttempts<2){
+          j.repairAttempts++;aiStatus('Thử sửa '+plan.group.entries.length+' đoạn còn lỗi bằng Non-streaming.');aiSendPart();return;
         }
         throw Error(checked.invalid[0].reason);
       }
@@ -1488,11 +1495,12 @@ function aiReceive(encoded){
       }
     }
   }catch(e){
+    if(d.finishReason==='STOP'&&!j.sample&&j.repair&&j.repairAttempts<2){j.repairAttempts++;aiPersistWork(j);aiStatus('Thử sửa đoạn còn lỗi bằng Non-streaming.');aiSendPart();return;}
     if(d.finishReason==='STOP'&&!j.sample&&!j.structuredRetry&&!j.repair){j.structuredRetry=true;aiStatus('Định dạng chưa hợp lệ: '+e.message+' Thử lại một lần bằng JSON.');aiSendPart();return;}
     const retryHint=j.prefetch?'Mở chương kế tiếp để tiếp tục phần thiếu.':'Bấm Dịch lại chương để bổ sung.';
     aiJobError((j.prefetch?'Dịch trước chưa lưu: ':'Chưa lưu: ')+e.message+(j.repair?.accepted?.length?' · Đã giữ '+j.repair.accepted.length+' đoạn hợp lệ. '+retryHint:''));return;
   }
-  j.structuredRetry=false;j.repair=null;j.repairAttempts=0;
+  j.structuredRetry=false;j.repair=null;j.repairResumed=false;j.repairAttempts=0;
   // A valid response proves that this part recovered. Let the selected
   // successful key serve subsequent parts without carrying stale exclusions.
   j.capacityTriedKeyIDs=[];
