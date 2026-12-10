@@ -1776,6 +1776,20 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             self?.reader?.evaluateJavaScript("window.HbookEpub?.receiveFanqie('\(encoded)')", completionHandler: nil)
         }
     }
+    // Retry-After is authoritative for public source errors, including HTTP 429.
+    // Supply an absolute millisecond timestamp to the reader without retrying here.
+    private func publicPageRetryAt(_ http: HTTPURLResponse) -> Double {
+        guard let raw = http.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return 0 }
+        if let seconds = Double(raw), seconds.isFinite, seconds >= 0 {
+            let deadline = (Date().timeIntervalSince1970 + seconds) * 1000
+            return deadline.isFinite ? deadline : 0
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter.date(from: raw).map { $0.timeIntervalSince1970 * 1000 } ?? 0
+    }
     private func handleFanqie(_ packet: [String: Any]) {
         guard let action = packet["action"] as? String, let link = packet["url"] as? String,
               let url = fanqiePublicURL(link) else { return }
@@ -1800,8 +1814,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             if error != nil { fail("Không kết nối được trang nguồn. Hãy thử lại hoặc mở trang gốc."); return }
             guard let http = response as? HTTPURLResponse, http.statusCode == 200,
                   let final = http.url, self.fanqiePublicURL(final.absoluteString) == url else {
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                fail("Trang nguồn không trả trang công khai (HTTP \(status))."); return
+                let http = response as? HTTPURLResponse
+                let status = http?.statusCode ?? 0
+                let retryAt = http.map { self.publicPageRetryAt($0) } ?? 0
+                self.fanqieReply(["requestId": id, "error": "Trang nguồn không trả trang công khai (HTTP \(status)).", "httpStatus": status, "retryAt": retryAt])
+                return
             }
             guard let data = data, data.count <= 5_000_000,
                   let html = String(data: data, encoding: .utf8), !html.isEmpty else {

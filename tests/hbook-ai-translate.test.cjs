@@ -1491,3 +1491,57 @@ test('Malformed inline paragraph markers cannot leak into saved prose or checkpo
   assert.throws(()=>f.aiDecodeTranslation(shortened,group,'STOP'));
   assert.doesNotThrow(()=>f.aiDecodeTranslation('[P0000] Chương 21: Tuyến phòng thủ sụp đổ\n[P0001] Hắn gầm lên.\n[P0002] “Là gián giáp thép!”',group,'STOP'));
 });
+
+
+test('Public source retries transient gateway errors only once and respects server Retry-After',async()=>{
+  const a=src.indexOf('const fanqieRequests='),b=src.indexOf('// Numbered chapters use actual ranges',a);
+  const calls=[],waits=[],clock={now:100000},replies=[];
+  const ctx={Date:{now:()=>clock.now},setTimeout:(fn,ms)=>{waits.push(ms);clock.now+=ms;fn();},
+    onlineURL:v=>v,window:{},fanqiePlainText:v=>v,onlineParseChapter:v=>v};
+  const h=vm.runInNewContext(src.slice(a,b)+'\n({fanqieFetch,fanqieRead,setFetcher:fn=>fanqieFetchOnce=fn})',ctx);
+  const err=(status,retryAt=0)=>Object.assign(Error('HTTP '+status),{httpStatus:status,retryAt});
+  h.setFetcher(async url=>{calls.push(url);const reply=replies.shift();if(reply instanceof Error)throw reply;return reply;});
+  const url='https://ixdzs.tw/read/123/p35.html';
+  replies.push(err(502), '原文');
+  assert.equal(await h.fanqieFetch(url),'原文');
+  assert.deepEqual(calls,[url,url]);assert.deepEqual(waits,[1000]);
+  for(const status of [401,403,404,429]){
+    const count=calls.length;replies.push(err(status));
+    await assert.rejects(h.fanqieFetch(url),new RegExp('HTTP '+status));assert.equal(calls.length,count+1);
+  }
+  replies.push(err(503,clock.now+60000));
+  const before=calls.length;await assert.rejects(h.fanqieFetch(url),/503/);assert.equal(calls.length,before+1);
+  replies.push(err(502),err(502));
+  const prev=calls.length;await assert.rejects(h.fanqieFetch(url),/502/);assert.equal(calls.length,prev+2);
+  replies.push(err(503,clock.now+3000),'原文');
+  assert.equal(await h.fanqieFetch(url),'原文');assert.equal(waits.at(-1),3000);
+});
+
+test('Failed chapter cooldown expires, manual retry preserves server wait, and existing originals stay intact',async()=>{
+  const a=src.indexOf('const fanqieRequests='),b=src.indexOf('// Numbered chapters use actual ranges',a);
+  const clock={now:100000},calls=[],replies=[],writes=[];
+  const ctx={Date:{now:()=>clock.now},setTimeout:(fn,ms)=>{clock.now+=ms;fn();},onlineURL:v=>v,
+    window:{hbookAISaveBooks:()=>writes.push(1)},fanqiePlainText:v=>v,onlineParseChapter:v=>v};
+  const h=vm.runInNewContext(src.slice(a,b)+'\n({fanqieRead,setFetcher:fn=>fanqieFetchOnce=fn})',ctx);
+  h.setFetcher(async url=>{calls.push(url);const reply=replies.shift();if(reply instanceof Error)throw reply;return reply;});
+  const err=(status,retryAt=0)=>Object.assign(Error('HTTP '+status),{httpStatus:status,retryAt});
+  const book={id:'book',epubIndex:0,epubChapters:[{id:'34',title:'第34章',path:'https://ixdzs.tw/read/123/p34.html'},{id:'35',title:'第35章',path:'https://ixdzs.tw/read/123/p35.html'}],fanqieOriginals:{34:'原文34'},epubEdits:{0:{translated:true,body:'Đã dịch'}},position:5,aiPrompt:'KEEP'};
+  const before=JSON.stringify(book);
+  assert.equal((await h.fanqieRead(book,0)).body,'原文34');assert.equal(calls.length,0);
+  replies.push(err(502),err(502));
+  await assert.rejects(h.fanqieRead(book,1),/502/);assert.equal(calls.length,2);
+  await assert.rejects(h.fanqieRead(book,1),/502/);assert.equal(calls.length,2);
+  assert.equal(JSON.stringify(book),before);
+  clock.now+=15001;replies.push(err(429,clock.now+60000));
+  await assert.rejects(h.fanqieRead(book,1),/429/);assert.equal(calls.length,3);
+  await assert.rejects(h.fanqieRead(book,1,true),/429/);assert.equal(calls.length,3);
+  clock.now+=60001;replies.push('原文35');
+  const results=await Promise.all([h.fanqieRead(book,1),h.fanqieRead(book,1,true)]);
+  assert.equal(calls.length,4);assert.equal(results[0].body,'原文35');assert.equal(results[1].index,1);
+  assert.equal(writes.length,1);assert.equal(book.epubIndex,0);assert.equal(book.position,5);
+  assert.equal(book.epubEdits[0].body,'Đã dịch');assert.equal(book.aiPrompt,'KEEP');assert.equal(book.fanqieOriginals[34],'原文34');
+  assert.equal((await h.fanqieRead(book,1)).body,'原文35');assert.equal(calls.length,4);
+  assert.match(native,/http\.value\(forHTTPHeaderField: "Retry-After"\)/);
+  assert.match(native,/config\.httpShouldSetCookies = false/);
+  assert.match(native,/completionHandler\(nil\)/);
+});

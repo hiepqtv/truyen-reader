@@ -363,7 +363,9 @@ function onlineApplyCatalog(book,chapters,selectedId){
   return positions.get(selectedId)??null;
 }
 
-const fanqieRequests=new Map(),fanqieRejected=new Map();
+const fanqieRequests=new Map(),fanqieRejected=new Map(),fanqieReads=new Map();
+function fanqieTransient(error){return [502,503,504].includes(Number(error?.httpStatus));}
+function fanqieRetryAt(error){const n=Number(error?.retryAt);return Number.isFinite(n)&&n>0?n:0;}
 function fanqieNative(packet){
   const handler=window.webkit?.messageHandlers?.hbookFanqie;
   if(!handler)throw Error('Cần bản Hbook IPA hỗ trợ Fanqie.');
@@ -372,7 +374,7 @@ function fanqieNative(packet){
 function fanqieOpenWebsite(url){
   const t=onlineURL(url);if(t)try{fanqieNative({action:'open',url:t});}catch(e){alert(e.message);}
 }
-function fanqieFetch(url){
+function fanqieFetchOnce(url){
   const t=onlineURL(url);if(!t)return Promise.reject(Error('Liên kết HTTPS không hợp lệ.'));
   const requestId='fq-'+Date.now()+'-'+Math.random().toString(36).slice(2,9);
   return new Promise((resolve,reject)=>{
@@ -381,11 +383,24 @@ function fanqieFetch(url){
     try{fanqieNative({action:'fetch',url:t,requestId});}catch(e){clearTimeout(timer);fanqieRequests.delete(requestId);reject(e);}
   });
 }
+// Retry only a temporary upstream gateway error, once, against the same
+// public URL. Never retry an authorization/rate-limit response or ignore
+// a server-requested wait. Do not change credentials, headers or origin.
+async function fanqieFetch(url){
+  try{return await fanqieFetchOnce(url);}
+  catch(error){
+    if(!fanqieTransient(error))throw error;
+    const wait=Math.max(1000,fanqieRetryAt(error)-Date.now());
+    if(wait>5000)throw error;
+    await new Promise(resolve=>setTimeout(resolve,wait));
+    return fanqieFetchOnce(url);
+  }
+}
 function receiveFanqie(encoded){
   let d;try{d=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))));}catch{return;}
   const req=fanqieRequests.get(d.requestId);if(!req)return;
   fanqieRequests.delete(d.requestId);clearTimeout(req.timer);
-  if(d.error)req.reject(Error(d.error));
+  if(d.error){const error=Error(d.error);error.httpStatus=Number(d.httpStatus)||0;error.retryAt=fanqieRetryAt(d);req.reject(error);}
   else if(typeof d.html==='string')req.resolve(new DOMParser().parseFromString(d.html,'text/html'));
   else req.reject(Error('Trang nguồn không trả HTML.'));
 }
@@ -394,12 +409,32 @@ async function fanqieRead(book,index,force=false){
   const saved=book.fanqieOriginals?.[c.id];
   if(saved)return {index,chapter:c.title,body:fanqiePlainText(saved)};
   const key=book.id+':'+c.id;
-  if(!force&&fanqieRejected.has(key))throw Error(fanqieRejected.get(key));
-  try{
-    const body=onlineParseChapter(await fanqieFetch(c.path),c.title,book);
-    (book.fanqieOriginals ||= {})[c.id]=body;
-    window.hbookAISaveBooks?.();const actual=book.epubChapters.findIndex(x=>x.id===c.id);if(actual<0)throw Error('Chương không còn trong mục lục.');return {index:actual,chapter:c.title,body};
-  }catch(e){fanqieRejected.set(key,e.message);throw e;}
+  // Prefetch and reader navigation share an in-flight request for this chapter.
+  if(fanqieReads.has(key))return fanqieReads.get(key);
+  const prior=fanqieRejected.get(key),now=Date.now();
+  if(prior){
+    // The explicit retry button may bypass the local cooldown, not Retry-After.
+    if(now<fanqieRetryAt(prior.error)||(!force&&now<prior.until))throw prior.error;
+    fanqieRejected.delete(key);
+  }
+  const work=(async()=>{
+    try{
+      const body=onlineParseChapter(await fanqieFetch(c.path),c.title,book);
+      const actual=book.epubChapters.findIndex(x=>x.id===c.id);
+      if(actual<0)throw Error('Chương không còn trong mục lục.');
+      (book.fanqieOriginals ||= {})[c.id]=body;
+      fanqieRejected.delete(key);
+      window.hbookAISaveBooks?.();return {index:actual,chapter:c.title,body};
+    }catch(error){
+      const until=Math.max(Date.now()+(fanqieTransient(error)?15000:60000),fanqieRetryAt(error));
+      // Bound the error cache: it must not permanently blacklist a chapter.
+      fanqieRejected.delete(key);fanqieRejected.set(key,{error,until});
+      if(fanqieRejected.size>256)fanqieRejected.delete(fanqieRejected.keys().next().value);
+      throw error;
+    }
+  })();
+  fanqieReads.set(key,work);
+  try{return await work;}finally{if(fanqieReads.get(key)===work)fanqieReads.delete(key);}
 }
 // Numbered chapters use actual ranges; front matter stays accessible.
 const CHAPTER_TAB_SIZE=50;
