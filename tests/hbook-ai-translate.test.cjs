@@ -783,7 +783,7 @@ test('Compact translation labels preserve persisted values, controls and useful 
     assert.ok(ui.includes('id="'+id+'"'),id+' retained');
   }
   assert.match(src,/translationTransport:aiEl\('epubAITransport'\)\.value/);
-  assert.match(src,/j\.sample\?'stream':j\.prefs\.translationTransport==='full'\|\|\(j\.repair&&j\.repairAttempts>=2\)\?'full':'stream'/);
+  assert.match(src,/j\.sample\?'stream':j\.prefs\.translationTransport==='full'\|\|\(j\.repair&&j\.repairAttempts>=2\)\|\|j\.plainRepair\?'full':'stream'/);
   assert.match(src,/system\.length\+prompt\.length/);
   assert.match(src,/d\.error/);
   assert.match(src,/j\.metrics\.tokens/);
@@ -1443,9 +1443,9 @@ test('A resumed single invalid paragraph gets a focused bounded retry with full 
   assert.equal(h.job(),job);assert.equal(job.repairAttempts,2);assert.equal(posts.length,1);
   assert.equal(book.epubAIWork.partial.accepted.length,44);
   assert.equal(posts[0].transport,'full');assert.equal(job.prefs.translationTransport,'stream');
-  assert.equal(posts[0].structured,true);assert.match(posts[0].prompt,/"id":26/);assert.doesNotMatch(posts[0].prompt,/"id":25|"id":27/);
+  assert.equal(posts[0].structured,false);assert.match(posts[0].prompt,/NGUYÊN TÁC DUY NHẤT CẦN DỊCH:\n测试段落26/);assert.doesNotMatch(posts[0].prompt,/测试段落25|测试段落27/);assert.match(posts[0].prompt,/猫人/);
   assert.match(posts[0].system,/không còn ký tự Hán/);assert.match(posts[0].system,/không xóa chữ Hán để che lỗi/);
-  receive({action:'translated',requestId:posts[0].requestId,finishReason:'STOP',text:'{"translations":[{"id":26,"text":"Miêu nhân."}]}'});
+  receive({action:'translated',requestId:posts[0].requestId,finishReason:'STOP',text:'Miêu nhân.'});
   assert.equal(h.job(),null);assert.equal(posts.length,1);
   assert.equal(completed.body.split('\n\n').length,44);
   assert.equal(completed.body.split('\n\n')[25],'Miêu nhân.');
@@ -1544,4 +1544,37 @@ test('Failed chapter cooldown expires, manual retry preserves server wait, and e
   assert.match(native,/http\.value\(forHTTPHeaderField: "Retry-After"\)/);
   assert.match(native,/config\.httpShouldSetCookies = false/);
   assert.match(native,/completionHandler\(nil\)/);
+});
+
+
+test('Single Han repair resumes in plain mode with local instructions and preserves 75 accepted paragraphs',()=>{
+  const entries=Array.from({length:76},(_,id)=>({id,text:id===0?'第5章 试验':id===56?'猫人走向AB-12。':'测试段落'+id,title:id===0}));
+  const group={entries,source:entries.map(e=>e.text).join('\n\n')};
+  const raw=JSON.stringify({translations:entries.map(e=>({id:e.id,text:e.id===0?'Chương 5: Thử nghiệm':e.id===56?'Miêu nhân 猫人 đi tới AB-12.':'Bản dịch '+e.id+'.'}))});
+  const plan=f.aiPlanRepair(group,f.aiInspectTranslation(raw,group,'STOP',true));
+  assert.equal(plan.accepted.length,75);
+  const checkpoint=JSON.parse(JSON.stringify({index:4,signature:'same',results:[null],partial:{partNo:0,accepted:plan.accepted,invalid:plan.invalid}}));
+  const restored=f.aiRestoreWork([group],checkpoint,4,'same');
+  assert.equal(restored.repair.invalid[0].han,'猫人');
+  const job={book:{aiPrompt:'Quy ước riêng của truyện.',aiDictionary:'猫人=miêu nhân\n走向=走向\n其他=khác'},prefs:{translationSystem:'FULL_SYSTEM_SENTINEL',translationStyle:'Văn phong tự nhiên.'},index:4,parts:[group],repair:restored.repair,repairResumed:true,repairAttempts:1};
+  const p=f.aiPromptFor(job,0);
+  assert.equal(p.plainRepair,true);
+  assert.match(p.system,/Quy ước riêng của truyện/);
+  assert.match(p.system,/Văn phong tự nhiên/);
+  assert.match(p.system,/猫人 = miêu nhân/);
+  assert.doesNotMatch(p.system,/走向 = 走向|其他 = khác|FULL_SYSTEM_SENTINEL/);
+  assert.match(p.prompt,/猫人走向\[\[HBC56_0\|AB-12\]\]。/);
+  assert.doesNotMatch(p.prompt,/测试段落55|测试段落57/);
+  const repaired=f.aiInspectTranslation('Miêu nhân tiến về phía [[HBC56_0|AB-12]].',restored.repair.group,'STOP','plain-repair');
+  assert.equal(repaired.invalid.length,0);
+  const merged=f.aiMergeRepair(group,restored.repair.accepted,repaired.accepted);
+  assert.equal(merged.length,76);
+  assert.equal(merged[56].text,'Miêu nhân tiến về phía AB-12.');
+  assert.equal(merged[55].text,'Bản dịch 55.');
+  assert.equal(merged[57].text,'Bản dịch 57.');
+  assert.equal(f.aiAssemble([group],[merged]).body.split('\n\n').length,75);
+  for(const bad of ['猫人 tới AB-12.', '[P0056] Miêu nhân tới AB-12.', 'Miêu nhân tới nơi.'])assert.equal(f.aiInspectTranslation(bad,restored.repair.group,'STOP','plain-repair').invalid.length,1);
+  assert.throws(()=>f.aiInspectTranslation('{"translations":[{"id":56,"text":"Miêu nhân tới AB-12."}]}',restored.repair.group,'STOP','plain-repair'));
+  assert.throws(()=>f.aiInspectTranslation('Miêu nhân tới AB-12.',restored.repair.group,'MAX_TOKENS','plain-repair'));
+  assert.throws(()=>f.aiInspectTranslation('Miêu nhân tới AB-12.',group,'STOP','plain-repair'));
 });
