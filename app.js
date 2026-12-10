@@ -32,7 +32,7 @@ function hbookBrightnessMessage(action,value){
 function show(name){
   if(name!=='library')closeBookInfo(false);
   for(const x of ['library','form','reader'])$(x).classList.toggle('hidden',x!==name);
-  if(name!=='reader'){$('epubToc').classList.add('hidden');window.HbookEpub?.readerClosed?.();}
+  if(name!=='reader'){for(const id of ['readerMenu','epubToc','dictionaryScreen'])$(id).classList.add('hidden');window.HbookEpub?.closeCatalog?.();window.HbookEpub?.readerClosed?.();}
   hbookBrightnessMessage('readerVisibility',name==='reader');
 }
 window.hbookBrightnessSync=value=>{
@@ -125,7 +125,42 @@ window.hbookAISetPrefs=change=>{
   saveSettings();
 };
 window.hbookAIGetGlossary=()=>dictionary?.enabled&&Array.isArray(dictionary.rules)?dictionary.rules:[];
-window.hbookAICloseReaderMenu=()=>{$('readerMenu').classList.add('hidden');};
+window.hbookAICloseReaderMenu=()=>{menu(false);$('epubToc').classList.add('hidden');};
+window.hbookDisplayBookTitle=bookDisplayTitle;
+function readerSettingsVisible(){return ['readerMenu','epubToc','fanqieScreen','epubAIScreen'].some(id=>!$(id).classList.contains('hidden'));}
+function hideReaderSettingsPanels(){
+  menu(false);$('epubToc').classList.add('hidden');
+  window.HbookEpub?.closeCatalog?.();window.HbookEpub?.suspendConfig?.();
+}
+function mayLeaveReaderSettings(){return window.HbookEpub?.finishConfig?.()!==false;}
+function closeReaderSettings(){
+  if(!mayLeaveReaderSettings())return false;
+  hideReaderSettingsPanels();return true;
+}
+function syncReaderSettingsTabs(){
+  const reading=window.hbookAIReaderVisible(),book=active();
+  for(const btn of document.querySelectorAll('[data-settings-tab]')){
+    const tab=btn.dataset.settingsTab;
+    btn.disabled=!book||(tab==='toc'?!readerCatalogKind(book):!reading);
+  }
+}
+window.hbookMayLeaveSettings=mayLeaveReaderSettings;
+window.hbookCloseSettings=closeReaderSettings;
+window.hbookPrepareCatalog=()=>{menu(false);$('epubToc').classList.add('hidden');window.HbookEpub?.suspendConfig?.();syncReaderSettingsTabs();};
+function selectReaderSettingsTab(tab){
+  if(!active())return;
+  if(tab==='toc'&&!readerCatalogKind(active()))return;
+  if(tab!=='toc'&&!window.hbookAIReaderVisible())return;
+  hideReaderSettingsPanels();
+  if(tab==='appearance')menu(true);
+  else if(tab==='toc')readerTableOfContents();
+  else if(tab==='translate')window.HbookEpub?.openConfig?.();
+  syncReaderSettingsTabs();
+}
+function toggleReaderSettings(){
+  if(readerSettingsVisible())closeReaderSettings();
+  else selectReaderSettingsTab('appearance');
+}
 function hbookEpubNotice(err){alert('Hbook: '+(err?.message||String(err)));}
 window.hbookFanqieUpdated=()=>{save();if(!$('library').classList.contains('hidden'))renderBooks();};
 window.hbookAddEpub=(book,openAfter=true)=>{
@@ -136,8 +171,7 @@ window.hbookAddEpub=(book,openAfter=true)=>{
 };
 window.hbookRenderEpub=(book,atEnd,restorePosition)=>{
   activeId=book.id;
-  $('epubTocBtn').classList.remove('hidden');
-  show('reader');
+  show('reader');syncReaderSettingsTabs();
   $('readerCaption').textContent=book.chapter||book.title;
   save();
   setAppearance();
@@ -166,7 +200,11 @@ function epubTableOfContents(){
   const book=active();if(book?.type!=='epub')return;
   if(isOnlineBook(book)){HbookEpub.fanqieCatalog(book);return;}
   const host=$('epubTocList'),tabs=$('epubTocTabs');
-  const pages=HbookEpub.chapterPages(book.epubChapters.map((c,i)=>({c,i})));
+  const all=book.epubChapters.map((c,i)=>({c,i}));
+  let pages=HbookEpub.chapterPages(all);
+  $('epubTocTitle').textContent=bookDisplayTitle(book);
+  $('epubTocSearch').value='';
+  const source=$('epubTocSource');source.hidden=!book.url;source.onclick=()=>openOriginal(book.url);
   $('epubToc').classList.remove('hidden');
   const render=(page,focusCurrent=false)=>{
     host.replaceChildren();
@@ -179,13 +217,19 @@ function epubTableOfContents(){
       button.className='epub-toc-entry'+(i===book.epubIndex?' current':'');
       if(i===book.epubIndex)current=button;
       button.onclick=async()=>{
-        $('epubToc').classList.add('hidden');
+        if(!closeReaderSettings())return;
         try{await HbookEpub.jump(book,i)}catch(e){hbookEpubNotice(e)}
       };
       host.append(button);
     }
     host.scrollTop=focusCurrent&&current?Math.max(0,current.offsetTop-94):0;
   };
+  $('epubTocSearch').oninput=()=>{
+    const q=$('epubTocSearch').value.trim().toLowerCase();
+    const rows=all.filter(({c,i})=>!q||(/^\d+$/.test(q)?Number((String(c.title||'')+' '+String(book.epubEdits?.[i]?.title||'')).match(/(?:第\s*|Chương\s*)(\d+)/iu)?.[1])===Number(q):(String(c.title||'')+' '+String(book.epubEdits?.[i]?.title||'')).toLowerCase().includes(q)));
+    pages=HbookEpub.chapterPages(rows);render(0);
+  };
+  $('epubTocLatest').onclick=()=>{if(!all.length||!closeReaderSettings())return;HbookEpub.jump(book,all.length-1).catch(hbookEpubNotice);};
   render(HbookEpub.chapterPageFor(pages,book.epubIndex??0),true);
 }
 function deleteLibraryBook(id){
@@ -424,7 +468,7 @@ window.vibookImportChapter = function(packet){ importChapterPacket(packet); retu
 function receiveChapterFromHash(){const hash=location.hash;if(!hash.startsWith('#import='))return;try{const token=hash.slice(8).replace(/-/g,'+').replace(/_/g,'/');const bin=atob(token);const bytes=Uint8Array.from(bin,c=>c.charCodeAt(0));const p=JSON.parse(new TextDecoder().decode(bytes));importChapterPacket(p);history.replaceState(null,'',location.pathname+location.search)}catch(e){history.replaceState(null,'',location.pathname+location.search);alert('Không nhập được chương: '+e.message)}}
 window.addEventListener('message',event=>{if(event.source!==window||event.origin!==location.origin||event.data?.type!=='TR_EXTENSION_CHAPTER')return;try{importChapterPacket(event.data.payload);window.postMessage({type:'TR_READER_IMPORTED',url:event.data.payload.url},'*')}catch(e){console.warn('Import failed',e);window.postMessage({type:'TR_READER_IMPORT_ERROR',message:String(e.message)},'*')}});
 
-function openBook(id){const b=books.find(x=>x.id===id);if(!b)return;activeId=id;$('epubTocBtn').classList.toggle('hidden',!readerCatalogKind(b));if(b.type==='epub'){HbookEpub.open(b).catch(hbookEpubNotice);return}if(!b.body.trim()){if(b.url){openOriginal(b.url)}else{edit(id)}return}show('reader');$('readerCaption').textContent=b.chapter||b.title;setAppearance();requestAnimationFrame(()=>{paginate();setPage(Math.min(b.position||0,pages-1));document.fonts?.ready.then(()=>{if(activeId===id&&!$('reader').classList.contains('hidden'))paginate()})})}
+function openBook(id){const b=books.find(x=>x.id===id);if(!b)return;activeId=id;if(b.type==='epub'){HbookEpub.open(b).catch(hbookEpubNotice);return}if(!b.body.trim()){if(b.url){openOriginal(b.url)}else{edit(id)}return}show('reader');$('readerCaption').textContent=b.chapter||b.title;setAppearance();requestAnimationFrame(()=>{paginate();setPage(Math.min(b.position||0,pages-1));document.fonts?.ready.then(()=>{if(activeId===id&&!$('reader').classList.contains('hidden'))paginate()})})}
 function cleanText(s){return s.replace(/\r\n?/g,'\n').trim()}
 
 function stripWebsiteFooter(value){
@@ -708,6 +752,7 @@ function cachedAdjacent(b,step){
     .find(c=>chapterNumber(c.chapter)===current+step&&typeof c.body==='string'&&c.body.trim());
 }
 function next(){
+  if(readerSettingsVisible()){closeReaderSettings();return;}
   if(page<pages-1){setPage(page+1);return}
   const b=active();if(!b)return;
   if(b.type==='epub'){
@@ -720,6 +765,7 @@ function next(){
   alert('Chưa có chương tiếp theo trong thư viện. Hãy mở chương tiếp theo trên Safari để nhập.');
 }
 function previous(){
+  if(readerSettingsVisible()){closeReaderSettings();return;}
   if(page>0){setPage(page-1);return}
   const b=active();if(!b)return;
   if(b.type==='epub'){
@@ -731,12 +777,12 @@ function previous(){
   if(validChapterLink(b.prevUrl)){openOriginal(b.prevUrl);return}
   alert('Chưa lưu chương trước hoặc chưa tìm thấy liên kết. Hãy mở chương trước trên Safari và bấm Đọc bằng Hbook một lần.');
 }
-function menu(showMenu){$('readerMenu').classList.toggle('hidden',!showMenu)}
+function menu(showMenu){$('readerMenu').classList.toggle('hidden',!showMenu);if(showMenu)$('readerMenu').querySelector('.reader-settings-body').scrollTop=0;}
 const FONT_DB='reader-personal-font-v1';
 function fontDatabase(){return new Promise((resolve,reject)=>{const req=indexedDB.open(FONT_DB,1);req.onupgradeneeded=()=>req.result.createObjectStore('fonts');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
 async function savePersonalFont(file){const db=await fontDatabase();await new Promise((resolve,reject)=>{const tx=db.transaction('fonts','readwrite');tx.objectStore('fonts').put(file,'Bookerly');tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});db.close();await loadPersonalFont()}
 async function loadPersonalFont(){try{const db=await fontDatabase();const blob=await new Promise((resolve,reject)=>{const tx=db.transaction('fonts','readonly');const q=tx.objectStore('fonts').get('Bookerly');q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});db.close();if(!blob)return;const font=new FontFace('ReaderBookerly',await blob.arrayBuffer());await font.load();document.fonts.add(font);document.documentElement.classList.add('has-personal-bookerly');if(!$('reader').classList.contains('hidden'))requestAnimationFrame(paginate)}catch(e){console.warn('Font cá nhân chưa tải được',e)}}
-function setAppearance(){if(!['dark','paper','white'].includes(settings.theme))settings.theme=settings.light?'paper':'dark';document.body.classList.toggle('light',settings.theme==='paper');document.body.classList.toggle('white',settings.theme==='white');document.documentElement.style.setProperty('--reader-size',settings.size+'px');document.documentElement.style.setProperty('--reader-line',settings.line);document.documentElement.style.setProperty('--reader-font',settings.font==='Bookerly'?"'ReaderBookerly','Literata','Iowan Old Style',Georgia,serif":settings.font==='Literata'?"'Literata','Iowan Old Style',Georgia,serif":settings.font==='Iowan'?"'Iowan Old Style',Georgia,serif":settings.font==='Georgia'?'Georgia,serif':'-apple-system,sans-serif');$('fontSize').value=settings.size;$('fontValue').textContent=settings.size;$('lineHeight').value=settings.line;$('lineValue').textContent=settings.line;document.querySelectorAll('.theme-choice').forEach(b=>{const active=b.dataset.theme===settings.theme;b.setAttribute('aria-pressed',String(active));b.classList.toggle('selected',active)});$('fontBtn').textContent='Font: '+settings.font}
+function setAppearance(){if(!['dark','paper','white'].includes(settings.theme))settings.theme=settings.light?'paper':'dark';document.body.classList.toggle('light',settings.theme==='paper');document.body.classList.toggle('white',settings.theme==='white');document.documentElement.style.setProperty('--reader-size',settings.size+'px');document.documentElement.style.setProperty('--reader-line',settings.line);document.documentElement.style.setProperty('--reader-font',settings.font==='Bookerly'?"'ReaderBookerly','Literata','Iowan Old Style',Georgia,serif":settings.font==='Literata'?"'Literata','Iowan Old Style',Georgia,serif":settings.font==='Iowan'?"'Iowan Old Style',Georgia,serif":settings.font==='Georgia'?'Georgia,serif':'-apple-system,sans-serif');$('fontSize').value=settings.size;$('fontValue').textContent=settings.size;$('lineHeight').value=settings.line;$('lineValue').textContent=Number(settings.line).toFixed(2);document.querySelectorAll('.theme-choice').forEach(b=>{const active=b.dataset.theme===settings.theme;b.setAttribute('aria-pressed',String(active));b.classList.toggle('selected',active)});$('fontBtn').value=settings.font||'Bookerly'}
 function reflow(){const b=active();const frac=(pages>1?page/(pages-1):0);settings.size=Number($('fontSize').value);settings.line=Number($('lineHeight').value);saveSettings();setAppearance();requestAnimationFrame(()=>{paginate();setPage(Math.round(frac*(pages-1)))})}
 $('bookInfoClose').onclick=()=>closeBookInfo();
 $('bookInfoOverlay').onclick=e=>{if(e.target===$('bookInfoOverlay'))closeBookInfo();};
@@ -833,16 +879,28 @@ $('epubImportConfirm').onclick=async()=>{
   }else epubStatus('Chưa nhập được sách. Vui lòng thử lại.');
   if(errors.length)alert('Lỗi '+errors.length+' tệp EPUB:\n'+errors.slice(0,3).join('\n'));
 };
-$('epubTocBtn').onclick=readerTableOfContents;
-$('epubTocClose').onclick=()=>$('epubToc').classList.add('hidden');
+document.querySelectorAll('[data-settings-tab]').forEach(btn=>btn.onclick=()=>{if(btn.getAttribute('aria-pressed')!=='true')selectReaderSettingsTab(btn.dataset.settingsTab);});
+$('epubTocClose').onclick=closeReaderSettings;
 $('addBtn').onclick=()=>edit(null);
 $('saveBtn').onclick=persistForm;document.querySelectorAll('[data-back="library"]').forEach(x=>x.onclick=()=>{renderBooks();show('library')});$('removeBtn').onclick=()=>deleteLibraryBook(formId);$('openOrigBtn').onclick=()=>openOriginal($('urlInput').value.trim());$('importBtn').onclick=()=>$('fileInput').click();$('fileInput').onchange=async e=>{const f=e.target.files?.[0];if(!f)return;if(f.size>5*1024*1024){alert('Tệp TXT phải nhỏ hơn 5 MB.');return}const buf=await f.arrayBuffer();const decoder=new TextDecoder('utf-8');$('bodyInput').value=decoder.decode(buf);e.target.value=''};
 $('dictionaryOpen').onclick=openDictionary;
 $('dictionaryAdd').onclick=()=>dictionaryRow();
 $('dictionarySave').onclick=saveDictionary;
 $('dictionaryCancel').onclick=closeDictionary;
-$('readerBack').onclick=()=>{menu(false);renderBooks();show('library')};$('menuLibrary').onclick=()=>{menu(false);renderBooks();show('library')};$('readerEdit').onclick=()=>menu($('readerMenu').classList.contains('hidden'));// Both side touch areas always advance a page. Only a rightward swipe goes back.
-$('touchLeft').onclick=next;$('touchRight').onclick=next;$('touchCenter').onclick=()=>menu($('readerMenu').classList.contains('hidden'));$('closeMenu').onclick=()=>menu(false);$('chapterProgress').oninput=e=>setPage(Number(e.target.value)-1);$('fontSize').oninput=reflow;$('lineHeight').oninput=reflow;$('brightnessLevel').oninput=updateBrightness;document.querySelectorAll('.theme-choice').forEach(btn=>btn.addEventListener('click',()=>{settings.theme=btn.dataset.theme;settings.light=settings.theme==='paper';saveSettings();setAppearance()}));$('personalFontBtn').onclick=()=>$('personalFontFile').click();$('personalFontFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>4000000||!file.name.toLowerCase().endsWith('.ttf')){alert('Chỉ chọn tệp Bookerly.ttf (tối đa 4MB), không chọn tệp ZIP.');return}try{await savePersonalFont(file);settings.font='Bookerly';saveSettings();setAppearance();alert('Đã nạp font Bookerly trên thiết bị này. Font không được tải lên GitHub.')}catch(err){alert('Không lưu được font: '+err.message)}finally{e.target.value=''}};$('fontBtn').onclick=()=>{const opts=['Bookerly','Literata','Iowan','Georgia','System'];settings.font=opts[(opts.indexOf(settings.font)+1)%opts.length];saveSettings();setAppearance();requestAnimationFrame(paginate)};$('sourceBtn').onclick=()=>{const b=active();openOriginal(isOnlineBook(b)?(b.epubChapters?.[b.epubIndex]?.path||b.url):b?.url);};$('editBtn').onclick=()=>{menu(false);edit(activeId)};
+$('readerBack').onclick=()=>{if(!closeReaderSettings())return;renderBooks();show('library')};$('readerEdit').onclick=toggleReaderSettings;// Both side touch areas always advance a page. Only a rightward swipe goes back.
+$('touchLeft').onclick=next;$('touchRight').onclick=next;$('touchCenter').onclick=toggleReaderSettings;$('closeMenu').onclick=closeReaderSettings;$('chapterProgress').oninput=e=>setPage(Number(e.target.value)-1);$('fontSize').oninput=reflow;$('lineHeight').oninput=reflow;$('brightnessLevel').oninput=updateBrightness;document.querySelectorAll('.theme-choice').forEach(btn=>btn.addEventListener('click',()=>{settings.theme=btn.dataset.theme;settings.light=settings.theme==='paper';saveSettings();setAppearance()}));$('personalFontFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>4000000||!file.name.toLowerCase().endsWith('.ttf')){alert('Chỉ chọn tệp Bookerly.ttf (tối đa 4MB), không chọn tệp ZIP.');return}try{await savePersonalFont(file);settings.font='Bookerly';saveSettings();setAppearance()}catch(err){alert('Không lưu được font: '+err.message)}finally{e.target.value=''}};$('fontBtn').onchange=e=>{
+  const value=e.target.value;
+  if(value==='import'){$('fontBtn').value=settings.font||'Bookerly';$('personalFontFile').click();return;}
+  if(!['Bookerly','Literata','Iowan','Georgia','System'].includes(value))return;
+  const frac=pages>1?page/(pages-1):0;
+  settings.font=value;saveSettings();setAppearance();
+  requestAnimationFrame(()=>{paginate();setPage(Math.round(frac*(pages-1)));});
+};
+document.querySelectorAll('[data-reader-step]').forEach(btn=>btn.onclick=()=>{
+  const input=$(btn.dataset.readerStep);
+  const value=Math.min(Number(input.max),Math.max(Number(input.min),Number(input.value)+Number(btn.dataset.delta)*Number(input.step)));
+  input.value=String(Number(value.toFixed(2)));reflow();
+});
 // Compact iPhone local time in place of the redundant ellipsis icon.
 function updateHeaderClock(){
   const el=$('readerEdit');if(!el)return;

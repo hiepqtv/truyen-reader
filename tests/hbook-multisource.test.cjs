@@ -139,9 +139,9 @@ test('Single chapter-list button routes by active book and does not inject a dup
   ctx.window={};actions=[];h.readerTableOfContents();
   assert.equal(actions[0],'https://truyendichai.top/story');
   const header=html.slice(html.indexOf('id="readerHeader"'),html.indexOf('</header>',html.indexOf('id="readerHeader"')));
-  assert.equal((header.match(/☷/g)||[]).length,1);
-  assert.match(header,/id="epubTocBtn"/);
-  assert.match(app,/\$\('epubTocBtn'\)\.onclick=readerTableOfContents/);
+  assert.doesNotMatch(header,/id="epubTocBtn"|☷/);
+  assert.match(html,/<button id="epubTocBtn" type="button" data-settings-tab="toc"/);
+  assert.match(app,/if\(tab==='toc'\)readerTableOfContents\(\)/);
   assert.doesNotMatch(swift,/catalogButtonScript|autoCatalogButton|__autoReaderCatalogButton/);
   assert.match(swift,/info\["action"\] as\? String == "catalog"/);
   assert.match(app,/HbookEpub\.fanqieCatalog\(book\)/);

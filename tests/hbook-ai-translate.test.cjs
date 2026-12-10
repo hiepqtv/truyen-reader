@@ -93,8 +93,8 @@ test('Pasting or importing prompt text stages a draft and never writes before Sa
   }
   h.aiFlushConfig();assert.equal(book.aiPrompt,'Draft file');
   assert.equal(events.filter(e=>e.book).length,1);
-  assert.match(html,/<button id="epubAISave" type="button" disabled>Lưu<\/button>/);
-  assert.match(html,/<button id="epubAIClose" type="button">Đóng<\/button>/);
+  assert.match(html,/<button id="epubAISave" type="button" disabled>Lưu cài đặt<\/button>/);
+  assert.match(html,/<button id="epubAIClose" type="button" aria-label="Đóng cài đặt">×<\/button>/);
   assert.doesNotMatch(src,/oninput=aiQueueConfigSave|onchange=aiFlushConfig|addEventListener\('pagehide',aiFlushConfig\)/);
 });
 
@@ -390,7 +390,7 @@ test('All editable translation settings have clear and replace-paste controls',(
 
 test('Global prompts restore after app.js and persist independently from the selected book',()=>{
   assert.match(src,/if\(typeof window\.hbookAIGetPrefs!=='function'\)document\.addEventListener\('DOMContentLoaded',setupAi/);
-  assert.match(src,/aiBook=book;aiLoadBookConfig\(book\);aiLoadSharedConfig\(\)/);
+  assert.match(src,/if\(aiBook!==book\)\{\s*aiBook=book;aiLoadSharedConfig\(\);\s*if\(book\.type==='epub'\)aiLoadBookConfig\(book\)/);
   assert.match(src,/window\.addEventListener\('pagehide',aiStopPaste\)/);
   const a=src.indexOf('function aiConfigVisible('),b=src.indexOf('function aiRenderKeyPool(',a);
   let prefs={translationSystem:'Hệ thống đã lưu',translationStyle:'Phong cách đã lưu',glossary:true},writes=0;
@@ -1624,4 +1624,44 @@ test('iXdzs sparse catalog never skips 51 to 86 and follows only a verified publ
   assert.ok(!calls.includes(path(86)));
   assert.match(src,/const missing=ixdzsMissingNeighbor\(book,index,1\)/);
   assert.match(src,/if\(stillHere\(\)\)fanqieActivate\(book,ixdzsApplyNeighbor/);
+});
+
+
+test('Switching settings tabs preserves the unsaved translation draft, job and explicit Save contract',()=>{
+  const {h,ctx,prefs,book,fields,events}=settingsHarness();
+  const a=src.indexOf('function aiSuspendConfig('),b=src.indexOf('let aiKeySnapshot',a);
+  ctx.aiConfigVisible=()=>!fields.epubAIScreen.classList.hidden;
+  ctx.aiCloseConfig=h.aiCloseConfig;
+  const tabs=vm.runInNewContext(src.slice(a,b)+'\n({aiSuspendConfig,aiFinishConfig})',ctx);
+  const before=JSON.stringify({prefs,book}),job=ctx.aiJob;
+  fields.epubAIBookPrompt.value='Unsaved draft';h.aiConfigChanged();
+  tabs.aiSuspendConfig();assert.equal(fields.epubAIScreen.classList.hidden,true);
+  assert.equal(fields.epubAIBookPrompt.value,'Unsaved draft');assert.equal(ctx.aiBook,book);assert.equal(ctx.aiJob,job);
+  assert.equal(JSON.stringify({prefs,book}),before);assert.equal(events.length,0);
+  assert.equal(tabs.aiFinishConfig(),false);assert.equal(fields.epubAIBookPrompt.value,'Unsaved draft');
+  ctx.confirm=()=>true;assert.equal(tabs.aiFinishConfig(),true);
+  assert.equal(fields.epubAIBookPrompt.value,book.aiPrompt);assert.equal(ctx.aiJob,job);
+  assert.equal(events.length,0);assert.equal(JSON.stringify({prefs,book}),before);
+});
+
+test('All reader settings sheets share three tabs, with font import in the selector and Save in a fixed footer',()=>{
+  const app=fs.readFileSync('app.js','utf8'),css=fs.readFileSync('style.css','utf8');
+  const ids=Array.from(html.matchAll(/\bid="([^"]+)"/g),m=>m[1]);assert.equal(new Set(ids).size,ids.length);
+  for(const id of ['readerMenu','epubToc','fanqieScreen','epubAIScreen']){
+    const start=html.indexOf('id="'+id+'"'),end=html.indexOf('</nav>',start);
+    const nav=html.slice(start,end);
+    assert.deepEqual(Array.from(nav.matchAll(/data-settings-tab="([^"]+)"/g),m=>m[1]),['toc','appearance','translate']);
+    assert.equal((nav.match(/aria-pressed="true"/g)||[]).length,1);
+  }
+  const header=html.slice(html.indexOf('id="readerHeader"'),html.indexOf('</header>',html.indexOf('id="readerHeader"')));
+  assert.doesNotMatch(header,/epubTocBtn/);
+  assert.match(header,/id="readerEdit"/);
+  assert.match(html,/<footer class="reader-settings-save" id="aiSettingsSave"><button id="epubAISave"/);
+  assert.match(html,/<select id="fontBtn">[^]*?<option value="import">/);
+  assert.doesNotMatch(html,/id="editBtn"|id="sourceBtn"|id="personalFontBtn"|Font Bookerly bạn chọn|Chạm mép trái hoặc phải/);
+  assert.match(app,/data-reader-step/);
+  assert.match(app,/if\(value==='import'\).*personalFontFile/);
+  assert.match(css,/#readerHeader #readerCaption\{text-align:left;overflow:hidden;text-overflow:ellipsis/);
+  assert.match(css,/#epubAIScreen #epubAICancel\{[^}]*border:1px solid var\(--sheet-border\)/);
+  assert.match(css,/\.reader-settings-save\{flex:0 0 auto/);
 });
