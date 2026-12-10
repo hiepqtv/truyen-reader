@@ -277,7 +277,7 @@ test('User replacement dictionary applies to saved Gemini chapters from EPUB and
     {from:'A+B',to:'AB'},
     {from:'Vương Đêm',to:'Vương Dạ'}
   ]};
-  const ctx={dictionary,Uint8Array,active:()=>current,$:()=>host,document:{createElement:()=>({})},stripWebsiteFooter:s=>{footerCalls++;return s.replace(/\nQUANG CAO$/u,'');}};
+  const ctx={dictionary,settings:{chapterDecoration:false},Uint8Array,active:()=>current,$:()=>host,document:{createElement:()=>({})},stripWebsiteFooter:s=>{footerCalls++;return s.replace(/\nQUANG CAO$/u,'');}};
   const h=vm.runInNewContext(app.slice(first,keys)+app.slice(start,end)+'\n'+app.slice(a,b)+'\n({readerBodyForDisplay,replaceForDisplay,renderContent})',ctx);
   const body='Anh nhìn Dinito Monoxide và dinito monoxide. Anh hùng Vương Đêm.\n\n“Anh thấy Thần quỷ mùa thu, LY2-01 và A+B không?”\n\nXDinito Monoxide, LY2-012, NO2.';
   const expected='Anh nhìn NO2 và NO2. Anh hùng Vương Dạ.\n\n“Anh thấy Thu chi Quỷ thần, LY2-02 và AB không?”\n\nXDinito Monoxide, LY2-012, KHONG_LAP.';
@@ -423,4 +423,53 @@ test('Legacy inline marker plus exact next-paragraph duplicate is repaired only 
   assert.deepEqual(Array.from(paragraphs(book,intentional)),[quote,quote]);
   const unmatched=prefix+' [P002] Nội dung khác.\n\n'+quote;
   assert.deepEqual(Array.from(paragraphs(book,unmatched)),unmatched.split('\n\n'));
+});
+
+
+test('Optional chapter decoration preserves the original text and decorates only the first paragraph',()=>{
+  const a=app.indexOf('function readerChapterOpening('),b=app.indexOf('function paginate(){',a);
+  assert.ok(a>=0&&b>a);
+  function element(tag){
+    return {tag,children:[],className:'',textContent:'',append(...nodes){this.children.push(...nodes)},replaceChildren(){this.children=[];}};
+  }
+  const host=element('root');
+  const body='Trần Bình Uyên đứng lặng.\n\n“Đi thôi.”\n\nHắn bước ra cửa.';
+  const book={chapter:'Chương 54: Cưỡng ép đột phá',type:'epub',body,epubIndex:53,epubEdits:{53:{translated:true,body}},position:4};
+  const settings={chapterDecoration:true},before=JSON.stringify(book);
+  const ctx={settings,active:()=>book,$:()=>host,readerBodyForDisplay:b=>b.body,readerParagraphsForDisplay:(b,s)=>s.split('\n\n'),document:{createElement:element,createTextNode:textContent=>({textContent})}};
+  const h=vm.runInNewContext(app.slice(a,b)+'\n({readerChapterOpening,renderContent})',ctx);
+  h.renderContent();
+  assert.equal(host.children.length,4);
+  assert.equal(host.children[0].className,'reader-chapter-opening');
+  assert.equal(host.children[0].children[0].children[1].textContent,'54');
+  assert.equal(host.children[0].children[1].textContent,'Cưỡng ép đột phá');
+  assert.equal(host.children[1].className,'reader-opening-paragraph');
+  assert.equal(host.children[2].className,'');
+  assert.equal(host.children.slice(1).map(p=>p.textContent).join('\n\n'),body);
+  assert.equal(JSON.stringify(book),before);
+  settings.chapterDecoration=false;h.renderContent();
+  assert.equal(host.children.length,3);
+  assert.equal(host.children.map(p=>p.textContent).join('\n\n'),body);
+  assert.ok(host.children.every(p=>!p.className));
+  const get=(chapter,paragraphs)=>h.readerChapterOpening({chapter},paragraphs,true);
+  assert.equal(get('Chương 1735 Vút~~~ Vút~~~ Bùm',['Một đoạn.']).number,'1735');
+  assert.equal(get('Chương 4',['“Haha.”']).subtitle,'');
+  assert.equal(get('Chương 4',['“Haha.”']).dropCap,true);
+  assert.equal(get('Chương 4',['【Hệ thống】']).dropCap,false);
+  assert.equal(get('Chương 4',['2026: Mở đầu.']).dropCap,false);
+  assert.equal(get('第54章 測試',['原文']),null);
+  assert.equal(get('Chương 54: Cưỡng ép đột phá',['Chương 54: Cưỡng ép đột phá','Nội dung.']).start,1);
+  assert.equal(get('Chương 54: Cưỡng ép đột phá',['Chương 54: Cưỡng ép đột phá là tên một câu chuyện.']).start,0);
+  assert.equal(get('Chương 4',['Chương 4']),null);
+  assert.equal(JSON.stringify(book),before);
+});
+test('Chapter decoration toggle is in Giao diện đọc and uses existing settings persistence and repagination',()=>{
+  const html=fs.readFileSync('index.html','utf8'),css=fs.readFileSync('style.css','utf8');
+  const menu=html.slice(html.indexOf('<aside id="readerMenu"'),html.indexOf('</aside>',html.indexOf('<aside id="readerMenu"')));
+  assert.match(menu,/Trang trí đầu chương.*id="chapterDecoration" type="checkbox"/);
+  assert.match(app,/\$\('chapterDecoration'\)\.checked=settings\.chapterDecoration!==false/);
+  assert.match(app,/\$\('chapterDecoration'\)\.onchange=e=>\{settings\.chapterDecoration=e\.target\.checked;reflow\(\)/);
+  assert.match(css,/\.reader-chapter-digits\{[^}]*vertical-align:baseline/);
+  assert.match(css,/\.reader-chapter-opening\{[^}]*break-inside:avoid/);
+  assert.match(css,/\.reader-opening-paragraph::first-letter\{[^}]*font-size:2\.8em/);
 });

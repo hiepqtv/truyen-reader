@@ -13,7 +13,7 @@ function load(k,fallback){
   const raw=native&&Object.prototype.hasOwnProperty.call(native,k)?native[k]:readLocal(k);
   try{const parsed=JSON.parse(raw);return parsed??fallback}catch{return fallback}
 }
-let books=load(STORE,[demo]),settings=load(SETTINGS,{size:22,line:1.5,light:false,font:'Bookerly'}),activeId=null,pages=1,page=0,formId=null,resizeTimer;
+let books=load(STORE,[demo]),settings=load(SETTINGS,{size:22,line:1.5,light:false,font:'Bookerly',chapterDecoration:true}),activeId=null,pages=1,page=0,formId=null,resizeTimer;
 function vibookBackup(key,value){
   try{window.webkit?.messageHandlers?.vibookStorage?.postMessage({key,value})}catch(e){console.warn('Vibook backup:',e)}
 }
@@ -719,7 +719,44 @@ function readerParagraphsForDisplay(b,display){
   }
   return out;
 }
-function renderContent(){const b=active();if(!b)return;const host=$('readerText');host.replaceChildren();const display=readerBodyForDisplay(b);for(const t of readerParagraphsForDisplay(b,display)){const p=document.createElement('p');p.textContent=t;host.append(p)}}
+// Decoration is a display-only layer in the existing column flow. It does not
+// alter chapter text, saved translations, the dictionary or the source cache.
+function readerChapterOpening(book,paragraphs,enabled){
+  if(!enabled||!paragraphs.length)return null;
+  const title=String(book.chapter||'').trim().normalize('NFC');
+  const match=/^Chương\s+([0-9]+)(?=\s|[:：.\-–—]|$)\s*(?:[:：.\-–—]\s*)?(.*)$/iu.exec(title);
+  if(!match)return null;
+  const subtitle=match[2].trim();
+  const first=String(paragraphs[0]||'').trim().normalize('NFC');
+  const duplicate=first===title;
+  // Never replace the only paragraph, or a paragraph that merely starts with
+  // the title. Consume only an exact duplicate heading in the body.
+  const start=duplicate&&paragraphs.length>1?1:0;
+  if(duplicate&&!start)return null;
+  const opening=String(paragraphs[start]||'').trimStart();
+  const dropCap=/^[“"'‘’«「『(\s]*\p{Script=Latin}/u.test(opening);
+  return {number:match[1],subtitle,start,dropCap};
+}
+function readerAppendChapterHeading(host,opening){
+  const heading=document.createElement('div');heading.className='reader-chapter-opening';
+  const number=document.createElement('div');number.className='reader-chapter-number';
+  const digits=document.createElement('span');digits.className='reader-chapter-digits';digits.textContent=opening.number;
+  number.append(document.createTextNode('CHƯƠNG '),digits);heading.append(number);
+  if(opening.subtitle){
+    const subtitle=document.createElement('div');subtitle.className='reader-chapter-subtitle';
+    subtitle.textContent=opening.subtitle;heading.append(subtitle);
+  }
+  host.append(heading);
+}
+function renderContent(){const b=active();if(!b)return;const host=$('readerText');host.replaceChildren();const display=readerBodyForDisplay(b);
+  const paragraphs=readerParagraphsForDisplay(b,display),opening=readerChapterOpening(b,paragraphs,settings.chapterDecoration!==false);
+  if(opening)readerAppendChapterHeading(host,opening);
+  for(let i=opening?.start||0;i<paragraphs.length;i++){
+    const p=document.createElement('p');p.textContent=paragraphs[i];
+    if(opening?.dropCap&&i===opening.start)p.className='reader-opening-paragraph';
+    host.append(p);
+  }
+}
 function paginate(){if($('reader').classList.contains('hidden'))return;syncReaderViewport();renderContent();const area=$('readArea'),host=$('readerText');const areaW=area.getBoundingClientRect().width;const inset=areaW<=360?20:25;const innerW=Math.max(1,areaW-inset*2);const stride=innerW+inset*2;host.style.columnWidth=innerW+'px';host.style.columnGap=(inset*2)+'px';host.scrollLeft=0; // Nội dung nhiều cột được cuộn ngang theo từng trang.
 // scrollWidth is computed for all horizontally flowed columns in the fixed-height container.
 const fullWidth=host.scrollWidth;pages=Math.max(1,Math.ceil((fullWidth+1)/stride));setPage(Math.min(page,pages-1),false)}
@@ -782,7 +819,7 @@ const FONT_DB='reader-personal-font-v1';
 function fontDatabase(){return new Promise((resolve,reject)=>{const req=indexedDB.open(FONT_DB,1);req.onupgradeneeded=()=>req.result.createObjectStore('fonts');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
 async function savePersonalFont(file){const db=await fontDatabase();await new Promise((resolve,reject)=>{const tx=db.transaction('fonts','readwrite');tx.objectStore('fonts').put(file,'Bookerly');tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});db.close();await loadPersonalFont()}
 async function loadPersonalFont(){try{const db=await fontDatabase();const blob=await new Promise((resolve,reject)=>{const tx=db.transaction('fonts','readonly');const q=tx.objectStore('fonts').get('Bookerly');q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});db.close();if(!blob)return;const font=new FontFace('ReaderBookerly',await blob.arrayBuffer());await font.load();document.fonts.add(font);document.documentElement.classList.add('has-personal-bookerly');if(!$('reader').classList.contains('hidden'))requestAnimationFrame(paginate)}catch(e){console.warn('Font cá nhân chưa tải được',e)}}
-function setAppearance(){if(!['dark','paper','white'].includes(settings.theme))settings.theme=settings.light?'paper':'dark';document.body.classList.toggle('light',settings.theme==='paper');document.body.classList.toggle('white',settings.theme==='white');document.documentElement.style.setProperty('--reader-size',settings.size+'px');document.documentElement.style.setProperty('--reader-line',settings.line);document.documentElement.style.setProperty('--reader-font',settings.font==='Bookerly'?"'ReaderBookerly','Literata','Iowan Old Style',Georgia,serif":settings.font==='Literata'?"'Literata','Iowan Old Style',Georgia,serif":settings.font==='Iowan'?"'Iowan Old Style',Georgia,serif":settings.font==='Georgia'?'Georgia,serif':'-apple-system,sans-serif');$('fontSize').value=settings.size;$('fontValue').textContent=settings.size;$('lineHeight').value=settings.line;$('lineValue').textContent=Number(settings.line).toFixed(2);document.querySelectorAll('.theme-choice').forEach(b=>{const active=b.dataset.theme===settings.theme;b.setAttribute('aria-pressed',String(active));b.classList.toggle('selected',active)});$('fontBtn').value=settings.font||'Bookerly'}
+function setAppearance(){if(!['dark','paper','white'].includes(settings.theme))settings.theme=settings.light?'paper':'dark';document.body.classList.toggle('light',settings.theme==='paper');document.body.classList.toggle('white',settings.theme==='white');document.documentElement.style.setProperty('--reader-size',settings.size+'px');document.documentElement.style.setProperty('--reader-line',settings.line);document.documentElement.style.setProperty('--reader-font',settings.font==='Bookerly'?"'ReaderBookerly','Literata','Iowan Old Style',Georgia,serif":settings.font==='Literata'?"'Literata','Iowan Old Style',Georgia,serif":settings.font==='Iowan'?"'Iowan Old Style',Georgia,serif":settings.font==='Georgia'?'Georgia,serif':'-apple-system,sans-serif');$('fontSize').value=settings.size;$('fontValue').textContent=settings.size;$('lineHeight').value=settings.line;$('lineValue').textContent=Number(settings.line).toFixed(2);document.querySelectorAll('.theme-choice').forEach(b=>{const active=b.dataset.theme===settings.theme;b.setAttribute('aria-pressed',String(active));b.classList.toggle('selected',active)});$('fontBtn').value=settings.font||'Bookerly';$('chapterDecoration').checked=settings.chapterDecoration!==false}
 function reflow(){const b=active();const frac=(pages>1?page/(pages-1):0);settings.size=Number($('fontSize').value);settings.line=Number($('lineHeight').value);saveSettings();setAppearance();requestAnimationFrame(()=>{paginate();setPage(Math.round(frac*(pages-1)))})}
 $('bookInfoClose').onclick=()=>closeBookInfo();
 $('bookInfoOverlay').onclick=e=>{if(e.target===$('bookInfoOverlay'))closeBookInfo();};
@@ -888,7 +925,7 @@ $('dictionaryAdd').onclick=()=>dictionaryRow();
 $('dictionarySave').onclick=saveDictionary;
 $('dictionaryCancel').onclick=closeDictionary;
 $('readerBack').onclick=()=>{if(!closeReaderSettings())return;renderBooks();show('library')};$('readerEdit').onclick=toggleReaderSettings;// Both side touch areas always advance a page. Only a rightward swipe goes back.
-$('touchLeft').onclick=next;$('touchRight').onclick=next;$('touchCenter').onclick=toggleReaderSettings;$('closeMenu').onclick=closeReaderSettings;$('chapterProgress').oninput=e=>setPage(Number(e.target.value)-1);$('fontSize').oninput=reflow;$('lineHeight').oninput=reflow;$('brightnessLevel').oninput=updateBrightness;document.querySelectorAll('.theme-choice').forEach(btn=>btn.addEventListener('click',()=>{settings.theme=btn.dataset.theme;settings.light=settings.theme==='paper';saveSettings();setAppearance()}));$('personalFontFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>4000000||!file.name.toLowerCase().endsWith('.ttf')){alert('Chỉ chọn tệp Bookerly.ttf (tối đa 4MB), không chọn tệp ZIP.');return}try{await savePersonalFont(file);settings.font='Bookerly';saveSettings();setAppearance()}catch(err){alert('Không lưu được font: '+err.message)}finally{e.target.value=''}};$('fontBtn').onchange=e=>{
+$('touchLeft').onclick=next;$('touchRight').onclick=next;$('touchCenter').onclick=toggleReaderSettings;$('closeMenu').onclick=closeReaderSettings;$('chapterProgress').oninput=e=>setPage(Number(e.target.value)-1);$('fontSize').oninput=reflow;$('lineHeight').oninput=reflow;$('chapterDecoration').onchange=e=>{settings.chapterDecoration=e.target.checked;reflow();};$('brightnessLevel').oninput=updateBrightness;document.querySelectorAll('.theme-choice').forEach(btn=>btn.addEventListener('click',()=>{settings.theme=btn.dataset.theme;settings.light=settings.theme==='paper';saveSettings();setAppearance()}));$('personalFontFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>4000000||!file.name.toLowerCase().endsWith('.ttf')){alert('Chỉ chọn tệp Bookerly.ttf (tối đa 4MB), không chọn tệp ZIP.');return}try{await savePersonalFont(file);settings.font='Bookerly';saveSettings();setAppearance()}catch(err){alert('Không lưu được font: '+err.message)}finally{e.target.value=''}};$('fontBtn').onchange=e=>{
   const value=e.target.value;
   if(value==='import'){$('fontBtn').value=settings.font||'Bookerly';$('personalFontFile').click();return;}
   if(!['Bookerly','Literata','Iowan','Georgia','System'].includes(value))return;

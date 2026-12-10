@@ -761,3 +761,55 @@ body:not(.light):not(.white) .reader-settings-sheet .epub-toc-entry.current{colo
 #epubAISave{width:100%;min-height:43px;font-size:15px}
 #readerHeader #readerCaption{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 @media(max-width:350px){.reader-settings-sheet .reader-toc-actions button{font-size:12px;padding:9px 4px}}
+
+
+/* Compact printed-book chapter opening, in normal column flow, not an overlay.
+   Only the first chapter paragraph receives a drop cap. */
+#readerText{
+  --chapter-accent:#e5c88f;
+  --chapter-subtitle:#c7bca6;
+  --chapter-initial:#d8b47b;
+}
+body.light #readerText{--chapter-accent:#6d4b2d;--chapter-subtitle:#886a4b;--chapter-initial:#a15a34}
+body.white #readerText{--chapter-accent:#18364d;--chapter-subtitle:#526975;--chapter-initial:#a3402c}
+#readerText .reader-chapter-opening{
+  display:block;text-align:center;text-justify:none;
+  margin:0;padding:24px 0 22px;
+  break-inside:avoid;-webkit-column-break-inside:avoid;
+}
+#readerText .reader-chapter-number{
+  font-family:Georgia,'Times New Roman',serif;font-weight:750;
+  font-size:clamp(24px,1.23em,30px);line-height:1.25;letter-spacing:1.4px;
+  color:var(--chapter-accent);
+  font-variant-numeric:lining-nums;font-feature-settings:"lnum" 1,"onum" 0;
+}
+#readerText .reader-chapter-digits{
+  font-family:Arial,sans-serif;font-weight:750;font-size:inherit;
+  vertical-align:baseline;font-variant-numeric:lining-nums;
+  font-feature-settings:"lnum" 1,"onum" 0;
+}
+#readerText .reader-chapter-subtitle{
+  margin-top:9px;font-size:clamp(16px,.86em,21px);
+  font-style:italic;font-weight:400;line-height:1.3;
+  color:var(--chapter-subtitle);overflow-wrap:break-word;
+}
+#readerText .reader-opening-paragraph::first-letter{
+  float:left;font-size:2.8em;line-height:.87;font-weight:700;
+  color:var(--chapter-initial);padding:5px 7px 0 0;
+}
+#readerMenu .reader-chapter-decoration{
+  cursor:pointer;margin-top:10px;margin-bottom:0;min-height:44px;
+}
+#readerMenu #chapterDecoration{
+  appearance:none;-webkit-appearance:none;position:relative;flex:0 0 auto;
+  width:44px;height:26px;border-radius:15px;margin:0;
+  background:#777;border:1px solid var(--sheet-border);
+  transition:background .15s ease;cursor:pointer;
+}
+#readerMenu #chapterDecoration:before{
+  content:"";position:absolute;width:20px;height:20px;left:2px;top:2px;
+  border-radius:50%;background:#fff;transition:transform .15s ease;
+}
+#readerMenu #chapterDecoration:checked{background:var(--sheet-accent)}
+#readerMenu #chapterDecoration:checked:before{transform:translateX(18px);background:var(--sheet-accent-text)}
+#readerMenu #chapterDecoration:focus-visible{outline:1px solid var(--sheet-accent);outline-offset:2px}
