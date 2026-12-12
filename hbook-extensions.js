@@ -20,6 +20,37 @@ const hostKey=u=>new URL(u).hostname.toLowerCase().replace(/^(www|m)\./,'');
 function scoped(p,value,base=p.source){
   const u=publicURL(value,base);return u&&hostKey(u)===hostKey(p.source)?u:'';
 }
+// C2 v5 is a published, unencrypted VBook package. It uses a separate HTTPS
+// backend. Never grant an extra network origin merely because a script requests it.
+const C2_PROXY='https://gofq.52dns.cc';
+function declaredExtraOrigins(p){
+  if(!p||p.name!=='[Fanqie] Cà Chua C2'||p.author!=='kychi'||String(p.version)!=='5')return [];
+  if(publicURL(p.source)!=='https://fanqienovel.com/')return [];
+  if(!/\bBASE_URL\s*=\s*['"]https:\/\/gofq\.52dns\.cc\/?['"]/.test(p.files?.['config.js']||''))return [];
+  return [C2_PROXY];
+}
+function approvedExtraOrigins(p){
+  return declaredExtraOrigins(p).filter(origin=>Array.isArray(p.approvedOrigins)&&p.approvedOrigins.includes(origin));
+}
+function permissionNotice(p){
+  const extra=declaredExtraOrigins(p);
+  return extra.length?'\nExtension sử dụng máy chủ bên thứ ba '+extra.join(', ')+'. Từ khóa tìm kiếm và ID truyện/chương sẽ gửi tới máy chủ này. Chỉ cài nếu anh đồng ý.':'';
+}
+function requestURL(p,value,base=p.source){
+  const normal=scoped(p,value,base);
+  if(normal)return normal;
+  const u=publicURL(value,base);
+  return u&&approvedExtraOrigins(p).includes(new URL(u).origin)?u:'';
+}
+function chapterURL(p,c){
+  const raw=c?.url||c?.link;
+  if(typeof raw!=='string'||!raw.trim())return '';
+  if(!c.host)return requestURL(p,raw);
+  const base=requestURL(p,c.host);
+  if(base)return requestURL(p,raw,base);
+  // A relative chapter ID must not silently be resolved against a different site.
+  return /^https:\/\//i.test(raw)?requestURL(p,raw):'';
+}
 function changed(){
   const value=JSON.stringify(store);
   if(value.length>MAX_STORE)throw Error('Kho extension đã vượt giới hạn lưu trữ.');
@@ -126,7 +157,8 @@ function install(p,entry=null,repo=''){
 }
 async function importBytes(bytes){
   const p=await parsePackage(bytes);
-  if(!confirm('Cài extension '+p.name+' ('+new URL(p.source).hostname+')? Chỉ cài mã từ nguồn anh tin cậy.'))return null;
+  if(!confirm('Cài extension '+p.name+' ('+new URL(p.source).hostname+')? Chỉ cài mã từ nguồn anh tin cậy.'+permissionNotice(p)))return null;
+  p.approvedOrigins=declaredExtraOrigins(p);
   return install(p);
 }
 function get(id){return store.plugins.find(p=>p.id===id)||null;}
@@ -154,7 +186,8 @@ async function addRepo(url){const r=await repository(url);if(!store.repos.some(x
 function removeRepo(url){replaceStore({...store,repos:store.repos.filter(r=>r.url!==url)});}
 async function installEntry(entry,repo){
   const p=await parsePackage(await download(entry.path));
-  if(!confirm('Cài '+p.name+' từ '+new URL(entry.path).hostname+'?'))return null;
+  if(!confirm('Cài '+p.name+' từ '+new URL(entry.path).hostname+'?'+permissionNotice(p)))return null;
+  p.approvedOrigins=declaredExtraOrigins(p);
   return install(p,entry,repo);
 }
 async function updateAll(onProgress=()=>{}){
@@ -167,6 +200,9 @@ async function updateAll(onProgress=()=>{}){
       if(!e||e.version===p.version)continue;
       const fresh=await parsePackage(await download(e.path));
       if(fresh.id!==p.id)throw Error('Thông tin nhận dạng extension thay đổi.');
+      const origins=declaredExtraOrigins(fresh);
+      if(origins.some(origin=>!approvedExtraOrigins(p).includes(origin)))throw Error('Bản cập nhật yêu cầu quyền mạng mới. Hãy cài lại từ kho để xác nhận.');
+      fresh.approvedOrigins=origins;
       install(fresh,e,p.repo);success++;
     }catch(e){failures.push(p.name+': '+err(e));}
   }
@@ -227,8 +263,9 @@ async function run(p,script,args=[]){
         return out.value;
       }
       if(i===12)throw Error('Extension đã dùng quá nhiều yêu cầu trong một lượt.');
-      const req=out.req||{},url=scoped(p,req.url);
+      const req=out.req||{},url=requestURL(p,req.url);
       if(!url||!['GET','POST'].includes(req.method)||typeof out.key!=='string'||out.key.length>80000)throw Error('Extension yêu cầu truy cập ngoài website nguồn.');
+      if(!scoped(p,url)&&req.method!=='GET')throw Error('Máy chủ phụ chỉ được phép tải dữ liệu công khai bằng GET.');
       const deadline=cooldowns.get(hostKey(url))||0;
       if(Date.now()<deadline)throw Error('Website đang giới hạn lượt truy cập. Hãy thử lại sau.');
       if(replies.some(r=>r.key===out.key))throw Error('Extension lặp lại yêu cầu không hợp lệ.');
@@ -271,6 +308,8 @@ async function categories(p){
       if(!Array.isArray(r.data))continue;
       for(const c of r.data.slice(0,160)){
         const label=plain(c?.title||c?.name).slice(0,100),script=String(c?.script||p.script.gen||'').replace(/^src\//,'');
+        // The remote Fanqie bookshelf requires a logged-in session, which the isolated Hbook runtime does not share.
+        if(declaredExtraOrigins(p).length&&script==='bookshelf.js')continue;
         if(label&&validScriptName(script)&&Object.prototype.hasOwnProperty.call(p.files,script))options.push({label,input:c.input??'',script});
       }
     }catch(e){if(k==='home')throw e;}
@@ -288,7 +327,7 @@ async function toc(book){
   if(!Array.isArray(r.data))throw Error('Mục lục không đúng định dạng.');
   const seen=new Set(),chapters=[];
   for(const c of r.data.slice(0,30000)){
-    const path=scoped(p,c?.url||c?.link,c?.host?scoped(p,c.host)||p.source:p.source),title=plain(c?.name||c?.title).slice(0,250);
+    const path=chapterURL(p,c),title=plain(c?.name||c?.title).slice(0,250);
     if(!path||!title||seen.has(path))continue;seen.add(path);chapters.push({id:path,path,title});
   }
   if(!chapters.length)throw Error('Extension chưa trả mục lục đọc được.');
@@ -300,5 +339,5 @@ async function chapter(book,c){
   if(typeof r.data!=='string')throw Error('Extension không trả văn bản chương.');
   return plain(r.data);
 }
-window.HbookExtensions={receive,pick,importBytes,decode,list,selected,select,get,pin,remove,repos,addRepo,repository,removeRepo,installEntry,updateAll,run,categories,bookRows,details,toc,chapter,publicURL,scoped,compatibilityIssue};
+window.HbookExtensions={receive,pick,importBytes,decode,list,selected,select,get,pin,remove,repos,addRepo,repository,removeRepo,installEntry,updateAll,run,categories,bookRows,details,toc,chapter,publicURL,scoped,compatibilityIssue,requestURL,chapterURL};
 })();

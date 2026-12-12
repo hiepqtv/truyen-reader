@@ -49,7 +49,7 @@ function renderHome(){
   const rest=ordered.slice(1,10);
   if(rest.length)grid(recent,rest,b=>api.open(b.id));else recent.append(node('p','hb-empty','Chưa có truyện khác.'));
 }
-const S={page:'home',sourceId:'',cats:[],cat:null,rows:[],next:null,query:'',gen:0,loading:false,detail:null,detailGen:0};
+const S={page:'home',sourceId:'',sourcePlugin:null,cats:[],cat:null,rows:[],next:null,query:'',gen:0,loading:false,detail:null,detailGen:0};
 const nav=$('hbookDock');
 for(const [page,ico,label] of [['home','home','Trang chủ'],['library','library','Thư viện'],['discover','discover','Khám phá'],['settingsHub','settings','Cài đặt']]){
   const b=button('',()=>{if(S.page!==page)api.show(page);},'hb-nav-item');b.dataset.page=page;b.append(icon(ico),node('span','',label));nav.append(b);
@@ -61,7 +61,7 @@ function screenChanged(page){
   if(page==='home')renderHome();
   if(page==='library')api.renderLibrary();
   if(page==='discover'){
-    const p=E.selected();if((p?.id||'')!==S.sourceId||(!S.cats.length&&!S.loading))loadSource();else renderDiscover();
+    const p=E.selected();if((p?.id||'')!==S.sourceId||(p&&p!==S.sourcePlugin)||(!S.cats.length&&!S.loading))loadSource();else renderDiscover();
   }
   if(page==='settingsHub')renderSettings();
 }
@@ -102,7 +102,7 @@ function renderDiscover(){
 }
 async function loadSource(){
   const p=E.selected(),token=++S.gen;
-  S.sourceId=p?.id||'';S.cats=[];S.cat=null;S.rows=[];S.next=null;S.query='';S.loading=!!p;renderDiscover();
+  S.sourceId=p?.id||'';S.sourcePlugin=p;S.cats=[];S.cat=null;S.rows=[];S.next=null;S.query='';S.loading=!!p;renderDiscover();
   if(!p){setDiscoverStatus('Chưa có nguồn truyện. Bấm ⋮ để nhập extension hoặc thêm kho.');return;}
   const issue=E.compatibilityIssue(p);
   if(issue){S.loading=false;setDiscoverStatus(issue);return;}
@@ -195,7 +195,7 @@ window.addEventListener('hbook-extension-picked',async e=>{
   try{const p=await E.importBytes(E.decode(d.data));if(p){closeOverlay();E.select(p.id);if(S.page!=='discover')api.show('discover');else if(S.sourceId!==p.id)loadSource();}}
   catch(e){alert(msg(e));}
 });
-window.addEventListener('hbook-extensions-changed',()=>{if(S.page==='discover'&&(E.selected()?.id||'')!==S.sourceId)loadSource();});
+window.addEventListener('hbook-extensions-changed',()=>{if(S.page==='discover'&&((E.selected()?.id||'')!==S.sourceId||(E.selected()&&E.selected()!==S.sourcePlugin)))loadSource();});
 function existingBook(p,row){
   const url=E.scoped(p,row.url);
   return api.books().find(b=>b.source==='extension'&&b.extensionId===p.id&&b.url===url)||null;

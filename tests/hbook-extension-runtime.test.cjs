@@ -66,3 +66,38 @@ test('Encrypted VBook packages and old opaque imports are reported without execu
  const p=await E.importBytes(await z.generateAsync({type:'uint8array'}));
  assert.equal(E.compatibilityIssue(p),'');assert.equal(confirmed,1);assert.equal(writes,1);
 });
+
+
+test('C2 v5 import grants only its declared HTTPS proxy after explicit consent',async()=>{
+ const proxy='https://gofq.52dns.cc',source='https://fanqienovel.com';
+ const window={dispatchEvent(){}};
+ const prompts=[];let consent=false;
+ const ctx={window,URL,JSZip,Uint8Array,TextDecoder,atob,localStorage:{getItem:()=>null,setItem(){}},confirm:m=>{prompts.push(m);return consent;},Event:class{}};
+ const main=fs.readFileSync('hbook-extensions.js','utf8');
+ vm.runInNewContext(main,ctx);
+ const E=window.HbookExtensions,z=new JSZip();
+ const metadata={name:'[Fanqie] Cà Chua C2',author:'kychi',source,version:5,type:'chinese_novel'};
+ const script={home:'home.js',detail:'detail.js',toc:'toc.js',chap:'chap.js'};
+ z.file('plugin.json',JSON.stringify({metadata,script}));
+ for(const [n,s] of Object.entries(files))z.file('src/'+n,s);
+ z.file('src/config.js','var BASE_URL = "https://gofq.52dns.cc";');
+ const bytes=await z.generateAsync({type:'uint8array'});
+ assert.equal(await E.importBytes(bytes),null);assert.equal(E.list().length,0);
+ assert.match(prompts[0],/máy chủ bên thứ ba https:\/\/gofq\.52dns\.cc/);
+ consent=true;
+ const p=await E.importBytes(bytes);
+ assert.equal(p.version,'5');assert.deepEqual(Array.from(p.approvedOrigins),[proxy]);
+ assert.equal(E.requestURL(p,proxy+'/detail?book_id=7496015725199363097'),proxy+'/detail?book_id=7496015725199363097');
+ assert.equal(E.scoped(p,proxy+'/detail'),'');
+ assert.equal(E.requestURL({...p,approvedOrigins:[]},proxy+'/detail'),'');
+ assert.equal(E.requestURL({...p,author:'other'},proxy+'/detail'),'');
+ for(const url of ['http://gofq.52dns.cc/content','https://www.gofq.52dns.cc/content','https://gofq.52dns.cc.evil.com/content','https://gofq.52dns.cc:8443/content','https://example.com/content','https://127.0.0.1/content'])assert.equal(E.requestURL(p,url),'',url);
+ const item='7496554772263076377';
+ assert.equal(E.chapterURL(p,{host:proxy,url:item}),proxy+'/'+item);
+ assert.equal(E.chapterURL(p,{host:'https://example.com',url:item}),'');
+ assert.equal(E.chapterURL({...p,approvedOrigins:[]},{host:proxy,url:item}),'');
+ assert.equal(E.chapterURL(p,{url:'/reader/'+item}),source+'/reader/'+item);
+ assert.match(main,/url=requestURL\(p,req\.url\)/);
+ assert.match(main,/!scoped\(p,url\)&&req\.method!=='GET'/);
+ assert.match(main,/path=chapterURL\(p,c\)/);
+});
