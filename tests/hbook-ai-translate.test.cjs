@@ -1888,3 +1888,81 @@ test('Usage trace records each returned provider attempt and validation outcome 
   assert.match(native,/payload\["attempts"\] = attemptRows/);
   assert.match(native,/attemptRows\.append\(attemptRow\)/);
 });
+
+
+test('Quality mode starts with protected IDs and permits literary paragraph breaks, while fast and baseline remain plain',()=>{
+  const parts=f.aiBuildTranslationParts(data);
+  const book={aiPrompt:'KEEP_BOOK_QUALITY',aiDictionary:'秦铮=Tần Tranh'};
+  const prefs={translationSystem:'KEEP_SYSTEM_QUALITY',translationStyle:'KEEP_STYLE_QUALITY',translationSpeed:'quality'};
+  const job={parts,book,prefs,index:0,prose:true};
+  const before=JSON.stringify({book,prefs});
+  const quality=f.aiPromptFor(job,0);
+  assert.equal(quality.markedQuality,true);
+  assert.ok(!quality.plainChapter);
+  assert.match(quality.system,/KEEP_BOOK_QUALITY/);
+  assert.match(quality.system,/KEEP_SYSTEM_QUALITY/);
+  assert.match(quality.system,/KEEP_STYLE_QUALITY/);
+  assert.match(quality.system,/秦铮 = Tần Tranh/);
+  assert.match(quality.system,/được tách câu và xuống dòng tự nhiên/);
+  assert.match(quality.prompt,/\[P0000\]/);
+  assert.match(quality.prompt,/\[\[HBC/);
+  const fast=f.aiPromptFor({...job,prefs:{...prefs,translationSpeed:'fast'}},0);
+  assert.equal(fast.plainChapter,true);
+  const baseline=f.aiPromptFor({...job,baseline:true},0);
+  assert.equal(baseline.plainChapter,true);
+  assert.doesNotMatch(baseline.system,/KEEP_BOOK_QUALITY|KEEP_STYLE_QUALITY/);
+  assert.equal(JSON.stringify({book,prefs}),before);
+});
+
+test('55 source IDs can contain 61 literary paragraph blocks without retranslating or dropping content',()=>{
+  const entries=Array.from({length:55},(_,id)=>({id,title:id===0,text:id===0?'第1章 测试':'测试内容。'}));
+  const group={entries,source:entries.map(x=>x.text).join('\n\n')};
+  const translated=entries.map(({id})=>id===0?'Chương 1: Thử nghiệm':id<=6?'Hắn bước đi.\n\nRồi dừng lại.':'Đoạn văn '+id+'.');
+  const plain=translated.join('\n\n');
+  assert.equal(plain.split('\n\n').length,61);
+  assert.throws(()=>f.aiInspectTranslation(plain,group,'STOP','plain-prose'),/61\/55/);
+  const marked=translated.map((x,id)=>'[P'+String(id).padStart(4,'0')+'] '+x).join('\n\n');
+  const checked=f.aiInspectTranslation(marked,group,'STOP',false,true);
+  assert.equal(checked.invalid.length,0);
+  assert.equal(checked.accepted.length,55);
+  assert.equal(checked.drafts.length,55);
+  const assembled=f.aiAssemble([group],[checked.accepted]);
+  assert.equal(assembled.title,'Chương 1: Thử nghiệm');
+  assert.equal(assembled.body,translated.slice(1).join('\n\n'));
+  assert.equal(assembled.body.split('\n\n').length,60);
+  assert.doesNotMatch(assembled.body,/\[P\d+\]/);
+  const missing=f.aiInspectTranslation(marked.replace(/\[P0007\] Đoạn văn 7\.\n\n/u,''),group,'STOP',false,true);
+  assert.equal(missing.accepted.length,54);
+  assert.equal(missing.invalid[0].id,7);
+  assert.throws(()=>f.aiInspectTranslation(marked.replace('[P0007]','[P0006]'),group,'STOP',false,true));
+  assert.throws(()=>f.aiInspectTranslation(marked.replace('[P0007]','[P0999]'),group,'STOP',false,true));
+});
+
+test('Quality ID transport retains drafts for short Han-only repair, preserving the rest of the chapter',()=>{
+  const group={entries:[{id:0,title:true,text:'第1章 测试'},{id:1,text:'猫人走向AB-12。'},{id:2,text:'他回来了。'}]};
+  group.source=group.entries.map(e=>e.text).join('\n\n');
+  const checked=f.aiInspectTranslation('[P0000] Chương 1: Thử nghiệm\n\n[P0001] Người lính 猫人 đi tới AB-12.\n\nRồi dừng lại.\n\n[P0002] Hắn đã trở về.',group,'STOP',false,true);
+  const plan=f.aiHanRepairPlan(group,checked);
+  assert.equal(plan.fragments.length,1);
+  assert.equal(plan.fragments[0].source,'猫人');
+  const fixed=f.aiApplyHanRepair(plan,'{"translations":[{"id":0,"text":"miêu nhân"}]}',group,'STOP');
+  assert.equal(fixed.invalid.length,0);
+  assert.equal(f.aiAssemble([group],[fixed.accepted]).body,'Người lính miêu nhân đi tới AB-12.\n\nRồi dừng lại.\n\nHắn đã trở về.');
+});
+
+test('Live quality job accepts additional paragraph breaks from its first marked request',()=>{
+  const group={entries:[{id:0,title:true,text:'第1章 测试'},{id:1,text:'他向前走。'},{id:2,text:'他回来了。'}]};
+  group.source=group.entries.map(e=>e.text).join('\n\n');
+  const {h,job,context,receive,posts,book}=capacityHarness();
+  Object.assign(job,{index:1,prose:true,prefetch:false,parts:[group],partNo:0,results:[null],repair:null,repairAttempts:0,plainChapter:false,markedQuality:true,requestKind:'Dịch chất lượng (mã đoạn)'});
+  job.prefs.translationSpeed='quality';
+  Object.assign(context,{aiInspectTranslation:f.aiInspectTranslation,aiPlanRepair:f.aiPlanRepair,aiMergeRepair:f.aiMergeRepair,aiPromptFor:(j,n)=>f.aiPromptFor(j,n),aiHanRepairPlan:f.aiHanRepairPlan});
+  let completed;context.aiComplete=()=>{completed=f.aiAssemble(job.parts,job.results);h.set(null);};
+  receive({action:'translated',requestId:job.requestId,finishReason:'STOP',text:'[P0000] Chương 1: Thử nghiệm\n\n[P0001] Hắn bước tới.\n\nRồi dừng lại.\n\n[P0002] Hắn trở về.',tokens:900,inputTokens:600,outputTokens:300,apiCalls:1,usageReports:1});
+  assert.equal(h.job(),null);
+  assert.equal(posts.length,0);
+  assert.equal(job.metrics.calls,1);
+  assert.equal(job.metrics.tokens,900);
+  assert.equal(completed.body,'Hắn bước tới.\n\nRồi dừng lại.\n\nHắn trở về.');
+  assert.equal(job.trace[0].note,'Đã xác nhận đủ và hợp lệ.');
+});
