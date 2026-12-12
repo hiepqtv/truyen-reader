@@ -2082,3 +2082,51 @@ test('Gemini credential selection and reasoning selection have independent Swift
   assert.match(scope,/budgets\[selectedThinkingLevel\]/);
   assert.match(scope,/"thinkingLevel": selectedThinkingLevel\.uppercased\(\)/);
 });
+
+
+test('Dialogue formatting applies even to unpunctuated sources and saved custom prompts',()=>{
+  const parts=f.aiBuildTranslationParts({index:6,chapter:'第7章 意外收获',body:'你先等我准备好。\n\n我会全程录制，后面是长达5秒钟的沉默。'});
+  const book={aiPrompt:'Giữ nguyên tên nhân vật.',aiDictionary:'录制=ghi hình'};
+  const prefs={translationSystem:'Dịch tự nhiên.',translationStyle:'Văn phong hiện đại.',translationSpeed:'low'};
+  const job={parts,book,prefs,index:6,prose:true};
+  for(const p of [f.aiPromptFor(job,0),f.aiPromptFor({...job,prefs:{...prefs,translationSpeed:'fast'}},0),f.aiPromptFor({...job,baseline:true},0)]){
+    assert.match(p.system,/QUY TẮC LỜI THOẠI BẮT BUỘC/);
+    assert.match(p.system,/mất ngoặc kép do chép âm/);
+    assert.match(p.system,/kênh chat/);
+    assert.match(p.system,/tách phần trần thuật ra ngoài/);
+  }
+  const group=parts[0],checked=f.aiInspectTranslation(JSON.stringify({translations:[{id:0,text:'Chương 7: Thu hoạch bất ngờ'},{id:1,text:'“Đợi tôi chuẩn bị xong đã.”'}]}),group,'STOP',true);
+  const repair=f.aiPlanRepair(group,checked),prompt=f.aiPromptFor({...job,repair,repairAttempts:1},0);
+  assert.equal(prompt.plainRepair,true);
+  assert.match(prompt.system,/QUY TẮC LỜI THOẠI BẮT BUỘC/);
+  assert.equal(book.aiPrompt,'Giữ nguyên tên nhân vật.');
+});
+
+test('Local dialogue fallback preserves narration, dashes and existing quotes; repairs missing mixed speech marks',()=>{
+  const group={entries:[
+    {id:0,title:true,text:'第7章 意外收获'},
+    {id:1,text:'“开始！”'},
+    {id:2,text:'“等一下！”'},
+    {id:3,text:'“好了。”'},
+    {id:4,text:'他停了下来。'},
+    {id:5,text:'他问道：“准备好了吗？”随后众人沉默。'},
+    {id:6,text:'“走吧！”他说。'},
+    {id:7,text:'他打开了“设置”。'},
+    {id:8,text:'“好！”“走！”'},
+    {id:9,text:'我会全程录制，后面是长达5秒钟的沉默。'}
+  ]};
+  group.source=group.entries.map(e=>e.text).join('\n\n');
+  const output=['Chương 7: Thu hoạch bất ngờ','Bắt đầu!','— Đợi một chút!','“Được rồi.','Hắn dừng lại.','Hắn hỏi: Chuẩn bị xong chưa? Sau đó mọi người im lặng.','“Đi thôi!” hắn nói.','Hắn mở cài đặt.','“Được!”\n“Đi!”','“Tôi sẽ ghi hình toàn bộ.”\nSau đó là năm giây im lặng.'];
+  const checked=f.aiInspectTranslation(JSON.stringify({translations:output.map((text,id)=>({id,text}))}),group,'STOP',true);
+  assert.equal(checked.invalid.length,1);
+  assert.equal(checked.invalid[0].id,5);assert.match(checked.invalid[0].reason,/lời thoại/);
+  const by=new Map(checked.accepted.map(e=>[e.id,e.text]));
+  assert.equal(by.get(1),'“Bắt đầu!”');assert.equal(by.get(2),output[2]);
+  assert.equal(by.get(3),'“Được rồi.”');assert.equal(by.get(4),output[4]);
+  for(const id of [6,7,8,9])assert.equal(by.get(id),output[id]);
+  const repair=f.aiPlanRepair(group,checked);
+  const fixed=f.aiDecodeTranslation('Hắn hỏi: “Chuẩn bị xong chưa?” Sau đó mọi người im lặng.',repair.group,'STOP','plain-repair');
+  const merged=f.aiMergeRepair(group,repair.accepted,fixed);
+  assert.equal(merged.length,group.entries.length);
+  assert.equal(merged[5].text,'Hắn hỏi: “Chuẩn bị xong chưa?” Sau đó mọi người im lặng.');
+});
