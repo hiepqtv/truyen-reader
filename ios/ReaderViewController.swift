@@ -1296,7 +1296,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             }
             let fast = sample || (packet["fastTranslation"] as? Bool ?? true)
             let baseline = !sample && packet["baseline"] as? Bool == true
-            var generation: [String: Any] = ["temperature": baseline ? 0.2 : 0.25, "maxOutputTokens": sample ? 2048 : 16384]
+            let fragment = !sample && packet["fragment"] as? Bool == true
+            var generation: [String: Any] = ["temperature": fragment ? 0.0 : 0.2, "maxOutputTokens": sample ? 2048 : (fragment ? 4096 : 16384)]
             if !sample && packet["structured"] as? Bool == true {
                 generation["responseMimeType"] = "application/json"
                 generation["responseJsonSchema"] = ["type": "object", "properties": [
@@ -1304,10 +1305,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         "properties": ["id": ["type": "integer"], "text": ["type": "string"]],
                         "required": ["id", "text"]]]], "required": ["translations"]]
             }
-            if baseline {
-                // Compare with the v18 defaults: LOW for Gemini 3+, provider
-                // defaults for older models. Keep the normal quota/safety path.
-                if model.range(of: "^gemini-[3-9]", options: .regularExpression) != nil {
+            let modernGemini = model.range(of: "^gemini-[3-9]", options: .regularExpression) != nil
+            if baseline || fragment || (!sample && fast && modernGemini) {
+                // V18 defaults for ordinary translation and small repair.
+                // Explicit Quality mode retains the provider's reasoning setting.
+                if modernGemini {
                     generation["thinkingConfig"] = ["thinkingLevel": "LOW"]
                 }
             } else if fast {
@@ -1351,6 +1353,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             var capacityWaitSpent: Double = 0
             var capacityWaitSerial = 0
             var dispatchedWaitSerial = 0
+            // Accumulate usage across actual network attempts, not SSE chunks.
+            // A failed or truncated response can still contain usage metadata.
+            var requestCalls = 0
+            var usageReports = 0
+            var requestTokens = 0
+            var requestInputTokens = 0
+            var requestOutputTokens = 0
+            var requestThoughtTokens = 0
+            var requestCachedTokens = 0
             // A model-wide pause is never shortened by changing credentials.
             // Queue at most 90 seconds total per request and only one actual
             // recovery submission, including transport failures.
@@ -1449,6 +1460,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                     return
                 }
                 attempted.insert(credential.id)
+                requestCalls += 1
                 let resumedSerial = capacityWaitSerial > dispatchedWaitSerial ? capacityWaitSerial : 0
                 dispatchedWaitSerial = capacityWaitSerial
                 let transport = useFull ? "full" : "stream"
@@ -1456,9 +1468,12 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                     "capacityResumedSerial": resumedSerial,
                                     "fallbackCount": fallbackCount, "fallbackNotice": fallbackNotice,
                                     "stage": credential.label + " · " + (useFull ? "POST · chờ bản dịch hoàn chỉnh" : "POST SSE · chờ HTTP") + " · " + thinkingMode])
+                var responseHandled = false
                 func handleResponse(_ data: Data?, _ response: URLResponse?, _ error: Error?) {
                     DispatchQueue.main.async { [weak self] in
                         guard let self = self, self.geminiActiveIDs.contains(requestID) else { return }
+                        guard !responseHandled else { return }
+                        responseHandled = true
                         let http = response as? HTTPURLResponse
                         let httpStatus = http?.statusCode ?? 0
                         let json = data.flatMap { bytes -> [String: Any]? in
@@ -1471,6 +1486,24 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         // Preserve real non-2xx HTTP statuses; never infer quota from text.
                         let embeddedCode = apiError["code"] as? Int ?? 0
                         let status = (200...299).contains(httpStatus) && (400...599).contains(embeddedCode) ? embeddedCode : httpStatus
+                        if let usage = json["usageMetadata"] as? [String: Any], !usage.isEmpty {
+                            let input = max(0, usage["promptTokenCount"] as? Int ?? 0)
+                            let output = max(0, usage["candidatesTokenCount"] as? Int ?? 0)
+                            let thoughts = max(0, usage["thoughtsTokenCount"] as? Int ?? 0)
+                            let cached = max(0, usage["cachedContentTokenCount"] as? Int ?? 0)
+                            let tokens = max(0, usage["totalTokenCount"] as? Int ?? (input + output + thoughts))
+                            usageReports += 1
+                            requestInputTokens += input
+                            requestOutputTokens += output
+                            requestThoughtTokens += thoughts
+                            requestCachedTokens += cached
+                            requestTokens += tokens
+                            if self.geminiPool().contains(where: { $0.id == credential.id }) {
+                                let usageKey = "hbook.gemini.tokens." + credential.id
+                                _ = self.geminiDailyUsage(credential, adding: tokens)
+                                UserDefaults.standard.set(UserDefaults.standard.integer(forKey: usageKey) + tokens, forKey: usageKey)
+                            }
+                        }
                         func finish(_ result: [String: Any]) {
                             self.geminiActiveTasks.removeValue(forKey: requestID)
                             self.geminiStreamTasks.removeValue(forKey: requestID)
@@ -1488,6 +1521,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             payload["fallbackCount"] = fallbackCount
                             payload["fallbackNotice"] = fallbackNotice
                             payload["capacityTriedKeyIDs"] = Array(capacityTriedKeyIDs).sorted()
+                            payload["apiCalls"] = requestCalls
+                            payload["usageReports"] = usageReports
+                            payload["tokens"] = requestTokens
+                            payload["inputTokens"] = requestInputTokens
+                            payload["outputTokens"] = requestOutputTokens
+                            payload["thoughtTokens"] = requestThoughtTokens
+                            payload["cachedTokens"] = requestCachedTokens
+                            payload["thinkingMode"] = thinkingMode
+                            if payload["error"] != nil && usageReports > 0 { self.geminiKeyStatus() }
                             self.geminiRespond(payload)
                         }
                         func fail(_ message: String, code: Int = 0) {
@@ -1639,6 +1681,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         let reason = candidate["finishReason"] as? String ?? ""
                         guard reason == "STOP" else {
                             if (reason.isEmpty || reason == "FINISH_REASON_UNSPECIFIED") && recoverIncompleteStream() { return }
+                            if reason == "MAX_TOKENS" {
+                                finish(["finishReason": reason, "error": "Bản dịch vượt giới hạn token đầu ra. Không lưu bản bị cắt."])
+                                return
+                            }
                             fail("Bản dịch chưa hoàn thành (\(reason.isEmpty ? "mất kết nối" : reason)). Không lưu."); return
                         }
                         let content = candidate["content"] as? [String: Any] ?? [:]
@@ -1647,13 +1693,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         guard !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, result.count <= 200_000 else {
                             fail("Bản dịch trống hoặc quá lớn."); return
                         }
-                        let usage = json["usageMetadata"] as? [String: Any] ?? [:]
-                        let tokens = usage["totalTokenCount"] as? Int ?? 0
-                        // Accept a finished response without resurrecting deleted key state.
+                        // Only a finished response can confirm a usable key/model.
                         if self.geminiPool().contains(where: { $0.id == credential.id }) {
-                            let usageKey = "hbook.gemini.tokens." + credential.id
-                            _ = self.geminiDailyUsage(credential, adding: tokens)
-                            UserDefaults.standard.set(UserDefaults.standard.integer(forKey: usageKey) + max(0, tokens), forKey: usageKey)
                             let currentSelection = UserDefaults.standard.string(forKey: self.geminiSelectedPreference)
                             if currentSelection == nil || currentSelection == selectionBaseline {
                                 UserDefaults.standard.set(credential.id, forKey: self.geminiSelectedPreference)
@@ -1662,9 +1703,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         }
                         // Publish confirmation before JS completes the chapter and schedules prefetch.
                         self.geminiKeyStatus()
-                        finish(["modelUsed": model, "transport": transport, "text": result, "tokens": tokens, "finishReason": reason,
-                                "keyLabel": credential.label, "thinkingMode": thinkingMode, "elapsedSeconds": Int(Date().timeIntervalSince(requestedAt)),
-                                "thoughtTokens": usage["thoughtsTokenCount"] as? Int ?? 0])
+                        finish(["modelUsed": model, "transport": transport, "text": result, "finishReason": reason,
+                                "keyLabel": credential.label, "thinkingMode": thinkingMode, "elapsedSeconds": Int(Date().timeIntervalSince(requestedAt))])
                     }
                 }
                 let endpoint = "https://generativelanguage.googleapis.com/v1beta/models/\(model)"

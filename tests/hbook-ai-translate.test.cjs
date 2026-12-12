@@ -8,7 +8,7 @@ const native=fs.readFileSync('ios/ReaderViewController.swift','utf8');
 const html=fs.readFileSync('index.html','utf8');
 const workflow=fs.readFileSync('.github/workflows/build-safari-extension.yml','utf8');
 const start=src.indexOf('function aiIsChinese('),end=src.indexOf('let aiBook=null',start);
-const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork})');
+const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork,aiRestoreLayout,aiSplitLongPart,aiHanRepairPlan,aiApplyHanRepair})');
 const data={index:0,chapter:'第1章 从矿星开始',body:'第1章 从矿星开始\n\n秦铮看着曦辉LY2-01机甲。\n\n“开始！”'};
 
 function capacityHarness(){
@@ -1680,7 +1680,7 @@ test('V18 comparison sends contiguous source, ignores all saved customization, a
   assert.equal(JSON.stringify({book,prefs}),before);
   assert.match(html,/id="epubAIBaseline" type="button"/);
   assert.match(src,/aiEl\('epubAIBaseline'\)\.onclick=\(\)=>aiManual\(false,true\)/);
-  assert.match(native,/"temperature": baseline \? 0\.2 : 0\.25/);
+  assert.match(native,/"temperature": fragment \? 0\.0 : 0\.2/);
 });
 
 test('Plain chapter mode accepts complete translations and rejects missing paragraphs, numbers, codes and Han',()=>{
@@ -1708,4 +1708,94 @@ test('Baseline retry uses the normal protected paragraph protocol without custom
   persist(job);assert.equal(book.epubAIWork,original);assert.equal(writes,0);
   assert.match(src,/j\.baseline&&j\.plainChapter\)\{j\.baselineMarked=true;j\.usedMarkedFallback=true/);
   assert.match(src,/if\(active&&!j\.baseline\)aiSchedulePrefetch/);
+});
+
+
+test('V18 main translation uses plain source and only 80 matched glossary terms without changing saved instructions',()=>{
+  const names=Array.from({length:100},(_,i)=>'角色'+i+'=Nhân vật '+i);
+  const book={aiPrompt:'KEEP_CUSTOM',aiDictionary:names.concat(['未出现=Không xuất hiện','角色=角色']).join('\n')};
+  const prefs={translationSystem:'Dịch văn học. {custom_instruction}',translationStyle:'KEEP_STYLE',glossary:true};
+  const source={index:0,chapter:'第1章 测试',body:names.map(x=>x.split('=')[0]).join('，')};
+  const parts=f.aiBuildTranslationParts(source),before=JSON.stringify({book,prefs});
+  const p=f.aiPromptFor({parts,book,prefs,index:0,prose:true},0);
+  assert.equal(p.plainChapter,true);assert.equal(p.prompt,parts[0].source);
+  assert.match(p.system,/KEEP_CUSTOM/);assert.match(p.system,/KEEP_STYLE/);
+  assert.equal(f.aiLocalBookTerms(book.aiDictionary,parts[0].source).split('\n').length,80);
+  assert.doesNotMatch(p.system,/未出现 =|角色 = 角色|\[P0000\]/);
+  assert.equal(JSON.stringify({book,prefs}),before);
+  assert.match(native,/baseline \|\| fragment \|\| \(!sample && fast && modernGemini\)/);
+});
+
+test('Long prose groups follow V18 limits and MAX_TOKENS subdivision can restore the exact layout',()=>{
+  const source={index:5,chapter:'第6章 测试',body:Array.from({length:70},(_,i)=>('一段内容'+i).repeat(50)).join('\n\n')};
+  const parts=f.aiBuildTranslationParts(source);
+  assert.ok(parts.every(p=>p.source.length<=12000&&p.entries.length<=200));
+  assert.ok(parts[0].source.length>6500);
+  const job={parts:parts.slice(),partNo:0,results:parts.map(()=>null)};
+  const ids=parts.flatMap(p=>p.entries.map(e=>e.id)).join(',');
+  assert.equal(f.aiSplitLongPart(job),true);assert.equal(job.parts.length,parts.length+1);
+  assert.equal(job.parts.flatMap(p=>p.entries.map(e=>e.id)).join(','),ids);
+  const work={index:5,signature:'s',layout:job.parts.map(p=>p.entries.length)};
+  const restored=f.aiRestoreLayout(parts,work,5,'s');
+  assert.equal(restored.map(p=>p.source).join('|'),job.parts.map(p=>p.source).join('|'));
+  assert.equal(f.aiRestoreLayout(parts,{...work,layout:[1]},5,'s'),parts);
+  assert.equal(f.aiRestoreLayout(parts,work,5,'different'),parts);
+});
+
+test('Plain translation repairs each remaining Han occurrence with context and never drops accepted paragraphs',()=>{
+  const group={entries:[{id:0,title:true,text:'第1章 测试'},{id:1,text:'猫人走向AB-12。'},{id:2,text:'他和猫人说话。'}]};
+  group.source=group.entries.map(e=>e.text).join('\n\n');
+  const draft='Chương 1: Thử nghiệm\n\nNgười lính 猫人 đi về phía AB-12.\n\nHắn trò chuyện với 猫人.';
+  const checked=f.aiInspectTranslation(draft,group,'STOP','plain-prose');
+  assert.equal(checked.invalid.length,2);
+  const plan=f.aiHanRepairPlan(group,checked);
+  assert.equal(plan.fragments.length,2);
+  assert.notEqual(plan.fragments[0].id,plan.fragments[1].id);
+  const job={parts:[group],book:{aiDictionary:'猫人=Miêu nhân'},prefs:{translationSystem:'FULL_SENTINEL'},index:0,prose:true,fragmentRepair:plan};
+  const prompt=f.aiPromptFor(job,0);
+  assert.equal(prompt.fragmentRepair,true);assert.doesNotMatch(prompt.system,/FULL_SENTINEL/);
+  assert.match(prompt.system,/猫人 = Miêu nhân/);
+  const fixed=f.aiApplyHanRepair(plan,JSON.stringify({translations:[{id:0,text:'miêu nhân'},{id:1,text:'người mèo'}]}),group,'STOP');
+  assert.equal(fixed.invalid.length,0);
+  assert.equal(fixed.accepted[1].text,'Người lính miêu nhân đi về phía AB-12.');
+  assert.equal(fixed.accepted[2].text,'Hắn trò chuyện với người mèo.');
+  const partial=f.aiApplyHanRepair(plan,'{"translations":[{"id":0,"text":"miêu nhân"}]}',group,'STOP');
+  assert.equal(partial.accepted.length,2);assert.equal(partial.invalid.length,1);
+  assert.throws(()=>f.aiApplyHanRepair(plan,'{"translations":[{"id":0,"text":"mèo"},{"id":0,"text":"trùng"}]}',group,'STOP'));
+  assert.throws(()=>f.aiApplyHanRepair(plan,'{"translations":[{"id":0,"text":"猫人"}]}',group,'STOP'));
+  assert.equal(f.aiHanRepairPlan(group,f.aiInspectTranslation('Chương 1: Thử nghiệm\n\n猫人走向AB-12。\n\nHắn trò chuyện với người mèo.',group,'STOP','plain-prose')),null);
+  const single='Chương 1: Thử nghiệm\nNgười lính miêu nhân đi về phía AB-12.\nHắn trò chuyện với người mèo.';
+  assert.equal(f.aiInspectTranslation(single,group,'STOP','plain-prose').accepted.length,3);
+});
+
+test('Token reporting uses provider metadata before the STOP guard and counts errors without double-counting successful responses',()=>{
+  const a=native.indexOf('if let usage = json["usageMetadata"]'),b=native.indexOf('guard reason == "STOP"',a);
+  assert.ok(a>=0&&b>a);
+  for(const k of ['promptTokenCount','candidatesTokenCount','thoughtsTokenCount','cachedContentTokenCount','totalTokenCount'])assert.ok(native.slice(a,b).includes(k));
+  assert.match(native,/payload\["apiCalls"\] = requestCalls/);
+  assert.match(native,/payload\["inputTokens"\] = requestInputTokens/);
+  assert.match(native,/payload\["outputTokens"\] = requestOutputTokens/);
+  assert.match(native,/guard !responseHandled else/);
+  assert.equal((native.match(/geminiDailyUsage\(credential, adding: tokens\)/g)||[]).length,1);
+  assert.match(src,/add\('tokens',d\.tokens\)/);
+  assert.match(src,/add\('input',d\.inputTokens\)/);
+  assert.match(src,/d\.finishReason==='MAX_TOKENS'/);
+});
+
+test('V18 fragment-only repair uses one small request, then stores validated paragraphs in the same job',()=>{
+  const group={entries:[{id:0,title:true,text:'第1章 测试'},{id:1,text:'猫人走向AB-12。'},{id:2,text:'他回来了。'}]};
+  group.source=group.entries.map(e=>e.text).join('\n\n');
+  const {h,job,context,receive,posts,book}=capacityHarness();
+  Object.assign(job,{index:1,prose:true,prefetch:false,parts:[group],partNo:0,results:[null],repair:null,repairAttempts:0,plainChapter:true});
+  job.prefs.translationSystem='Dịch đầy đủ.';job.prefs.translationTransport='stream';
+  Object.assign(context,{aiInspectTranslation:f.aiInspectTranslation,aiPlanRepair:f.aiPlanRepair,aiMergeRepair:f.aiMergeRepair,
+    aiHanRepairPlan:f.aiHanRepairPlan,aiApplyHanRepair:f.aiApplyHanRepair,aiPromptFor:(j,n)=>f.aiPromptFor(j,n)});
+  let completed;context.aiComplete=()=>{completed=f.aiAssemble(job.parts,job.results);h.set(null);};
+  receive({action:'translated',requestId:job.requestId,finishReason:'STOP',text:'Chương 1: Thử nghiệm\n\nNgười lính 猫人 đi tới AB-12.\n\nHắn đã trở về.',tokens:1200,inputTokens:600,outputTokens:500,thoughtTokens:100,apiCalls:1,usageReports:1});
+  assert.equal(posts.length,1);assert.equal(posts[0].fragment,true);assert.equal(posts[0].structured,true);assert.equal(posts[0].transport,'full');
+  assert.equal(book.epubAIWork.partial.accepted.length,2);assert.doesNotMatch(posts[0].prompt,/他回来了|第1章/);
+  receive({action:'translated',requestId:posts[0].requestId,finishReason:'STOP',text:'{"translations":[{"id":0,"text":"miêu nhân"}]}',tokens:200,inputTokens:150,outputTokens:40,thoughtTokens:10,apiCalls:1,usageReports:1});
+  assert.equal(h.job(),null);assert.equal(posts.length,1);
+  assert.equal(job.metrics.tokens,1400);assert.equal(job.metrics.input,750);assert.equal(job.metrics.output,540);assert.equal(job.metrics.thoughts,110);
+  assert.equal(completed.body,'Người lính miêu nhân đi tới AB-12.\n\nHắn đã trở về.');
 });
