@@ -343,7 +343,7 @@ test('Reader preserves original and saved title without invoking convert pipelin
 test('Streaming, Keychain, quota stop, reader cancellation and one-chapter prefetch',()=>{
   assert.match(native,/kSecClassGenericPassword/);assert.match(native,/kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly/);assert.match(native,/x-goog-api-key/);
   assert.match(native,/streamGenerateContent\?alt=sse/);assert.match(native,/URLSession\.shared\.bytes\(for: request\)/);assert.match(native,/reason == "STOP"/);assert.match(native,/geminiMarkQuota/);assert.match(native,/if invalidKey/);
-  assert.match(native,/"thinkingLevel": selected\.uppercased\(\)/);assert.match(native,/let levels = \["minimal", "low", "medium", "high", "default"\]/);
+  assert.match(native,/"thinkingLevel": selectedThinkingLevel\.uppercased\(\)/);assert.match(native,/let levels = \["minimal", "low", "medium", "high", "default"\]/);
   assert.match(src,/function aiSchedulePrefetch/);assert.match(src,/originalChapter\(book,index\+1\)/);assert.match(src,/aiJob\.prefetch=false/);
   assert.match(src,/action:'translate'/);assert.match(src,/action:'cancel'/);assert.match(src,/epubAIWork/);
   assert.match(html,/id="epubAIPrefetch"/);assert.match(workflow,/Hbook-Build\$\{GITHUB_RUN_NUMBER\}\.ipa/);
@@ -2039,7 +2039,7 @@ test('Five explicit reasoning choices preserve all literary rules and the JSON p
   assert.equal(f.aiThinkingLevel('minimal','gemini-3.8-flash'),'low');
   assert.equal(f.aiThinkingLevel('medium','gemini-3-pro-preview'),'low');
   assert.doesNotMatch(html,/id="epubAIBaseline"/);
-  assert.match(native,/if selected != "default"/);
+  assert.match(native,/if selectedThinkingLevel != "default"/);
   assert.match(native,/"minimal": 0, "low": 1024, "medium": 4096, "high": 8192/);
 });
 
@@ -2069,4 +2069,16 @@ test('Native request carries selected reasoning and structured output for normal
     assert.equal(posts[0].structured,true);assert.match(posts[0].system,/KEEP_BOOK/);
     assert.match(posts[0].system,/Tần Tranh/);
   }
+});
+
+
+test('Gemini credential selection and reasoning selection have independent Swift names',()=>{
+  const start=native.indexOf('guard let selected = geminiSelected(pool)');
+  const end=native.indexOf('var selectionBaseline = selected.id',start);
+  assert.ok(start>=0&&end>start);
+  const scope=native.slice(start,end);
+  assert.doesNotMatch(scope,/\bvar selected\s*=/);
+  assert.match(scope,/\bvar selectedThinkingLevel\s*=\s*\(packet\["thinkingLevel"\]/);
+  assert.match(scope,/budgets\[selectedThinkingLevel\]/);
+  assert.match(scope,/"thinkingLevel": selectedThinkingLevel\.uppercased\(\)/);
 });

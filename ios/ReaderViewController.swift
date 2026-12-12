@@ -1333,20 +1333,20 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             let modernGemini = model.range(of: "^gemini-[3-9]", options: .regularExpression) != nil
             let minimalModels = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.1-flash-lite"]
             let levels = ["minimal", "low", "medium", "high", "default"]
-            var selected = (packet["thinkingLevel"] as? String ?? (fast ? "low" : "default")).lowercased()
-            if !levels.contains(selected) { selected = "low" }
-            if sample { selected = "minimal" }
-            else if fragment || baseline { selected = "low" }
+            var selectedThinkingLevel = (packet["thinkingLevel"] as? String ?? (fast ? "low" : "default")).lowercased()
+            if !levels.contains(selectedThinkingLevel) { selectedThinkingLevel = "low" }
+            if sample { selectedThinkingLevel = "minimal" }
+            else if fragment || baseline { selectedThinkingLevel = "low" }
             if modernGemini {
-                if selected == "minimal" && !minimalModels.contains(model) { selected = "low" }
-                if selected == "medium" && model == "gemini-3-pro-preview" { selected = "low" }
-                if selected != "default" {
-                    generation["thinkingConfig"] = ["thinkingLevel": selected.uppercased()]
+                if selectedThinkingLevel == "minimal" && !minimalModels.contains(model) { selectedThinkingLevel = "low" }
+                if selectedThinkingLevel == "medium" && model == "gemini-3-pro-preview" { selectedThinkingLevel = "low" }
+                if selectedThinkingLevel != "default" {
+                    generation["thinkingConfig"] = ["thinkingLevel": selectedThinkingLevel.uppercased()]
                 }
             } else if ["gemini-2.5-flash", "gemini-2.5-flash-lite"].contains(model) {
                 // Gemini 2.5 uses a numeric thinking budget.
                 let budgets = ["minimal": 0, "low": 1024, "medium": 4096, "high": 8192]
-                if let budget = budgets[selected] {
+                if let budget = budgets[selectedThinkingLevel] {
                     generation["thinkingConfig"] = ["thinkingBudget": budget]
                 }
             }
