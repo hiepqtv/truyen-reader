@@ -776,7 +776,12 @@ test('Simplified key manager renders stored credentials without retired fields o
 test('Compact translation labels preserve persisted values, controls and useful diagnostics',()=>{
   const a=html.indexOf('<section id="epubAIScreen"'),b=html.indexOf('<div id="epubAIReaderStatus"',a),ui=html.slice(a,b);
   assert.match(ui,/<option value="stream">Streaming<\/option><option value="full">Non-streaming<\/option>/);
-  assert.match(ui,/<option value="fast">Nhanh<\/option><option value="quality">Chất lượng<\/option>/);
+  const choices=ui.match(/<select id="epubAITranslationSpeed">([\s\S]*?)<\/select>/)?.[1]||'';
+  assert.deepEqual([...choices.matchAll(/<option value="([^"]+)"(?: selected)?>([^<]+)<\/option>/g)].map(m=>[m[1],m[2]]),[
+    ['minimal','Minimal'],['low','Low'],['medium','Medium'],['high','High'],['default','Default']
+  ]);
+  assert.match(choices,/<option value="low" selected>Low<\/option>/);
+  assert.doesNotMatch(ui,/id="epubAIBaseline"|>Dịch mặc định<\/button>/);
   assert.match(ui,/Hbook Build __HBOOK_BUILD__/);
   assert.doesNotMatch(ui,/hiện ký tự đang nhận|mặc định model|Áp dụng cho mọi truyện|Các truyện khác có thiết lập riêng|Bản dịch được lưu để đọc offline/);
   for(const id of ['epubAIModel','epubAITranslationSpeed','epubAITransport','epubAIAuto','epubAIPrefetch','epubAIRun','epubAICancel','epubAIKeyList','epubAIKeyInfo','epubAITest','epubAIProbe','epubAIStatus','epubAIMetrics','epubAIConfigBook','epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary']){
