@@ -431,7 +431,7 @@ test('Repair only failed paragraphs and preserve validated translations',()=>{
   const prompt=f.aiPromptFor({parts:[g],repair:plan,book:{},index:0,prefs:{translationSystem:'Dịch Trung Việt'}},0);
   assert.match(prompt.prompt,/"id":1/);assert.doesNotMatch(prompt.prompt,/"id":2/);
   assert.match(prompt.system,/"translations"/);
-  assert.match(src,/j\.metrics\.calls\+\+/);
+  assert.match(src,/add\('calls',d\.apiCalls\?\?\(d\.error\?0:1\)\)/);
   assert.match(native,/"thinkingMode": thinkingMode/);
 });
 
@@ -1097,7 +1097,26 @@ test('Checkpoint keeps valid paragraphs across failed repair, restart and manual
   assert.match(src,/if\(plan\)\{j\.repair=plan;aiPersistWork\(j\);\}/);
   assert.match(src,/if\(plan&&j\.repairAttempts<2\)/);
   assert.match(src,/aiRestoreWork\(parts,sample\?null:book\.epubAIWork,data\.index,signature\)/);
-  assert.match(src,/partial\};\s*window\.hbookAISaveBooks/);
+  // Verify the checkpoint behavior instead of its old literal object shape.
+  // The V18 pipeline also persists split layout and reported token totals.
+  const a=src.indexOf('function aiPersistWork('),b=src.indexOf('function aiQueueCapacityRetry(',a);
+  let writes=0;
+  const persist=vm.runInNewContext(src.slice(a,b)+'\naiPersistWork',{window:{hbookAISaveBooks:()=>writes++}});
+  const book={},metrics={calls:2,tokens:1400,input:750,output:540,thoughts:110,cached:0,reports:2};
+  persist({book,index:0,signature:'same',parts:[g],partNo:0,results:[null],repair:plan,prose:true,splitRetries:0,metrics});
+  const saved=JSON.parse(JSON.stringify(book.epubAIWork));
+  assert.equal(writes,1);
+  assert.equal(saved.partial.partNo,0);
+  assert.equal(saved.partial.accepted.length,2);
+  assert.equal(saved.layout.join(','),String(g.entries.length));
+  assert.deepEqual(saved.metrics,metrics);
+  const restoredParts=f.aiRestoreLayout([g],saved,0,'same');
+  const restored=f.aiRestoreWork(restoredParts,saved,0,'same');
+  assert.equal(restored.repair.accepted.length,2);
+  assert.equal(restored.repair.group.entries[0].id,1);
+  persist({book,index:0,signature:'baseline',results:[],baseline:true});
+  assert.equal(writes,1);
+  assert.equal(book.epubAIWork.signature,'same');
 });
 
 test('Partial repair retains even a small valid subset rather than retranslating the whole chapter',()=>{
