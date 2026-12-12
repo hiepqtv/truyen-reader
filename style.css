@@ -905,3 +905,7 @@ body.white #readerText{--chapter-accent:#18364d;--chapter-subtitle:#526975;--cha
 #settingsHub .hb-global-ai,#settingsHub .hb-global-dictionary{z-index:105}
 #settingsHub .hb-global-ai .reader-settings-tabs,#settingsHub .hb-global-ai #hbBookSpecificConfig,#settingsHub .hb-global-ai #epubAIRun,#settingsHub .hb-global-ai #epubAICancel,#settingsHub .hb-global-ai #epubAIProbe,#settingsHub .hb-global-ai #epubAITraceBox,#settingsHub .hb-global-ai #epubAIMetrics,#settingsHub .hb-global-ai #dictionaryOpen{display:none!important}
 @media(min-width:680px){.hb-grid,#books.library-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:24px 18px}.hb-main-body,.hb-discover-grid{max-width:900px;margin:auto}.hb-dock{max-width:530px;margin:auto}}
+
+/* Long compatibility and runtime errors must stay inside the viewport. */
+#hbDiscoverStatus{overflow-wrap:anywhere;white-space:pre-line;max-width:100%}
+.hb-source-label .hb-incompatible{color:#e1c58a;font-size:11px;line-height:1.35;white-space:normal}

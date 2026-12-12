@@ -56,6 +56,24 @@ async function download(url){
 }
 function pick(){const b=bridge();if(!b)throw Error('Bộ chọn extension chưa được tích hợp.');b.postMessage({action:'pick'});}
 function validScriptName(n){return typeof n==='string'&&/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.js$/.test(n)&&!n.split('/').some(x=>x==='..'||x==='.');}
+const protectedMessage='Extension này được mã hóa cho VBook, Hbook chưa hỗ trợ. Hãy dùng bản mã nguồn được tác giả cho phép hoặc nguồn khác.';
+function hasEncryptionFlag(flag){
+  if(flag==null||flag===false||flag===0)return false;
+  if(typeof flag==='string'&&['','0','false','none','no','off'].includes(flag.trim().toLowerCase()))return false;
+  return true;
+}
+function opaqueScript(value){
+  // Older Hbook imports dropped metadata.encrypt. Identify opaque payloads
+  // without trying to decode, unlock or execute them.
+  const code=String(value??'').replace(/^\uFEFF/,'').trim();
+  return code.length>=128&&/^[A-Za-z0-9_$+/=-]+$/.test(code);
+}
+function compatibilityIssue(p){
+  if(!p)return '';
+  if(hasEncryptionFlag(p.encrypt)||hasEncryptionFlag(p.metadata?.encrypt))return protectedMessage;
+  if(Object.values(p.script||{}).some(file=>opaqueScript(p.files?.[String(file).replace(/^src\//,'')])))return protectedMessage;
+  return '';
+}
 async function parsePackage(bytes){
   if(!bytes?.length||bytes.length>LIMIT)throw Error('Tệp extension không hợp lệ hoặc quá 2 MB.');
   if(typeof JSZip==='undefined')throw Error('Thiếu thư viện đọc extension.');
@@ -66,6 +84,7 @@ async function parsePackage(bytes){
   const meta=zip.file('plugin.json');
   if(!meta||Number(meta._data?.uncompressedSize??Infinity)>32000)throw Error('Extension thiếu plugin.json hợp lệ.');
   const cfg=JSON.parse(await meta.async('text')),m=cfg.metadata||{},scripts=cfg.script||{};
+  if(hasEncryptionFlag(m.encrypt))throw Error(protectedMessage);
   const name=String(m.name||'').trim().slice(0,100),source=publicURL(m.source);
   const type=String(m.type||'');
   if(!name||!source||!['chinese_novel','novel'].includes(type))throw Error('Chỉ hỗ trợ extension truyện chữ có nguồn HTTPS.');
@@ -87,6 +106,7 @@ async function parsePackage(bytes){
     const n=v.replace(/^src\//,'');if(validScriptName(n)&&Object.prototype.hasOwnProperty.call(files,n))script[k]=n;
   }
   if(!script.detail||!script.toc||!script.chap)throw Error('Extension phải có detail, toc và chap.');
+  const issue=compatibilityIssue({script,files});if(issue)throw Error(issue);
   const iconFile=zip.file('icon.png');let icon='';
   if(iconFile&&Number(iconFile._data?.uncompressedSize??Infinity)<=80000){
     const a=await iconFile.async('uint8array');
@@ -191,6 +211,7 @@ let activeRuns=0;
 async function run(p,script,args=[]){
   if(typeof p==='string')p=get(p);
   if(!p)throw Error('Extension chưa được cài đặt.');
+  const issue=compatibilityIssue(p);if(issue)throw Error(issue);
   const file=p.script[script]||String(script||'').replace(/^src\//,'');
   if(!validScriptName(file)||!Object.prototype.hasOwnProperty.call(p.files,file))throw Error('Extension không hỗ trợ mục này.');
   if(activeRuns>=4)throw Error('Đang tải nhiều dữ liệu, vui lòng thử lại.');
@@ -279,5 +300,5 @@ async function chapter(book,c){
   if(typeof r.data!=='string')throw Error('Extension không trả văn bản chương.');
   return plain(r.data);
 }
-window.HbookExtensions={receive,pick,importBytes,decode,list,selected,select,get,pin,remove,repos,addRepo,repository,removeRepo,installEntry,updateAll,run,categories,bookRows,details,toc,chapter,publicURL,scoped};
+window.HbookExtensions={receive,pick,importBytes,decode,list,selected,select,get,pin,remove,repos,addRepo,repository,removeRepo,installEntry,updateAll,run,categories,bookRows,details,toc,chapter,publicURL,scoped,compatibilityIssue};
 })();

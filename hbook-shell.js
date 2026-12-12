@@ -74,7 +74,7 @@ function panel(t,side=false){
 }
 overlay.onclick=e=>{if(e.target===overlay)closeOverlay();};
 function logo(p){const n=node('span','hb-source-logo');if(p.icon?.startsWith('data:image/png;base64,')){const i=node('img');i.src=p.icon;i.alt='';n.append(i);}else n.textContent=String(p.name||'?').slice(0,2).toUpperCase();return n;}
-function sourceLabel(p){const n=node('span','hb-source-label');n.append(node('strong','',p.name),node('small','hb-muted',new URL(p.source).hostname));return n;}
+function sourceLabel(p){const n=node('span','hb-source-label');n.append(node('strong','',p.name),node('small','hb-muted',new URL(p.source).hostname));if(E.compatibilityIssue(p))n.append(node('small','hb-incompatible','Chưa tương thích'));return n;}
 function sourcePicker(){
   const p=panel('Chọn nguồn truyện',true),list=E.list(),selected=E.selected();
   if(!list.length){p.append(node('p','hb-empty','Chưa có nguồn đã cài đặt.'));return;}
@@ -104,6 +104,8 @@ async function loadSource(){
   const p=E.selected(),token=++S.gen;
   S.sourceId=p?.id||'';S.cats=[];S.cat=null;S.rows=[];S.next=null;S.query='';S.loading=!!p;renderDiscover();
   if(!p){setDiscoverStatus('Chưa có nguồn truyện. Bấm ⋮ để nhập extension hoặc thêm kho.');return;}
+  const issue=E.compatibilityIssue(p);
+  if(issue){S.loading=false;setDiscoverStatus(issue);return;}
   setDiscoverStatus('Đang tải danh mục…');
   try{
     const cats=await E.categories(p);if(token!==S.gen)return;
@@ -131,6 +133,7 @@ async function loadList(append=false){
 }
 function searchSheet(){
   const s=E.selected(),p=panel('Tìm truyện');
+  const issue=E.compatibilityIssue(s);if(issue){p.append(node('p','hb-muted',issue));return;}
   if(!s?.script.search){p.append(node('p','hb-muted','Extension đang chọn không hỗ trợ tìm kiếm.'));return;}
   const input=node('input','hb-input');input.type='search';input.placeholder='Tên truyện hoặc tác giả';input.value=S.query;
   const search=()=>{if(!input.value.trim())return;S.query=input.value.trim();closeOverlay();loadList(false);};

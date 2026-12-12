@@ -41,3 +41,28 @@ test('Import archive and persist separate extension store',async()=>{
  E.pin(p.id);assert.equal(E.selected().pinned,true);E.remove(p.id);assert.equal(E.list().length,0);
  await assert.rejects(E.importBytes(Uint8Array.from([1,2,3])));
 });
+
+
+test('Encrypted VBook packages and old opaque imports are reported without execution',async()=>{
+ let writes=0,confirmed=0,network=0;
+ const window={dispatchEvent(){},webkit:{messageHandlers:{vibookStorage:{postMessage:()=>writes++},hbookExtension:{postMessage:()=>network++}}}};
+ const legacy={id:'legacy',name:'Legacy encrypted plugin',source,script:{home:'home.js',detail:'detail.js',toc:'toc.js',chap:'chap.js'},files:{...files,'home.js':'x'.repeat(300)}};
+ const ctx={window,URL,JSZip,Uint8Array,TextDecoder,atob,localStorage:{getItem:()=>JSON.stringify({plugins:[legacy],repos:[],selected:legacy.id}),setItem(){}},confirm:()=>{confirmed++;return true;},Event:class{}};
+ vm.runInNewContext(fs.readFileSync('hbook-extensions.js','utf8'),ctx);
+ const E=window.HbookExtensions,z=new JSZip(),metadata={name:'Encrypted fixture',source,version:1,type:'novel'};
+ const script={home:'home.js',detail:'detail.js',toc:'toc.js',chap:'chap.js'};
+ for(const [n,s] of Object.entries(files))z.file('src/'+n,s);
+ for(const encrypt of [true,1,'true']){
+   z.file('plugin.json',JSON.stringify({metadata:{...metadata,encrypt},script}));
+   await assert.rejects(E.importBytes(await z.generateAsync({type:'uint8array'})),/mã hóa cho VBook/);
+ }
+ z.file('plugin.json',JSON.stringify({metadata,script}));z.file('src/home.js','A'.repeat(500));
+ await assert.rejects(E.importBytes(await z.generateAsync({type:'uint8array'})),/mã hóa cho VBook/);
+ assert.match(E.compatibilityIssue(E.selected()),/mã hóa cho VBook/);
+ await assert.rejects(E.run(E.selected(),'home'),/mã hóa cho VBook/);
+ assert.equal(E.list().length,1);assert.equal(writes,0);assert.equal(confirmed,0);assert.equal(network,0);
+ z.file('src/home.js',files['home.js']);
+ z.file('plugin.json',JSON.stringify({metadata:{...metadata,encrypt:false},script}));
+ const p=await E.importBytes(await z.generateAsync({type:'uint8array'}));
+ assert.equal(E.compatibilityIssue(p),'');assert.equal(confirmed,1);assert.equal(writes,1);
+});
