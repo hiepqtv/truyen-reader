@@ -2,7 +2,7 @@
 
 Based on `experiment/hbook-fanqie-public` at `8855782` (the two dialogue fixes
 following Build 331 are retained). The application remains Hbook with bundle ID
-`com.hiepqtv.vibook`; no Hbook_AI identity or chapter-QT pipeline is introduced.
+`com.hiepqtv.Hbook` (verified against the Build331 IPA); no Hbook_AI identity or chapter-QT pipeline is introduced.
 
 ## Use
 
