@@ -17,12 +17,12 @@ test('QT longest match handles both scripts and retains unknown text',()=>{
 test('QT uses raw rows for extension operations and only projects display metadata',()=>{
  const shell=fs.readFileSync('hbook-shell.js','utf8'),html=fs.readFileSync('index.html','utf8'),workflow=fs.readFileSync('.github/workflows/build-safari-extension.yml','utf8');
  assert.match(shell,/grid\(list,S\.rows,row=>openDetail\(p,row\),discoverDisplay\)/);
- assert.match(shell,/libraryTitle:qtTitle\(row\.title\),libraryAuthor:qtAuthor\(row\.author\)/);
+ assert.match(shell,/libraryTitle:translated\|\|qtTitle\(row\.title\),libraryAuthor:qtAuthor\(row\.author\)/);
  assert.match(shell,/button\(qtTitle\(c\.label\),/);
  assert.match(shell,/E\.run\(p,cat\.script,\[cat\.input,String\(next/);
  assert.match(shell,/qtText\(b\.description\)/);
  assert.match(shell,/api\.settings\(\)\.qtDiscover!==false/);
- assert.match(html,/hbook-qt\.js" defer><\/script><script src="hbook-shell\.js/);
+ assert.match(html,/hbook-qt\.js" defer><\/script><script src="hbook-title-ai\.js" defer><\/script><script src="hbook-covers\.js" defer><\/script><script src="hbook-shell\.js/);
  assert.match(workflow,/cp build\/qt\/hbook-qt-data\.js build\/qt\/QT-UNICODE-LICENSE\.txt/);
  assert.doesNotMatch(code,/fetch\(|gemini|nativeRequest|webkit\.messageHandlers/i);
 });

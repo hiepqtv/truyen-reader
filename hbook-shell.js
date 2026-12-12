@@ -5,7 +5,7 @@ if(!api||!E)return;
 const node=(tag,cls='',text='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n;};
 const button=(label,fn,cls='hb-button')=>{const n=node('button',cls,label);n.type='button';n.onclick=fn;return n;};
 const msg=e=>String(e?.message||e);
-const title=b=>api.title(b),Q=window.HbookQT;
+const title=b=>api.title(b),Q=window.HbookQT,T=window.HbookTitleAI;
 const qtEnabled=()=>!!Q&&api.settings().qtDiscover!==false;
 const qtText=value=>qtEnabled()?Q.translate(value):String(value??'');
 const qtTitle=value=>qtEnabled()?Q.title(value):String(value??'');
@@ -20,8 +20,17 @@ function warmQT(){
   }).catch(()=>{});
 }
 function discoverDisplay(row){
-  return {...row,type:'epub',source:'extension',libraryTitle:qtTitle(row.title),libraryAuthor:qtAuthor(row.author)};
+  const translated=qtEnabled()&&api.settings().qtTitleAI!==false?T?.get(row.title):'';
+  return {...row,type:'epub',source:'extension',libraryTitle:translated||qtTitle(row.title),libraryAuthor:qtAuthor(row.author)};
 }
+function warmTitles(rows){
+  if(qtEnabled()&&api.settings().qtTitleAI!==false)T?.translate(rows.map(r=>r.title));else T?.cancel();
+}
+window.addEventListener('hbook-title-ai-change',()=>{
+  if(S.page==='discover')renderDiscover();
+  else if(S.page==='extensionDetail')renderDetail();
+  else if(S.page==='settingsHub')renderSettings();
+});
 function icon(name){
   const paths={library:'<rect x="3" y="4" width="6" height="16" rx="1.3"/><path d="M5 8h2m-2 8h2M12 5l5-1 4 15-5 1z"/>',discover:'<circle cx="12" cy="12" r="9"/><path d="m16 8-2.6 5.4L8 16l2.6-5.4z" fill="currentColor"/>',settings:'<path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.2 2.2m8.4 8.4 2.2 2.2m-12.8 0 2.2-2.2m8.4-8.4 2.2-2.2"/><circle cx="12" cy="12" r="5"/>',search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',more:'<circle cx="12" cy="5" r="1.1"/><circle cx="12" cy="12" r="1.1"/><circle cx="12" cy="19" r="1.1"/>',down:'<path d="m6 9 6 6 6-6"/>',back:'<path d="m15 5-7 7 7 7"/>',plus:'<path d="M12 4v16M4 12h16"/>',check:'<path d="m4 12 5 5L20 6"/>'};
   const n=node('span','hb-icon');n.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(paths[name]||paths.more)+'</svg>';return n;
@@ -41,6 +50,7 @@ for(const [page,ico,label] of [['library','library','Thư viện'],['discover','
 }
 function screenChanged(page){
   S.page=page;
+  if(!['discover','extensionDetail'].includes(page))T?.suspend();
   nav.classList.toggle('hidden',!['library','discover','settingsHub'].includes(page));
   for(const b of nav.children)b.setAttribute('aria-pressed',String(b.dataset.page===page));
   if(page==='library')api.renderLibrary();
@@ -80,6 +90,7 @@ function renderDiscover(){
     b.setAttribute('aria-pressed',String(c===S.cat&&!S.query));cats.append(b);
   }
   grid(list,S.rows,row=>openDetail(p,row),discoverDisplay);
+  warmTitles(S.rows);
   more.replaceChildren();
   if(S.query)more.append(button('Xóa tìm kiếm: '+S.query,()=>{S.query='';loadList(false);},'hb-secondary'));
   if(S.next!=null&&String(S.next)!==''&&!S.loading)more.append(button('Tải thêm',()=>loadList(true),'hb-secondary'));
@@ -205,6 +216,7 @@ async function readDetail(d,index=null){
 function renderDetail(){
   const d=S.detail;if(!d)return;
   warmQT();
+  warmTitles([d.row]);
   const host=$('hbExtensionDetailBody'),b=d.row,current=existingBook(d.p,b),saved=!!current&&current.inLibrary!==false;host.replaceChildren();
   const head=node('div','hb-detail-head');head.append(iconButton('back','Quay lại',()=>api.show('discover')),node('span','hb-muted',d.p.name));host.append(head);
   const hero=node('div','hb-detail-hero'),display=discoverDisplay(b),cover=api.cover(display);
@@ -264,6 +276,17 @@ function renderSettings(){
   row('Giãn dòng',select(Array.from({length:15},(_,i)=>{const v=(1.25+i*.05).toFixed(2);return [v,v];}),Number(s.line||1.5).toFixed(2),v=>api.setAppearance({line:Number(v)})));
   host.append(p);heading(host,'Dịch AI');
   const ai=node('div','hb-panel');ai.append(button('Tool dịch, API và Prompt',openSharedAI,'hb-setting-button'),button('Từ điển dùng chung',openSharedDictionary,'hb-setting-button'));host.append(ai);
+  heading(host,'QT AI tên truyện');
+  const qt=node('div','hb-panel'),status=T?.state()||{available:false},toggle=node('input');toggle.type='checkbox';toggle.checked=s.qtTitleAI!==false;
+  const enable=node('label','hb-setting-row');enable.append(node('span','','Dịch tên truyện ở Khám phá'),toggle);
+  toggle.onchange=()=>{api.setAppearance({qtTitleAI:toggle.checked});if(!toggle.checked)T?.cancel();};
+  qt.append(enable,node('p','hb-muted',status.ready?'Mô hình QT AI v6 đã tải. Tên không đạt kiểm tra sẽ dùng từ điển.':'Chưa tải mô hình QT AI; tên truyện đang dùng từ điển.'));
+  qt.append(node('p','hb-muted','Chạy trên máy, không dùng token Gemini. Chỉ áp dụng tên truyện ở Khám phá; tác giả, mục lục và phần đọc giữ cách dịch hiện tại.'));
+  if(status.message)qt.append(node('p','hb-muted',status.message));
+  if(status.available){
+    const download=button(status.installing?'Hủy tải':status.ready?'Tải lại dữ liệu QT AI':'Tải mô hình và từ điển QT AI (~90 MB)',()=>status.installing?T.cancelInstall():T.install(),'hb-setting-button');qt.append(download);
+  }else qt.append(node('p','hb-muted','QT AI cần bản ứng dụng iOS có mô hình cục bộ.'));
+  host.append(qt);
   heading(host,'Tiện ích');const ext=node('div','hb-panel');ext.append(button('Tiện ích mở rộng ('+E.list().length+')',manageMenu,'hb-setting-button'));host.append(ext);
 }
 let movedAI=null,movedDict=null;

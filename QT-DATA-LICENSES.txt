@@ -21,3 +21,12 @@ QT-UNICODE-LICENSE.txt.
 The Hbook matching engine is an independent implementation, not Quick
 Translator's original program or proprietary dictionary. No Gemini token,
 remote translation endpoint, or extension-side code execution is involved.
+
+Optional discovery title AI (not used for chapters):
+Model v6 and QT dictionary: Darkrai9x/vbook-settings, model developed from HachimiMT.
+https://github.com/Darkrai9x/vbook-settings/releases/tag/qt-ai
+https://github.com/Darkrai9x/vbook-settings/tree/6d3626051f7fb67c7d51b34bbe8611eaa62bd00e
+Downloaded only on user request. Pinned archive SHA-256 checks in HbookTitleAIService.swift.
+Model/data remain separate from CVDICT and from the user's own dictionaries.
+MNN 3.6.2 CPU inference: Alibaba, Apache-2.0; MNN-LICENSE.txt bundled.
+ZIPFoundation 0.9.20: Thomas Zoechling, MIT; ZIPFoundation-LICENSE.txt bundled.

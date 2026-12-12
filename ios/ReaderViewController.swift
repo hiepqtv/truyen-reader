@@ -44,6 +44,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "VibookWeb")
     }
     private var reader: WKWebView!
+#if HBOOK_TITLE_AI
+    private let titleAI = HbookTitleAIService()
+#endif
+    private let discoveryCovers = HbookCoverService()
     private var brightnessBeforeReading: CGFloat?
     private var brightnessReaderVisible = false
     private func brightnessToReader() {
@@ -379,12 +383,20 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         readerScripts.add(self, name: "hbookGemini")
         readerScripts.add(self, name: "hbookFanqie")
         readerScripts.add(self, name: "hbookExtension")
+        readerScripts.add(discoveryCovers, name: "hbookCovers")
+#if HBOOK_TITLE_AI
+        readerScripts.add(titleAI, name: "hbookTitleAI")
+#endif
         readerScripts.addUserScript(WKUserScript(source: snapshotScript(),
                                                injectionTime: .atDocumentStart,
                                                forMainFrameOnly: true))
         readerConfig.userContentController = readerScripts
         let web = WKWebView(frame: .zero, configuration: readerConfig)
         reader = web
+        discoveryCovers.webView = web
+#if HBOOK_TITLE_AI
+        titleAI.webView = web
+#endif
         web.navigationDelegate = self
         web.uiDelegate = self
         web.isOpaque = false

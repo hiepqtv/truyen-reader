@@ -95,7 +95,7 @@ test('Three-tab dock selects Library at launch and hides while reading',()=>{
  const S={page:'library',sourceId:'',cats:[],loading:true};
  const calls=[];
  const api={show:p=>calls.push(p),renderLibrary(){}};
- const ctx={S,api,$:()=>nav,button:(label,fn)=>({onclick:fn,dataset:{},append(){},setAttribute(k,v){this[k]=v;}}),node:()=>({}),icon:()=>({}),renderSettings(){},renderDiscover(){},loadSource(){},E:{selected:()=>null}};
+ const ctx={S,api,T:null,$:()=>nav,button:(label,fn)=>({onclick:fn,dataset:{},append(){},setAttribute(k,v){this[k]=v;}}),node:()=>({}),icon:()=>({}),renderSettings(){},renderDiscover(){},loadSource(){},E:{selected:()=>null}};
  const screen=vm.runInNewContext(shell.slice(a,z)+'\nscreenChanged',ctx);
  assert.deepEqual(nav.children.map(b=>b.dataset.page),['library','discover','settingsHub']);
  screen('library');assert.equal(nav.children[0]['aria-pressed'],'true');assert.equal(nav.hidden,false);

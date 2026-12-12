@@ -288,6 +288,14 @@ function plain(value){
   doc.querySelectorAll('p,div,section,article,h1,h2,h3,h4,li').forEach(n=>n.append('\n\n'));
   return (doc.textContent||'').replace(/\u00a0/g,' ').replace(/\r/g,'').replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
 }
+// Cover links are metadata, not script/backend requests. Upgrade legacy HTTP
+// CDN links to HTTPS; never broaden the extension network grant.
+function coverURL(value,base){
+  if(typeof value!=='string')return '';
+  let s=value.trim().replace(/&amp;/g,'&');
+  if(/^http:\/\//i.test(s))s='https://'+s.slice(7);
+  return publicURL(s,base);
+}
 function bookRows(p,result){
   if(!Array.isArray(result.data))throw Error('Extension không trả danh sách truyện.');
   const seen=new Set(),rows=[];
@@ -295,7 +303,7 @@ function bookRows(p,result){
     if(!d||typeof d!=='object')continue;
     const url=scoped(p,d.link||d.url,d.host?scoped(p,d.host)||p.source:p.source),title=plain(d.name||d.title).slice(0,500);
     if(!url||!title||seen.has(url))continue;
-    seen.add(url);rows.push({url,title,author:plain(d.author||String(d.description||'').split('\n')[0]).slice(0,120),coverUrl:publicURL(d.cover,p.source),description:plain(d.description).slice(0,4000)});
+    seen.add(url);rows.push({url,title,author:plain(d.author||String(d.description||'').split('\n')[0]).slice(0,120),coverSource:p.source,coverUrl:coverURL(d.cover||d.coverUrl||d.cover_url||d.thumb_url,p.source),description:plain(d.description).slice(0,4000)});
   }
   return rows;
 }
@@ -319,7 +327,7 @@ async function categories(p){
 async function details(p,row){
   const r=await run(p,'detail',[row.url]),d=r.data;
   if(!d||Array.isArray(d)||typeof d!=='object')throw Error('Không đọc được thông tin truyện.');
-  return {...row,title:plain(d.name||d.title||row.title).slice(0,500),author:plain(d.author||row.author).slice(0,200),description:plain(d.description||row.description).slice(0,20000),detail:plain(d.detail).slice(0,5000),coverUrl:publicURL(d.cover,p.source)||row.coverUrl,ongoing:typeof d.ongoing==='boolean'?d.ongoing:null};
+  return {...row,title:plain(d.name||d.title||row.title).slice(0,500),author:plain(d.author||row.author).slice(0,200),description:plain(d.description||row.description).slice(0,20000),detail:plain(d.detail).slice(0,5000),coverSource:p.source,coverUrl:coverURL(d.cover||d.coverUrl||d.cover_url||d.thumb_url,p.source)||row.coverUrl,ongoing:typeof d.ongoing==='boolean'?d.ongoing:null};
 }
 async function toc(book){
   const p=get(book.extensionId);if(!p)throw Error('Hãy cài lại extension '+(book.extensionName||'của truyện')+'.');

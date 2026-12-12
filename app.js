@@ -279,11 +279,13 @@ function makeLibraryCover(b,summary=null){
   const name=document.createElement('span');name.className='cover-name';name.textContent=bookDisplayTitle(b);
   const tag=document.createElement('span');tag.className='cover-tag';tag.textContent=isOnlineBook(b)?(b.source==='fanqie'?'FANQIE':b.source==='ixdzs'?'IXDZS':b.source==='extension'?'EXT':'WEB'):(b.type==='epub'?'EPUB':'HBOOK');
   cover.append(glyph,name,tag);
-  const url=safeCoverData(b.coverData)||validCoverUrl(b.coverUrl);
+  const url=safeCoverData(b.coverData)||window.HbookCovers?.cached(b.coverUrl)||validCoverUrl(b.coverUrl);
   if(url){
     const image=document.createElement('img');image.className='cover-photo';image.alt='';
     image.loading='lazy';image.referrerPolicy='no-referrer';image.src=url;
-    image.onerror=()=>image.remove();cover.append(image);
+    image.onerror=()=>image.remove();
+    if(b.source==='extension'&&window.HbookCovers)window.HbookCovers.attach(image,b);
+    cover.append(image);
   }else if(summary&&b.type==='epub'&&window.HbookEpub?.ensureCover)window.HbookEpub.ensureCover(b);
   if(summary?.percent!=null){
     const progress=document.createElement('span');progress.className='book-percent';progress.textContent=summary.percent+'%';
@@ -992,7 +994,7 @@ window.HbookShellAPI={
     }
     b={id:crypto.randomUUID?.()||('ext-'+Date.now()),type:'epub',source:'extension',inLibrary:!!toShelf,
       extensionId:p.id,extensionName:p.name,url,onlineId:url,title:String(row.title||'Truyện mới').slice(0,500),
-      author:String(row.author||'').slice(0,200),coverUrl:validCoverUrl(row.coverUrl),
+      author:String(row.author||'').slice(0,200),coverUrl:validCoverUrl(row.coverUrl),coverSource:p.source,
       description:String(row.description||'').slice(0,20000),chapter:'',body:'',position:0,epubIndex:0,
       epubChapters:[],fanqieOriginals:{},aiGlossaryEnabled:true};
     books.unshift(b);save();if(toShelf)renderBooks();return b;

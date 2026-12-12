@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   build-ios:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -35,6 +35,8 @@ jobs:
           node --check epub.js
           node --check hbook-shell.js
           node --check hbook-qt.js
+          node --check hbook-title-ai.js
+          node --check hbook-covers.js
           node --test tests/hbook-qt.test.cjs
           python3 -m py_compile ios/build_qt_dictionary.py
           node --check hbook-extensions.js
@@ -79,6 +81,23 @@ jobs:
       - name: Integrate full-screen native reader and Safari bridge
         run: |
           python3 ios/patch_generated.py build/generated
+      - name: Cache QT AI title runtime
+        uses: actions/cache/restore@v4
+        id: qt-runtime-cache
+        with:
+          path: build/qt-runtime
+          key: hbook-mnn-3.6.2-ios15-arm64-cpu-v2
+      - name: Link local title AI and image loader
+        run: |
+          bash ios/build_qt_runtime.sh
+          gem list -i xcodeproj >/dev/null || gem install --user-install xcodeproj --no-document
+          ruby ios/patch_title_ai_runtime.rb build/generated
+      - name: Save built title runtime
+        if: steps.qt-runtime-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/qt-runtime
+          key: hbook-mnn-3.6.2-ios15-arm64-cpu-v2
       - name: Generate and install H-BOOK app icon
         run: |
           set -euo pipefail
@@ -115,7 +134,7 @@ jobs:
           build/epub-deps/node_modules/.bin/esbuild build/epub-deps/worker.mjs --bundle --format=iife --platform=browser --target=safari17 --outfile=build/extension-runtime/worker.js
           node -e "const fs=require('fs');fs.writeFileSync('build/extension-runtime/hbook-extension-worker-bundle.js','window.HbookExtensionWorkerSource='+JSON.stringify(fs.readFileSync('build/extension-runtime/worker.js','utf8'))+';')"
           node --check build/extension-runtime/hbook-extension-worker-bundle.js
-          node --test tests/hbook-extension-runtime.test.cjs
+          node --test tests/hbook-extension-runtime.test.cjs tests/hbook-discovery-media.test.cjs
           test -s build/epub-deps/node_modules/jszip/dist/jszip.min.js
           node --check build/epub-deps/node_modules/jszip/dist/jszip.min.js
       - name: Prepare offline QT discovery dictionary
@@ -134,7 +153,8 @@ jobs:
           test -n "$APP"
           mkdir -p "$APP/VibookWeb"
           cp index.html app.js style.css manifest.webmanifest icon.png icon-512.png "$APP/VibookWeb/"
-          cp epub.js hbook-extensions.js hbook-shell.js hbook-qt.js QT-DATA-LICENSES.txt "$APP/VibookWeb/"
+          cp epub.js hbook-extensions.js hbook-shell.js hbook-qt.js hbook-title-ai.js hbook-covers.js QT-DATA-LICENSES.txt "$APP/VibookWeb/"
+          cp ios/qt/ZIPFoundation-LICENSE.txt build/qt-runtime/MNN-LICENSE.txt "$APP/VibookWeb/"
           cp build/qt/hbook-qt-data.js build/qt/QT-UNICODE-LICENSE.txt "$APP/VibookWeb/"
           test -s "$APP/VibookWeb/hbook-qt-data.js"
           cp build/extension-runtime/hbook-extension-worker-bundle.js "$APP/VibookWeb/"
