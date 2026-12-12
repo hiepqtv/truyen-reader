@@ -1305,22 +1305,25 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         "properties": ["id": ["type": "integer"], "text": ["type": "string"]],
                         "required": ["id", "text"]]]], "required": ["translations"]]
             }
+            // Default lets Gemini choose its own reasoning effort.
             let modernGemini = model.range(of: "^gemini-[3-9]", options: .regularExpression) != nil
-            if baseline || fragment || (!sample && fast && modernGemini) {
-                // V18 defaults for ordinary translation and small repair.
-                // Explicit Quality mode retains the provider's reasoning setting.
-                if modernGemini {
-                    generation["thinkingConfig"] = ["thinkingLevel": "LOW"]
+            let minimalModels = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.1-flash-lite"]
+            let levels = ["minimal", "low", "medium", "high", "default"]
+            var selected = (packet["thinkingLevel"] as? String ?? (fast ? "low" : "default")).lowercased()
+            if !levels.contains(selected) { selected = "low" }
+            if sample { selected = "minimal" }
+            else if fragment || baseline { selected = "low" }
+            if modernGemini {
+                if selected == "minimal" && !minimalModels.contains(model) { selected = "low" }
+                if selected == "medium" && model == "gemini-3-pro-preview" { selected = "low" }
+                if selected != "default" {
+                    generation["thinkingConfig"] = ["thinkingLevel": selected.uppercased()]
                 }
-            } else if fast {
-                let minimalModels = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.1-flash-lite"]
-                let lowModels = ["gemini-3.7-flash", "gemini-3.8-flash", "gemini-3.1-pro-preview", "gemini-3-pro-preview"]
-                if minimalModels.contains(model) {
-                    generation["thinkingConfig"] = ["thinkingLevel": "MINIMAL"]
-                } else if lowModels.contains(model) {
-                    generation["thinkingConfig"] = ["thinkingLevel": "LOW"]
-                } else if ["gemini-2.5-flash", "gemini-2.5-flash-lite"].contains(model) {
-                    generation["thinkingConfig"] = ["thinkingBudget": 0]
+            } else if ["gemini-2.5-flash", "gemini-2.5-flash-lite"].contains(model) {
+                // Gemini 2.5 uses a numeric thinking budget.
+                let budgets = ["minimal": 0, "low": 1024, "medium": 4096, "high": 8192]
+                if let budget = budgets[selected] {
+                    generation["thinkingConfig"] = ["thinkingBudget": budget]
                 }
             }
             let thinking = generation["thinkingConfig"] as? [String: Any] ?? [:]

@@ -7,8 +7,8 @@ const src=fs.readFileSync('epub.js','utf8');
 const native=fs.readFileSync('ios/ReaderViewController.swift','utf8');
 const html=fs.readFileSync('index.html','utf8');
 const workflow=fs.readFileSync('.github/workflows/build-safari-extension.yml','utf8');
-const start=src.indexOf('function aiIsChinese('),end=src.indexOf('let aiBook=null',start);
-const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork,aiRestoreLayout,aiSplitLongPart,aiHanRepairPlan,aiApplyHanRepair,aiSelectPromptRules,aiCompactSystem,aiCompactStyle})');
+const start=src.indexOf('function aiThinkingLevel('),end=src.indexOf('let aiBook=null',start);
+const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork,aiRestoreLayout,aiSplitLongPart,aiHanRepairPlan,aiApplyHanRepair,aiSelectPromptRules,aiCompactSystem,aiCompactStyle,aiThinkingLevel})');
 const data={index:0,chapter:'第1章 从矿星开始',body:'第1章 从矿星开始\n\n秦铮看着曦辉LY2-01机甲。\n\n“开始！”'};
 
 function capacityHarness(){
@@ -20,7 +20,7 @@ function capacityHarness(){
     aiEl:id=>elements[id] ||= {},aiPost:p=>{posts.push(p);return true;},
     aiStatus:()=>{},aiBanner:()=>{},aiQuotaMessage:()=>'',aiFlushConfig:()=>{},clearInterval:()=>{},
     aiActive:()=>book,aiVisible:()=>true,aiAutoEnabled:()=>prefs.auto,aiPrefs:()=>prefs,
-    aiGlossaryEnabled:()=>true,aiPromptFor:()=>({system:'same system',prompt:'same remaining part'})};
+    aiGlossaryEnabled:()=>true,aiThinkingLevel:f.aiThinkingLevel,aiPromptFor:()=>({system:'same system',prompt:'same remaining part'})};
   const begin=src.indexOf('function aiSetBusy('),end=src.indexOf('function aiStart(',begin);
   const receive=src.slice(src.indexOf('function aiReceive('),src.indexOf('async function aiOpen('));
   const h=vm.runInNewContext('let aiJob=null,aiTicker=1,aiPending=null,aiPrefetchEpoch=0,aiBlock="",aiQuotaBlockedUntil=0;\n'+src.slice(begin,end)+receive+'\n({set:j=>aiJob=j,job:()=>aiJob,aiQueueCapacityRetry,aiResumeCapacityRetry,aiProgress,aiCancel,aiHandleVisibility,aiReceive})',context);
@@ -35,7 +35,7 @@ function settingsHarness(){
   const book={id:'settings-book',type:'epub',epubIndex:0,aiPrompt:'Keep prompt',aiDictionary:'名=Tên'};
   const events=[];
   const ctx={aiBook:book,aiJob:{prefetch:true,capacityWaitingUntil:123},aiEl:id=>fields[id],aiPrefs:()=>prefs,aiDefaultTranslation:'Default',aiDefaultModel:'gemini-3.6-flash',
-    aiStopPaste(){},aiTextFields:{},aiBookTerms:f.aiBookTerms,aiGlossaryEnabled:b=>(b.aiGlossaryEnabled??prefs.glossary)!==false,
+    aiStopPaste(){},aiTextFields:{},aiBookTerms:f.aiBookTerms,aiThinkingLevel:f.aiThinkingLevel,aiGlossaryEnabled:b=>(b.aiGlossaryEnabled??prefs.glossary)!==false,
     aiStatus:s=>events.push({status:s}),aiCancel:()=>{events.push({cancel:true});ctx.aiJob=null;},aiPost:p=>events.push({post:p}),
     document:{activeElement:{blur(){}}},confirm:()=>false,
     window:{hbookAISetPrefs:change=>{events.push({shared:change});Object.assign(prefs,change);},hbookAISaveBooks:()=>events.push({book:true})}};
@@ -49,7 +49,7 @@ test('Save enables only for real edits, reverting disables it, and typing does n
   const {h,ctx,prefs,book,fields,events}=settingsHarness();
   const saved=JSON.stringify({prefs,book}),job=ctx.aiJob;
   assert.equal(fields.epubAISave.disabled,true);
-  for(const [id,key,value] of [['epubAISystemPrompt','value','New system'],['epubAIStylePrompt','value','New style'],['epubAIBookPrompt','value','New book prompt'],['epubAIBookDictionary','value','新=Mới'],['epubAIModel','value','gemini-3.8-flash'],['epubAITranslationSpeed','value','fast'],['epubAITransport','value','full'],['epubAIAuto','checked',false],['epubAIPrefetch','checked',false],['epubAIUseGlossary','checked',false]]){
+  for(const [id,key,value] of [['epubAISystemPrompt','value','New system'],['epubAIStylePrompt','value','New style'],['epubAIBookPrompt','value','New book prompt'],['epubAIBookDictionary','value','新=Mới'],['epubAIModel','value','gemini-3.8-flash'],['epubAITranslationSpeed','value','low'],['epubAITransport','value','full'],['epubAIAuto','checked',false],['epubAIPrefetch','checked',false],['epubAIUseGlossary','checked',false]]){
     const prior=fields[id][key];fields[id][key]=value;h.aiConfigChanged();
     assert.equal(fields.epubAISave.disabled,false,id);
     assert.equal(JSON.stringify({prefs,book}),saved,id);assert.equal(ctx.aiJob,job);assert.equal(events.length,0);
@@ -122,7 +122,7 @@ test('Viewing settings and closing writes nothing, including inherited defaults 
       const book={id:'legacy',type:'epub',...stored},before=JSON.stringify(book);
       const prefs={glossary},beforePrefs=JSON.stringify(prefs);let writes=0;
       const fields=Object.fromEntries(['epubAIModel','epubAITranslationSpeed','epubAITransport','epubAIAuto','epubAIPrefetch','epubAIScreen','epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary','epubAIUseGlossary','epubAIDictionaryStatus','epubAIConfigBook'].map(id=>[id,{value:'',checked:true,classList:{contains:()=>false,add(){}}}]));
-      const ctx={aiBook:book,aiPrefs:()=>prefs,aiEl:id=>fields[id],aiDefaultTranslation:'Default',aiDefaultModel:'gemini-3.5-flash-lite',aiStopPaste(){},aiTextFields:{},aiBookTerms:f.aiBookTerms,
+      const ctx={aiBook:book,aiPrefs:()=>prefs,aiEl:id=>fields[id],aiDefaultTranslation:'Default',aiDefaultModel:'gemini-3.5-flash-lite',aiStopPaste(){},aiTextFields:{},aiBookTerms:f.aiBookTerms,aiThinkingLevel:f.aiThinkingLevel,
         aiGlossaryEnabled:b=>(b.aiGlossaryEnabled??prefs.glossary)!==false,document:{activeElement:{blur(){}}},
         window:{hbookAISaveBooks:()=>writes++,hbookAISetPrefs:()=>writes++}};
       const start=src.indexOf('function aiConfigVisible('),end=src.indexOf('let aiKeySnapshot',start);
@@ -343,7 +343,7 @@ test('Reader preserves original and saved title without invoking convert pipelin
 test('Streaming, Keychain, quota stop, reader cancellation and one-chapter prefetch',()=>{
   assert.match(native,/kSecClassGenericPassword/);assert.match(native,/kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly/);assert.match(native,/x-goog-api-key/);
   assert.match(native,/streamGenerateContent\?alt=sse/);assert.match(native,/URLSession\.shared\.bytes\(for: request\)/);assert.match(native,/reason == "STOP"/);assert.match(native,/geminiMarkQuota/);assert.match(native,/if invalidKey/);
-  assert.match(native,/"thinkingLevel": "MINIMAL"/);assert.match(native,/"thinkingLevel": "LOW"/);
+  assert.match(native,/"thinkingLevel": selected\.uppercased\(\)/);assert.match(native,/let levels = \["minimal", "low", "medium", "high", "default"\]/);
   assert.match(src,/function aiSchedulePrefetch/);assert.match(src,/originalChapter\(book,index\+1\)/);assert.match(src,/aiJob\.prefetch=false/);
   assert.match(src,/action:'translate'/);assert.match(src,/action:'cancel'/);assert.match(src,/epubAIWork/);
   assert.match(html,/id="epubAIPrefetch"/);assert.match(workflow,/Hbook-Build\$\{GITHUB_RUN_NUMBER\}\.ipa/);
@@ -395,7 +395,7 @@ test('Global prompts restore after app.js and persist independently from the sel
   const a=src.indexOf('function aiConfigVisible('),b=src.indexOf('function aiRenderKeyPool(',a);
   let prefs={translationSystem:'Hệ thống đã lưu',translationStyle:'Phong cách đã lưu',glossary:true},writes=0;
   const fields=Object.fromEntries(['epubAIModel','epubAITranslationSpeed','epubAITransport','epubAIAuto','epubAIPrefetch','epubAIScreen','epubAISystemPrompt','epubAIStylePrompt','epubAIBookPrompt','epubAIBookDictionary','epubAIUseGlossary','epubAIDictionaryStatus','epubAIConfigBook'].map(id=>[id,{value:'',checked:true,textContent:'',classList:{contains:()=>false}}]));
-  const ctx={aiEl:id=>fields[id],aiPrefs:()=>prefs,aiDefaultTranslation:'Mặc định',aiDefaultModel:'gemini-3.5-flash-lite',aiJob:null,aiStatus:()=>{},aiBook:null,aiStopPaste:()=>{},aiTextFields:{},aiFieldFeedback:()=>{},aiBookTerms:f.aiBookTerms,aiGlossaryEnabled:(book)=>(book.aiGlossaryEnabled??prefs.glossary)!==false,window:{hbookAISetPrefs:change=>{prefs={...prefs,...change}},hbookAISaveBooks:()=>{writes++}}};
+  const ctx={aiEl:id=>fields[id],aiPrefs:()=>prefs,aiDefaultTranslation:'Mặc định',aiDefaultModel:'gemini-3.5-flash-lite',aiJob:null,aiStatus:()=>{},aiBook:null,aiStopPaste:()=>{},aiTextFields:{},aiFieldFeedback:()=>{},aiBookTerms:f.aiBookTerms,aiThinkingLevel:f.aiThinkingLevel,aiGlossaryEnabled:(book)=>(book.aiGlossaryEnabled??prefs.glossary)!==false,window:{hbookAISetPrefs:change=>{prefs={...prefs,...change}},hbookAISaveBooks:()=>{writes++}}};
   const c=vm.runInNewContext(src.slice(a,b)+'\n({aiLoadSharedConfig,aiLoadBookConfig,aiFlushConfig})',ctx);
   const first={id:'a',type:'epub',title:'Cơ Giáp',aiPrompt:'Dùng hắn',aiDictionary:'秦铮=Tần Tranh',aiMemory:'Quan hệ A',aiGlossaryEnabled:true};
   const second={id:'b',type:'epub',title:'Truyện B',aiGlossaryEnabled:true};
@@ -1697,8 +1697,8 @@ test('V18 comparison sends contiguous source, ignores all saved customization, a
   assert.doesNotMatch(p.system+p.prompt,/CUSTOM_SENTINEL|DICTIONARY_SENTINEL|SYSTEM_SENTINEL|STYLE_SENTINEL|PREVIOUS_SENTINEL|\[P0000\]|\[\[HBC/);
   assert.match(p.system,/lỗi nhận dạng âm thanh/);
   assert.equal(JSON.stringify({book,prefs}),before);
-  assert.match(html,/id="epubAIBaseline" type="button"/);
-  assert.match(src,/aiEl\('epubAIBaseline'\)\.onclick=\(\)=>aiManual\(false,true\)/);
+  assert.doesNotMatch(html,/id="epubAIBaseline"/);
+  assert.doesNotMatch(src,/aiEl\('epubAIBaseline'\)/);
   assert.match(native,/"temperature": fragment \? 0\.0 : 0\.2/);
 });
 
@@ -1742,7 +1742,7 @@ test('V18 main translation uses plain source and only 80 matched glossary terms 
   assert.equal(f.aiLocalBookTerms(book.aiDictionary,parts[0].source).split('\n').length,80);
   assert.doesNotMatch(p.system,/未出现 =|角色 = 角色|\[P0000\]/);
   assert.equal(JSON.stringify({book,prefs}),before);
-  assert.match(native,/baseline \|\| fragment \|\| \(!sample && fast && modernGemini\)/);
+  assert.match(native,/packet\["thinkingLevel"\] as\? String/);
 });
 
 test('Long prose groups follow V18 limits and MAX_TOKENS subdivision can restore the exact layout',()=>{
@@ -2012,4 +2012,56 @@ test('Live quality JSON request uses one compact title repair and keeps the vali
   receive({action:'translated',requestId:posts[0].requestId,finishReason:'STOP',text:'Chương 1: Tận thế Già Lam',tokens:220,inputTokens:210,outputTokens:10,apiCalls:1,usageReports:1});
   assert.equal(h.job(),null);assert.equal(posts.length,1);assert.equal(job.metrics.calls,2);assert.equal(job.metrics.tokens,1120);
   assert.equal(completed.title,'Chương 1: Tận thế Già Lam');assert.equal(completed.body,'Hắn đã trở về.');
+});
+
+
+test('Five explicit reasoning choices preserve all literary rules and the JSON protocol',()=>{
+  const parts=f.aiBuildTranslationParts(data),book={aiPrompt:'KEEP_BOOK',aiDictionary:'秦铮=Tần Tranh'};
+  const prefs={translationSystem:'KEEP_SYSTEM',translationStyle:'KEEP_STYLE'};
+  let standard;
+  for(const level of ['minimal','low','medium','high','default']){
+    assert.equal(f.aiThinkingLevel(level,'gemini-3.5-flash-lite'),level);
+    assert.equal(f.aiThinkingLevel(level,'gemini-3.6-flash'),level);
+    assert.match(html,new RegExp('<option value="'+level+'"'));
+    const p=f.aiPromptFor({parts,book,prefs:{...prefs,translationSpeed:level},index:0,prose:true},0);
+    assert.equal(p.qualityJSON,true);assert.ok(!p.plainChapter);
+    assert.match(p.system,/KEEP_BOOK/);assert.match(p.system,/KEEP_STYLE/);assert.match(p.system,/Tần Tranh/);
+    if(standard){assert.equal(p.system,standard.system);assert.equal(p.prompt,standard.prompt);}
+    standard=p;
+  }
+  assert.equal(f.aiThinkingLevel('quality','gemini-3.6-flash'),'default');
+  assert.equal(f.aiThinkingLevel('fast','gemini-3.6-flash'),'low');
+  assert.equal(f.aiThinkingLevel('minimal','gemini-3.8-flash'),'low');
+  assert.equal(f.aiThinkingLevel('medium','gemini-3-pro-preview'),'low');
+  assert.doesNotMatch(html,/id="epubAIBaseline"/);
+  assert.match(native,/if selected != "default"/);
+  assert.match(native,/"minimal": 0, "low": 1024, "medium": 4096, "high": 8192/);
+});
+
+test('Explicit thinking choice saves without changing book-specific settings',()=>{
+  const {h,prefs,book,fields}=settingsHarness();
+  const original=JSON.stringify(book);
+  assert.equal(fields.epubAITranslationSpeed.value,'default');
+  fields.epubAITranslationSpeed.value='high';h.aiConfigChanged();
+  assert.equal(fields.epubAISave.disabled,false);
+  assert.equal(prefs.translationSpeed,'quality');
+  h.aiFlushConfig();
+  assert.equal(prefs.translationSpeed,'high');
+  assert.equal(JSON.stringify(book),original);
+  assert.equal(fields.epubAISave.disabled,true);
+});
+
+test('Native request carries selected reasoning and structured output for normal translation',()=>{
+  for(const level of ['minimal','low','medium','high','default']){
+    const {h,job,posts,context,clock}=capacityHarness();
+    job.prefs.translationSpeed=level;job.prefs.translationSystem='KEEP_SYSTEM';
+    job.book.aiPrompt='KEEP_BOOK';job.book.aiDictionary='秦铮=Tần Tranh';
+    job.parts=f.aiBuildTranslationParts(data);job.partNo=0;job.results=job.parts.map(()=>null);job.repair=null;job.prose=true;
+    context.aiPromptFor=f.aiPromptFor;
+    assert.equal(h.aiQueueCapacityRetry(job,{errorCode:503,retryAt:73}),true);
+    clock.now=73250;h.aiProgress();
+    assert.equal(posts.length,1);assert.equal(posts[0].thinkingLevel,level);
+    assert.equal(posts[0].structured,true);assert.match(posts[0].system,/KEEP_BOOK/);
+    assert.match(posts[0].system,/Tần Tranh/);
+  }
 });
