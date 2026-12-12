@@ -1890,7 +1890,7 @@ test('Usage trace records each returned provider attempt and validation outcome 
 });
 
 
-test('Quality mode starts with protected IDs and permits literary paragraph breaks, while fast and baseline remain plain',()=>{
+test('Quality mode starts with JSON IDs and permits literary paragraph breaks, while fast and baseline remain plain',()=>{
   const parts=f.aiBuildTranslationParts(data);
   const book={aiPrompt:'KEEP_BOOK_QUALITY',aiDictionary:'秦铮=Tần Tranh'};
   const prefs={translationSystem:'KEEP_SYSTEM_QUALITY',translationStyle:'KEEP_STYLE_QUALITY',translationSpeed:'quality'};
@@ -1898,13 +1898,15 @@ test('Quality mode starts with protected IDs and permits literary paragraph brea
   const before=JSON.stringify({book,prefs});
   const quality=f.aiPromptFor(job,0);
   assert.equal(quality.markedQuality,true);
+  assert.equal(quality.qualityJSON,true);
   assert.ok(!quality.plainChapter);
   assert.match(quality.system,/KEEP_BOOK_QUALITY/);
   assert.match(quality.system,/KEEP_SYSTEM_QUALITY/);
   assert.match(quality.system,/KEEP_STYLE_QUALITY/);
   assert.match(quality.system,/秦铮 = Tần Tranh/);
   assert.match(quality.system,/được tách câu và xuống dòng tự nhiên/);
-  assert.match(quality.prompt,/\[P0000\]/);
+  assert.match(quality.prompt,/"id":0/);
+  assert.match(quality.system,/Chỉ xuất JSON/);
   assert.match(quality.prompt,/\[\[HBC/);
   const fast=f.aiPromptFor({...job,prefs:{...prefs,translationSpeed:'fast'}},0);
   assert.equal(fast.plainChapter,true);
@@ -1950,19 +1952,64 @@ test('Quality ID transport retains drafts for short Han-only repair, preserving 
   assert.equal(f.aiAssemble([group],[fixed.accepted]).body,'Người lính miêu nhân đi tới AB-12.\n\nRồi dừng lại.\n\nHắn đã trở về.');
 });
 
-test('Live quality job accepts additional paragraph breaks from its first marked request',()=>{
+test('Live quality job accepts additional paragraph breaks from its first JSON request',()=>{
   const group={entries:[{id:0,title:true,text:'第1章 测试'},{id:1,text:'他向前走。'},{id:2,text:'他回来了。'}]};
   group.source=group.entries.map(e=>e.text).join('\n\n');
   const {h,job,context,receive,posts,book}=capacityHarness();
-  Object.assign(job,{index:1,prose:true,prefetch:false,parts:[group],partNo:0,results:[null],repair:null,repairAttempts:0,plainChapter:false,markedQuality:true,requestKind:'Dịch chất lượng (mã đoạn)'});
+  Object.assign(job,{index:1,prose:true,prefetch:false,parts:[group],partNo:0,results:[null],repair:null,repairAttempts:0,plainChapter:false,markedQuality:true,qualityJSON:true,requestKind:'Dịch chất lượng (JSON)'});
   job.prefs.translationSpeed='quality';
   Object.assign(context,{aiInspectTranslation:f.aiInspectTranslation,aiPlanRepair:f.aiPlanRepair,aiMergeRepair:f.aiMergeRepair,aiPromptFor:(j,n)=>f.aiPromptFor(j,n),aiHanRepairPlan:f.aiHanRepairPlan});
   let completed;context.aiComplete=()=>{completed=f.aiAssemble(job.parts,job.results);h.set(null);};
-  receive({action:'translated',requestId:job.requestId,finishReason:'STOP',text:'[P0000] Chương 1: Thử nghiệm\n\n[P0001] Hắn bước tới.\n\nRồi dừng lại.\n\n[P0002] Hắn trở về.',tokens:900,inputTokens:600,outputTokens:300,apiCalls:1,usageReports:1});
+  receive({action:'translated',requestId:job.requestId,finishReason:'STOP',text:JSON.stringify({translations:[{id:0,text:'Chương 1: Thử nghiệm'},{id:1,text:'Hắn bước tới.\n\nRồi dừng lại.'},{id:2,text:'Hắn trở về.'}]}),tokens:900,inputTokens:600,outputTokens:300,apiCalls:1,usageReports:1});
   assert.equal(h.job(),null);
   assert.equal(posts.length,0);
   assert.equal(job.metrics.calls,1);
   assert.equal(job.metrics.tokens,900);
   assert.equal(completed.body,'Hắn bước tới.\n\nRồi dừng lại.\n\nHắn trở về.');
   assert.equal(job.trace[0].note,'Đã xác nhận đủ và hợp lệ.');
+});
+
+
+test('Title-only repair keeps dictionary and nearby context without resending literary prompts',()=>{
+  const group={entries:[{id:0,title:true,text:'第1章 珈蓝末世'},{id:1,text:'他回来了。'}]};
+  group.source=group.entries.map(e=>e.text).join('\n\n');
+  const raw=JSON.stringify({translations:[{id:0,text:'Chương 1: 珈蓝末世'},{id:1,text:'Hắn đã trở về.'}]});
+  const checked=f.aiInspectTranslation(raw,group,'STOP',true,true);
+  const repair=f.aiPlanRepair(group,checked);
+  assert.equal(repair.accepted.length,1);
+  const book={aiPrompt:'LONG_BOOK_SENTINEL '.repeat(400),aiDictionary:'珈蓝=Già Lam\n末世=Tận thế\n无关=Không liên quan'};
+  const prefs={translationSystem:'LONG_SYSTEM_SENTINEL '.repeat(400),translationStyle:'LONG_STYLE_SENTINEL '.repeat(400),translationSpeed:'quality'};
+  const job={parts:[group],book,prefs,index:0,prose:true,repair,repairAttempts:1};
+  const p=f.aiPromptFor(job,0);
+  assert.equal(p.titleRepair,true);assert.equal(p.plainRepair,true);
+  assert.ok(p.system.length<900);
+  assert.match(p.system,/珈蓝 = Già Lam/);
+  assert.match(p.system,/Giữ đúng số chương 1/);
+  assert.doesNotMatch(p.system,/LONG_(?:BOOK|SYSTEM|STYLE)_SENTINEL|无关/);
+  assert.match(p.prompt,/Hắn đã trở về/);
+  assert.match(p.prompt,/第1章 珈蓝末世/);
+  const fixed=f.aiDecodeTranslation('Chương 1: Tận thế Già Lam',repair.group,'STOP','plain-repair');
+  const merged=f.aiMergeRepair(group,repair.accepted,fixed);
+  assert.equal(f.aiAssemble([group],[merged]).title,'Chương 1: Tận thế Già Lam');
+  assert.equal(f.aiAssemble([group],[merged]).body,'Hắn đã trở về.');
+});
+
+test('Live quality JSON request uses one compact title repair and keeps the valid body',()=>{
+  const group={entries:[{id:0,title:true,text:'第1章 珈蓝末世'},{id:1,text:'他回来了。'}]};
+  group.source=group.entries.map(e=>e.text).join('\n\n');
+  const {h,job,context,receive,posts}=capacityHarness();
+  Object.assign(job,{index:1,prose:true,prefetch:false,parts:[group],partNo:0,results:[null],repair:null,repairAttempts:0,plainChapter:false,markedQuality:true,qualityJSON:true,requestKind:'Dịch chất lượng (JSON)'});
+  job.prefs.translationSpeed='quality';
+  job.book.aiPrompt='LONG_BOOK_SENTINEL '.repeat(400);job.book.aiDictionary='珈蓝=Già Lam';
+  Object.assign(context,{aiInspectTranslation:f.aiInspectTranslation,aiPlanRepair:f.aiPlanRepair,aiMergeRepair:f.aiMergeRepair,aiPromptFor:(j,n)=>f.aiPromptFor(j,n),aiHanRepairPlan:f.aiHanRepairPlan});
+  let completed;context.aiComplete=()=>{completed=f.aiAssemble(job.parts,job.results);h.set(null);};
+  receive({action:'translated',requestId:job.requestId,finishReason:'STOP',text:JSON.stringify({translations:[{id:0,text:'Chương 1: 珈蓝末世'},{id:1,text:'Hắn đã trở về.'}]}),tokens:900,inputTokens:600,outputTokens:300,apiCalls:1,usageReports:1});
+  assert.equal(posts.length,1);assert.equal(posts[0].structured,false);assert.equal(posts[0].transport,'full');
+  assert.equal(job.requestKind,'Sửa tiêu đề chương');
+  assert.ok(posts[0].system.length<900);
+  assert.doesNotMatch(posts[0].system,/LONG_BOOK_SENTINEL/);
+  assert.match(posts[0].system,/Già Lam/);
+  receive({action:'translated',requestId:posts[0].requestId,finishReason:'STOP',text:'Chương 1: Tận thế Già Lam',tokens:220,inputTokens:210,outputTokens:10,apiCalls:1,usageReports:1});
+  assert.equal(h.job(),null);assert.equal(posts.length,1);assert.equal(job.metrics.calls,2);assert.equal(job.metrics.tokens,1120);
+  assert.equal(completed.title,'Chương 1: Tận thế Già Lam');assert.equal(completed.body,'Hắn đã trở về.');
 });
