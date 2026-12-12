@@ -34,6 +34,9 @@ jobs:
           node --test tests/hbook-multisource.test.cjs tests/hbook-footer-cleanup.test.cjs
           node --check epub.js
           node --check hbook-shell.js
+          node --check hbook-qt.js
+          node --test tests/hbook-qt.test.cjs
+          python3 -m py_compile ios/build_qt_dictionary.py
           node --check hbook-extensions.js
           node --check hbook-extension-worker.mjs
           node --test tests/hbook-extension-shell.test.cjs
@@ -115,6 +118,15 @@ jobs:
           node --test tests/hbook-extension-runtime.test.cjs
           test -s build/epub-deps/node_modules/jszip/dist/jszip.min.js
           node --check build/epub-deps/node_modules/jszip/dist/jszip.min.js
+      - name: Prepare offline QT discovery dictionary
+        run: |
+          set -euo pipefail
+          mkdir -p build/qt
+          curl --fail --location --retry 3 --max-time 120 -o build/qt/CVDICT.u8 https://raw.githubusercontent.com/ph0ngp/CVDICT/c379d909e308343a247e51619f7839a2060a271c/CVDICT.u8
+          curl --fail --location --retry 3 --max-time 120 -o build/qt/Unihan.zip https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip
+          curl --fail --location --retry 3 --max-time 60 -o build/qt/QT-UNICODE-LICENSE.txt https://www.unicode.org/license.txt
+          python3 ios/build_qt_dictionary.py build/qt/CVDICT.u8 build/qt/Unihan.zip build/qt/hbook-qt-data.js
+          node --check build/qt/hbook-qt-data.js
       - name: Package offline Vibook reader resources
         run: |
           set -euo pipefail
@@ -122,7 +134,9 @@ jobs:
           test -n "$APP"
           mkdir -p "$APP/VibookWeb"
           cp index.html app.js style.css manifest.webmanifest icon.png icon-512.png "$APP/VibookWeb/"
-          cp epub.js hbook-extensions.js hbook-shell.js "$APP/VibookWeb/"
+          cp epub.js hbook-extensions.js hbook-shell.js hbook-qt.js QT-DATA-LICENSES.txt "$APP/VibookWeb/"
+          cp build/qt/hbook-qt-data.js build/qt/QT-UNICODE-LICENSE.txt "$APP/VibookWeb/"
+          test -s "$APP/VibookWeb/hbook-qt-data.js"
           cp build/extension-runtime/hbook-extension-worker-bundle.js "$APP/VibookWeb/"
           HBOOK_HTML="$APP/VibookWeb/index.html" python3 -c 'import os, pathlib; p=pathlib.Path(os.environ["HBOOK_HTML"]); p.write_text(p.read_text().replace("__HBOOK_BUILD__", os.environ["GITHUB_RUN_NUMBER"]))'
           cp build/epub-deps/node_modules/jszip/dist/jszip.min.js "$APP/VibookWeb/"

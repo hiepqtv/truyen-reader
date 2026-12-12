@@ -1,0 +1,23 @@
+Hbook offline discovery dictionary (QT-style matching)
+
+CVDICT 1.0.1, by Phong Phan (ph0ngp/CVDICT).
+Source: https://github.com/ph0ngp/CVDICT
+Revision: c379d909e308343a247e51619f7839a2060a271c
+Licensed under Creative Commons Attribution-ShareAlike 4.0 International:
+https://creativecommons.org/licenses/by-sa/4.0/
+Derived phrase dictionary: both traditional and simplified headwords, first
+short usable Vietnamese sense selected and reformatted as JSON. This derived
+phrase dictionary is distributed under the same CC BY-SA 4.0 license.
+Original data based on CC-CEDICT:
+https://www.mdbg.net/chinese/dictionary?page=cc-cedict
+CEDICT copyright (C) 1997, 1998 Paul Andrew Denisowski.
+
+Unicode Unihan Database 17.0.0:
+https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip
+Vietnamese readings extracted from kVietnamese; supplemented using simplified
+and traditional variants. Unicode license notice is bundled in
+QT-UNICODE-LICENSE.txt.
+
+The Hbook matching engine is an independent implementation, not Quick
+Translator's original program or proprietary dictionary. No Gemini token,
+remote translation endpoint, or extension-side code execution is involved.
