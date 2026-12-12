@@ -40,3 +40,19 @@ test('Extension catalog keeps declared order and stable translation IDs',()=>{
  assert.deepEqual(Array.from(b.epubChapters,c=>c.id),['x','a','b']);
  assert.equal(b.epubIndex,2);assert.equal(b.epubEdits[2].body,'Bản dịch cũ');assert.equal(b.epubAIWork.index,2);
 });
+
+
+test('Native confirmation labels distinguish extension installation from destructive actions',()=>{
+ const start=native.indexOf('runJavaScriptConfirmPanelWithMessage');
+ const end=native.indexOf('createWebViewWith configuration',start);
+ assert.ok(start>=0&&end>start);
+ const body=native.slice(start,end);
+ assert.match(body,/if prompt\.hasPrefix\("Cài "\) \{\s*actionTitle = "Cài đặt"\s*actionStyle = \.default/);
+ assert.match(body,/else if prompt\.hasPrefix\("Xóa "\) \{\s*actionTitle = "Xóa"\s*actionStyle = \.destructive/);
+ assert.match(body,/actionTitle = "Bỏ thay đổi"/);
+ assert.match(body,/actionTitle = "Đồng ý"/);
+ assert.match(body,/UIAlertAction\(title: actionTitle, style: actionStyle\)/);
+ assert.match(ext,/confirm\('Cài extension /);
+ assert.match(ext,/confirm\('Cài /);
+ assert.doesNotMatch(body,/UIAlertAction\(title: "Xóa", style: \.destructive/);
+});

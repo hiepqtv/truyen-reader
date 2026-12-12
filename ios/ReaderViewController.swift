@@ -2259,7 +2259,24 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         dialog.addAction(UIAlertAction(title: "Hủy", style: .cancel) { _ in
             completionHandler(false)
         })
-        dialog.addAction(UIAlertAction(title: "Xóa", style: .destructive) { _ in
+        // JavaScript confirm() is shared by installation, deletion and settings.
+        let prompt = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let actionTitle: String
+        let actionStyle: UIAlertAction.Style
+        if prompt.hasPrefix("Cài ") {
+            actionTitle = "Cài đặt"
+            actionStyle = .default
+        } else if prompt.hasPrefix("Xóa ") {
+            actionTitle = "Xóa"
+            actionStyle = .destructive
+        } else if prompt.hasPrefix("Có thay đổi chưa lưu.") {
+            actionTitle = "Bỏ thay đổi"
+            actionStyle = .destructive
+        } else {
+            actionTitle = "Đồng ý"
+            actionStyle = .default
+        }
+        dialog.addAction(UIAlertAction(title: actionTitle, style: actionStyle) { _ in
             completionHandler(true)
         })
         present(dialog, animated: true)
