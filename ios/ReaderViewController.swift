@@ -68,7 +68,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         "truyen-reader-books-v1",
         "truyen-reader-settings-v1",
         "truyen-reader-global-dictionary-v1",
-        "reader-bookerly-default-v1"
+        "reader-bookerly-default-v1",
+        "hbook-extensions-v1"
     ]
     private var snapshotFolder: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
@@ -132,7 +133,9 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
     // Native document picker avoids WKWebView's file-upload service, which
     // may fail with iCloud Drive and third-party Files providers.
+    private var selectingExtension = false
     private func pickEpubFiles() {
+        selectingExtension = false
         let type = UTType(filenameExtension: "epub") ?? .data
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [type], asCopy: true)
         picker.delegate = self
@@ -140,9 +143,29 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         present(picker, animated: true)
     }
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        if selectingExtension { selectingExtension = false; extensionReply(["action": "picked", "cancelled": true]); return }
         epubJavaScript("window.HbookEpub?.nativeSelectionCancelled?.();")
     }
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        if selectingExtension {
+            selectingExtension = false
+            guard let url = urls.first else { extensionReply(["action": "picked", "cancelled": true]); return }
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+                let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
+                guard size > 0, size <= 2_000_000 else {
+                    extensionReply(["action": "picked", "error": "Tệp extension không hợp lệ hoặc quá 2 MB."]); return
+                }
+                let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                guard data.count <= 2_000_000 else { extensionReply(["action": "picked", "error": "Tệp extension quá lớn."]); return }
+                extensionReply(["action": "picked", "data": data.base64EncodedString()])
+            } catch {
+                extensionReply(["action": "picked", "error": "Không đọc được tệp extension."])
+            }
+            return
+        }
         var entries: [[String: Any]] = []
         var failures: [String] = []
         for url in urls {
@@ -355,6 +378,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         readerScripts.add(self, name: "hbookEpub")
         readerScripts.add(self, name: "hbookGemini")
         readerScripts.add(self, name: "hbookFanqie")
+        readerScripts.add(self, name: "hbookExtension")
         readerScripts.addUserScript(WKUserScript(source: snapshotScript(),
                                                injectionTime: .atDocumentStart,
                                                forMainFrameOnly: true))
@@ -1894,7 +1918,83 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }.resume()
     }
 
+    // The trusted reader mediates all extension requests. No cookie jar, credentials,
+    // private schemes, arbitrary headers or automatic redirects are exposed.
+    private func extensionReply(_ payload: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        let token = data.base64EncodedString()
+        DispatchQueue.main.async { [weak self] in
+            self?.reader?.evaluateJavaScript("window.HbookExtensions?.receive('\(token)')", completionHandler: nil)
+        }
+    }
+    private func handleExtension(_ packet: [String: Any]) {
+        guard let action = packet["action"] as? String else { return }
+        if action == "pick" {
+            guard presentedViewController == nil else { return }
+            selectingExtension = true
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.zip, .data], asCopy: true)
+            picker.delegate = self
+            picker.allowsMultipleSelection = false
+            present(picker, animated: true)
+            return
+        }
+        guard action == "fetch", let id = packet["requestId"] as? String,
+              !id.isEmpty, id.count < 100 else { return }
+        func fail(_ message: String) { extensionReply(["requestId": id, "error": message]) }
+        guard let link = packet["url"] as? String, let url = fanqiePublicURL(link),
+              let method = packet["method"] as? String, ["GET", "POST"].contains(method) else {
+            fail("Liên kết hoặc phương thức không được hỗ trợ."); return
+        }
+        let body = packet["body"] as? String ?? ""
+        guard body.utf8.count <= 65_536 else { fail("Nội dung yêu cầu quá lớn."); return }
+        let allowed = Set(["accept", "accept-language", "content-type", "referer", "origin", "x-requested-with", "user-agent"])
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 25
+        if method == "POST" { request.httpBody = Data(body.utf8) }
+        let headers = packet["headers"] as? [String: String] ?? [:]
+        for (key, value) in headers {
+            guard allowed.contains(key.lowercased()), value.utf8.count <= 2048,
+                  !value.contains("\r"), !value.contains("\n") else {
+                fail("Header của extension không được hỗ trợ."); return
+            }
+            request.setValue(value, forHTTPHeaderField: key)
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        let session = URLSession(configuration: config, delegate: HbookPublicPageDelegate(), delegateQueue: nil)
+        session.dataTask(with: request) { [weak self] data, response, error in
+            defer { session.finishTasksAndInvalidate() }
+            guard let self = self else { return }
+            guard error == nil, let http = response as? HTTPURLResponse,
+                  let final = http.url, self.fanqiePublicURL(final.absoluteString) == url else {
+                self.extensionReply(["requestId": id, "error": "Không kết nối được website nguồn."]); return
+            }
+            let bytes = data ?? Data()
+            guard bytes.count <= 5_000_000 else {
+                self.extensionReply(["requestId": id, "error": "Dữ liệu nguồn quá lớn."]); return
+            }
+            var publicHeaders: [String: String] = [:]
+            for field in ["Content-Type", "Retry-After"] {
+                if let value = http.value(forHTTPHeaderField: field) { publicHeaders[field.lowercased()] = value }
+            }
+            self.extensionReply(["requestId": id, "url": final.absoluteString,
+                "status": http.statusCode, "retryAt": self.publicPageRetryAt(http),
+                "headers": publicHeaders, "data": bytes.base64EncodedString()])
+        }.resume()
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        // Sandboxed extension frames cannot invoke any of the reader bridges.
+        if message.webView === reader && !message.frameInfo.isMainFrame { return }
+        if message.name == "hbookExtension" {
+            guard message.webView === reader, message.frameInfo.isMainFrame,
+                  let payload = message.body as? [String: Any] else { return }
+            handleExtension(payload)
+            return
+        }
         if message.name == "hbookFanqie" {
             guard message.webView === reader, message.frameInfo.isMainFrame, let payload = message.body as? [String: Any] else { return }
             handleFanqie(payload)

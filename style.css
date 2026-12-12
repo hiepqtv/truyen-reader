@@ -818,3 +818,90 @@ body.white #readerText{--chapter-accent:#18364d;--chapter-subtitle:#526975;--cha
 #epubAIScreen #epubAITraceBox{margin:4px 0 10px;padding:10px 12px;border:1px solid var(--sheet-border);border-radius:8px;color:var(--sheet-muted);font-size:13px}
 #epubAIScreen #epubAITraceBox summary{cursor:pointer;color:var(--sheet-text);font-size:14px}
 #epubAIScreen #epubAITrace{margin:10px 0 0;font-family:inherit;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* Hbook main shell. All covers and caption baselines share fixed geometry. */
+.hb-main-screen,#library{background:#0b0b0d;color:#eee;padding-bottom:calc(env(safe-area-inset-bottom) + 99px);overscroll-behavior:contain}
+.hb-main-head{display:flex;align-items:center;justify-content:space-between;gap:9px;padding:19px 18px 16px}
+.hb-main-head h1{font-size:27px;letter-spacing:-.55px;margin:0;font-weight:700}
+.hb-main-head .hb-brand{color:#e1c58a;letter-spacing:2px;font-size:26px}
+.hb-main-body{padding:0 17px 20px}
+.hb-section-title{margin:0 0 13px;font-size:19px;font-weight:650;line-height:1.35;letter-spacing:-.3px}
+.hb-spaced{margin-top:26px}
+.hb-grid,#books.library-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px 12px;align-items:start}
+.hb-grid>*{min-width:0;align-self:start}
+.hb-book-card,#books .book-open{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:0;width:100%;min-width:0;padding:0;margin:0;text-align:left;color:#eee;line-height:1.4}
+.hb-book-card .cover,.hb-current>.cover,.hb-detail-hero>.cover,#books .cover{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;flex:none;width:100%;height:auto;aspect-ratio:2/3;min-width:0;overflow:hidden;border-radius:8px;padding:12px 8px;background:radial-gradient(ellipse at 75% 10%,#ffffff24,transparent 42%),linear-gradient(145deg,var(--cover-a),var(--cover-b));color:var(--cover-text);text-align:center;box-shadow:0 2px 9px #0005}
+.hb-book-card .cover-photo,.hb-current .cover-photo,.hb-detail-hero .cover-photo,#books .cover-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.hb-book-card .cover-name,.hb-current .cover-name,.hb-detail-hero .cover-name{display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font:700 clamp(12px,3vw,18px)/1.24 Georgia,serif}
+.hb-book-card .cover-glyph,.hb-current .cover-glyph,.hb-detail-hero .cover-glyph{font-size:24px;opacity:.6;margin-bottom:8px}
+.hb-book-card .cover-tag,.hb-current .cover-tag,.hb-detail-hero .cover-tag{position:absolute;bottom:8px;font-size:8px;letter-spacing:1px;opacity:.7}
+.hb-card-title,#books .book-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:14px;font-weight:550;line-height:1.4;height:2.8em;min-height:2.8em;max-height:2.8em;margin:0}
+.hb-card-title{margin-top:7px}
+.hb-card-author,#books .book-chapter{display:block;line-height:1.4;height:1.4em;margin-top:3px;color:#929296;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%}
+#books .book{align-self:start}
+#books .book-meta{display:block;width:100%;padding-top:7px}
+.hb-current{display:flex;align-items:center;gap:13px;padding:12px;width:100%;border-radius:19px;background:linear-gradient(135deg,#2e281e,#1d1d20 75%);border:1px solid #ffffff10;text-align:left}
+.hb-current>.cover{width:105px}
+.hb-current-meta{display:flex;flex-direction:column;flex:1;min-width:0;gap:6px}
+.hb-current-title{font-size:17px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.hb-current-chapter{font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hb-muted{color:#96969b;font-size:12px;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere}
+.hb-progress{width:100%;height:4px;background:#ffffff20;border-radius:4px;margin:6px 0 1px;overflow:hidden}
+.hb-progress span{display:block;height:100%;background:#e1c58a;border-radius:4px}
+.hb-continue{font-size:13px;color:#e1c58a;text-align:right}
+.hb-empty{color:#96969b;font-size:14px;line-height:1.6;padding:18px 0;text-align:center;grid-column:1/-1;margin:0}
+.hb-empty:empty{display:none}
+.hb-dock{position:fixed;z-index:29;bottom:calc(env(safe-area-inset-bottom) + 11px);left:16px;right:16px;display:flex;gap:4px;align-items:center;padding:5px;border:1px solid #ffffff28;border-radius:38px;background:rgba(40,40,43,.87);-webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);box-shadow:0 5px 25px #0008}
+.hb-dock .hb-nav-item{flex:1;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px;min-width:0;border-radius:31px;padding:9px 2px;color:#b8b8bc;font-size:11px;line-height:1.3}
+.hb-dock .hb-nav-item[aria-pressed=true]{background:#ffffff12;color:#e1c58a}
+.hb-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;width:24px;height:24px}
+.hb-icon svg{width:100%;height:100%}
+.hb-icon-button{display:flex;align-items:center;justify-content:center;flex:none;width:42px;height:42px;min-height:42px;border-radius:50%;padding:0;background:#232326;color:#e7e7e7;font-size:27px}
+.hb-discover-head{padding-bottom:14px}
+.hb-source-choose{display:flex;align-items:center;gap:9px;flex:1;min-width:0;padding:0;text-align:left}
+.hb-source-logo{width:40px;height:40px;flex:none;display:grid;place-items:center;background:#ded2b6;color:#332b1e;border-radius:10px;font-weight:750;font-size:16px;overflow:hidden}
+.hb-source-logo img{width:100%;height:100%;object-fit:cover}
+.hb-source-label{display:flex;flex:1;min-width:0;flex-direction:column;gap:2px;text-align:left}
+.hb-source-label strong{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hb-source-label small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hb-source-choose .hb-icon{width:16px;color:#999}
+.hb-chips{display:flex;overflow-x:auto;gap:8px;padding:0 17px 14px;scrollbar-width:none}
+.hb-chip{flex:none;min-height:35px!important;padding:7px 13px;font-size:13px;border-radius:20px;background:#232326;color:#ccc;white-space:nowrap;border:1px solid #ffffff08}
+.hb-chip[aria-pressed=true]{background:#3a3022;color:#e1c58a;border-color:#705938}
+.hb-discover-grid{padding:0 16px}
+#hbDiscoverStatus{padding:9px 17px}
+.hb-discover-more{display:flex;flex-direction:column;gap:8px;margin:18px 17px}
+.hb-panel{padding:14px;background:#202023;border:1px solid #ffffff08;border-radius:17px;margin-bottom:17px}
+.hb-setting-row,.hb-setting-button{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:50px;padding:10px 0;border-bottom:1px solid #ffffff0c;text-align:left;font-size:15px}
+.hb-setting-row:last-child,.hb-setting-button:last-child{border-bottom:0}
+.hb-setting-button:after{content:'›';font-size:20px;color:#999}
+.hb-setting-select,.hb-input{font:16px -apple-system,BlinkMacSystemFont,sans-serif;color:#eee;background:#323236;border:1px solid #ffffff1a;border-radius:11px;padding:10px;min-width:0}
+.hb-setting-select{max-width:55%}
+.hb-input{display:block;width:100%;margin:8px 0 12px}
+.hb-overlay{position:fixed;inset:0;display:flex;align-items:flex-end;justify-content:center;background:#000a;z-index:120}
+.hb-sheet,.hb-drawer{background:#242427;color:#eee;border:1px solid #ffffff10;box-shadow:0 -10px 40px #0008;overflow:auto;overscroll-behavior:contain;padding:18px 17px calc(env(safe-area-inset-bottom) + 18px)}
+.hb-sheet{width:min(100%,560px);max-height:calc(94dvh - env(safe-area-inset-top));border-radius:24px 24px 0 0}
+.hb-drawer{width:min(86%,430px);height:calc(100dvh - env(safe-area-inset-top) - 10px);margin-left:auto;border-radius:24px 0 0 24px;padding-top:18px}
+.hb-panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.hb-panel-head h2{font-size:20px;line-height:1.3;margin:0}
+.hb-source-row,.hb-installed-row{display:flex;align-items:center;gap:10px;min-width:0;width:100%;text-align:left;padding:13px 0;border-bottom:1px solid #ffffff0d}
+.hb-source-row .hb-icon{color:#e1c58a}
+.hb-small-button{border-radius:10px;background:#37373a;padding:7px 10px;min-height:34px!important;font-size:12px;white-space:nowrap}
+.hb-primary,.hb-secondary{display:flex;align-items:center;justify-content:center;min-height:46px;padding:12px 8px;width:100%;border-radius:13px;font-size:14px;font-weight:650;text-align:center;margin-top:9px}
+.hb-primary{background:#e1c58a;color:#211b12}
+.hb-secondary{background:#333336;color:#eee}
+.hb-primary:disabled,.hb-secondary:disabled,.hb-small-button:disabled{opacity:.45}
+.hb-detail-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:15px 0 8px}
+#extensionDetail{padding-bottom:env(safe-area-inset-bottom)}
+.hb-detail-hero{text-align:center;padding:6px 0 20px}
+.hb-detail-hero>.cover{width:145px;margin:0 auto 16px;box-shadow:0 0 60px var(--cover-a)}
+.hb-detail-hero h1{font-size:26px;font-weight:720;line-height:1.28;overflow-wrap:anywhere;margin:0 0 9px}
+.hb-status-pill{display:inline-block;font-size:11px;background:#362e22;color:#e1c58a;border-radius:20px;padding:7px 11px;margin:6px 0 0}
+.hb-detail-actions{display:flex;gap:7px;margin:0 0 17px}
+.hb-detail-actions button{flex:1;margin:0;min-width:0;font-size:13px}
+.hb-description{white-space:pre-line;overflow-wrap:anywhere;font-size:15px;line-height:1.7;margin:0;color:#d9d9dd}
+.hb-toc-tools{display:flex;align-items:center;justify-content:space-between;margin:6px 0}
+.hb-toc-row{display:block;width:100%;text-align:left;line-height:1.5;border-bottom:1px solid #ffffff0b;padding:12px 2px;font-size:14px;overflow-wrap:anywhere}
+#settingsHub .hb-global-ai,#settingsHub .hb-global-dictionary{z-index:105}
+#settingsHub .hb-global-ai .reader-settings-tabs,#settingsHub .hb-global-ai #hbBookSpecificConfig,#settingsHub .hb-global-ai #epubAIRun,#settingsHub .hb-global-ai #epubAICancel,#settingsHub .hb-global-ai #epubAIProbe,#settingsHub .hb-global-ai #epubAITraceBox,#settingsHub .hb-global-ai #epubAIMetrics,#settingsHub .hb-global-ai #dictionaryOpen{display:none!important}
+@media(min-width:680px){.hb-grid,#books.library-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:24px 18px}.hb-main-body,.hb-discover-grid{max-width:900px;margin:auto}.hb-dock{max-width:530px;margin:auto}}

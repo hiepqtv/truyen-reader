@@ -10,6 +10,8 @@ on:
       - 'app.js'
       - 'tests/**'
       - 'epub.js'
+      - 'hbook-*.js'
+      - 'hbook-*.mjs'
       - 'index.html'
       - 'style.css'
       - 'manifest.webmanifest'
@@ -31,6 +33,10 @@ jobs:
           node --check app.js
           node --test tests/hbook-multisource.test.cjs tests/hbook-footer-cleanup.test.cjs
           node --check epub.js
+          node --check hbook-shell.js
+          node --check hbook-extensions.js
+          node --check hbook-extension-worker.mjs
+          node --test tests/hbook-extension-shell.test.cjs
           node --test tests/hbook-ai-translate.test.cjs
           node -e "const fs=require('fs'); for(const p of ['index.html','style.css','manifest.webmanifest','icon.png','icon-512.png']) if(!fs.statSync(p).size) throw Error('Empty Vibook asset: '+p)"
           node --check safari-extension/pronouns.js
@@ -100,7 +106,13 @@ jobs:
       - name: Bundle offline EPUB ZIP reader
         run: |
           set -euo pipefail
-          npm install --prefix build/epub-deps --ignore-scripts --no-audit --no-fund --no-save jszip@3.10.1
+          npm install --prefix build/epub-deps --ignore-scripts --no-audit --no-fund --no-save jszip@3.10.1 esbuild@0.25.12 linkedom@0.18.12
+          mkdir -p build/extension-runtime
+          cp hbook-extension-worker.mjs build/epub-deps/worker.mjs
+          build/epub-deps/node_modules/.bin/esbuild build/epub-deps/worker.mjs --bundle --format=iife --platform=browser --target=safari17 --outfile=build/extension-runtime/worker.js
+          node -e "const fs=require('fs');fs.writeFileSync('build/extension-runtime/hbook-extension-worker-bundle.js','window.HbookExtensionWorkerSource='+JSON.stringify(fs.readFileSync('build/extension-runtime/worker.js','utf8'))+';')"
+          node --check build/extension-runtime/hbook-extension-worker-bundle.js
+          node --test tests/hbook-extension-runtime.test.cjs
           test -s build/epub-deps/node_modules/jszip/dist/jszip.min.js
           node --check build/epub-deps/node_modules/jszip/dist/jszip.min.js
       - name: Package offline Vibook reader resources
@@ -110,7 +122,8 @@ jobs:
           test -n "$APP"
           mkdir -p "$APP/VibookWeb"
           cp index.html app.js style.css manifest.webmanifest icon.png icon-512.png "$APP/VibookWeb/"
-          cp epub.js "$APP/VibookWeb/"
+          cp epub.js hbook-extensions.js hbook-shell.js "$APP/VibookWeb/"
+          cp build/extension-runtime/hbook-extension-worker-bundle.js "$APP/VibookWeb/"
           HBOOK_HTML="$APP/VibookWeb/index.html" python3 -c 'import os, pathlib; p=pathlib.Path(os.environ["HBOOK_HTML"]); p.write_text(p.read_text().replace("__HBOOK_BUILD__", os.environ["GITHUB_RUN_NUMBER"]))'
           cp build/epub-deps/node_modules/jszip/dist/jszip.min.js "$APP/VibookWeb/"
           test -s "$APP/VibookWeb/index.html"

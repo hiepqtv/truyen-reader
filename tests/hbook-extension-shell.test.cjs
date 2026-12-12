@@ -1,0 +1,42 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const read=p=>fs.readFileSync(p,'utf8');
+const app=read('app.js'),html=read('index.html'),css=read('style.css'),shell=read('hbook-shell.js'),ext=read('hbook-extensions.js'),epub=read('epub.js'),native=read('ios/ReaderViewController.swift');
+test('Home default, three navigation tabs and add only in library',()=>{
+ assert.match(html,/<section id="home" class="screen hb-main-screen">/);
+ assert.match(html,/<section id="library" class="screen hidden">/);
+ assert.doesNotMatch(html.slice(html.indexOf('<section id="home"'),html.indexOf('<section id="discover"')),/addBtn|Tiếp tục hành trình/);
+ assert.equal((html.match(/id="addBtn"/g)||[]).length,1);
+ assert.match(shell,/\[\['library','library','Thư viện'\],\['discover','discover','Khám phá'\],\['settingsHub','settings','Cài đặt'\]\]/);
+ assert.match(shell,/api\.show\(S\.page===page\?'home':page\)/);
+ assert.match(app,/show\('home'\);\s*receiveChapterFromHash/);
+});
+test('Book grid and source chooser follow approved design',()=>{
+ assert.match(css,/\.hb-book-card \.cover,[^}]*#books \.cover\{[^}]*aspect-ratio:2\/3/);
+ assert.match(css,/\.hb-card-title,#books \.book-title\{[^}]*-webkit-line-clamp:2[^}]*height:2\.8em;min-height:2\.8em;max-height:2\.8em/);
+ const chooser=shell.slice(shell.indexOf('function sourcePicker('),shell.indexOf('function setDiscoverStatus'));
+ assert.match(chooser,/E\.list\(\)/);assert.doesNotMatch(chooser,/Nhập extension|Thêm kho extension|Cập nhật tiện ích/);
+ assert.match(shell,/iconButton\('more','Quản lý extension',manageMenu\)/);
+ assert.match(shell,/const cats=await E\.categories\(p\)/);
+});
+test('Extension isolation and HTTPS source scoping',()=>{
+ assert.match(ext,/setAttribute\('sandbox','allow-scripts'\)/);
+ assert.match(ext,/connect-src 'none'/);
+ assert.match(native,/if message\.webView === reader && !message\.frameInfo\.isMainFrame \{ return \}/);
+ assert.match(native,/"hbook-extensions-v1"/);
+ const ctx={URL,window:{},localStorage:{getItem:()=>null}};
+ vm.runInNewContext(ext,ctx);
+ const E=ctx.window.HbookExtensions,p={source:'https://ixdzs.tw/'};
+ assert.equal(E.scoped(p,'/read/1/'),'https://ixdzs.tw/read/1/');
+ for(const url of ['http://ixdzs.tw/a','https://example.com/a','https://127.0.0.1/a','https://test.local/a','https://user:pass@ixdzs.tw/','https://ixdzs.tw:8443/a','file:///etc/passwd'])assert.equal(E.scoped(p,url),'',url);
+});
+test('Extension catalog keeps declared order and stable translation IDs',()=>{
+ const a=epub.indexOf('function fanqieMergeCatalog('),z=epub.indexOf('const fanqieRequests=',a);
+ const h=vm.runInNewContext(epub.slice(a,z)+'\n({onlineApplyCatalog,isOnlineBook})',{URL});
+ const c=(id,title)=>({id,path:'https://ixdzs.tw/'+id,title}),x=c('x','番外'),m=c('a','第10章'),n=c('b','第1章');
+ const b={type:'epub',source:'extension',epubIndex:1,epubChapters:[m,n],epubEdits:{1:{body:'Bản dịch cũ'}},epubAIWork:{index:1}};
+ assert.equal(h.isOnlineBook(b),true);
+ assert.equal(h.onlineApplyCatalog(b,[x,m,n],'b'),2);
+ assert.deepEqual(Array.from(b.epubChapters,c=>c.id),['x','a','b']);
+ assert.equal(b.epubIndex,2);assert.equal(b.epubEdits[2].body,'Bản dịch cũ');assert.equal(b.epubAIWork.index,2);
+});
