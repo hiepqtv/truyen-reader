@@ -1362,6 +1362,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             var requestOutputTokens = 0
             var requestThoughtTokens = 0
             var requestCachedTokens = 0
+            var attemptRows: [[String: Any]] = []
             // A model-wide pause is never shortened by changing credentials.
             // Queue at most 90 seconds total per request and only one actual
             // recovery submission, including transport failures.
@@ -1468,6 +1469,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                                     "capacityResumedSerial": resumedSerial,
                                     "fallbackCount": fallbackCount, "fallbackNotice": fallbackNotice,
                                     "stage": credential.label + " · " + (useFull ? "POST · chờ bản dịch hoàn chỉnh" : "POST SSE · chờ HTTP") + " · " + thinkingMode])
+                let attemptStartedAt = Date()
                 var responseHandled = false
                 func handleResponse(_ data: Data?, _ response: URLResponse?, _ error: Error?) {
                     DispatchQueue.main.async { [weak self] in
@@ -1486,6 +1488,12 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         // Preserve real non-2xx HTTP statuses; never infer quota from text.
                         let embeddedCode = apiError["code"] as? Int ?? 0
                         let status = (200...299).contains(httpStatus) && (400...599).contains(embeddedCode) ? embeddedCode : httpStatus
+                        let attemptCandidate = (json["candidates"] as? [[String: Any]])?.first ?? [:]
+                        var attemptRow: [String: Any] = [
+                            "keyLabel": credential.label, "httpStatus": status,
+                            "finishReason": attemptCandidate["finishReason"] as? String ?? "",
+                            "usageKnown": false, "elapsedMs": Int(Date().timeIntervalSince(attemptStartedAt) * 1000)
+                        ]
                         if let usage = json["usageMetadata"] as? [String: Any], !usage.isEmpty {
                             let input = max(0, usage["promptTokenCount"] as? Int ?? 0)
                             let output = max(0, usage["candidatesTokenCount"] as? Int ?? 0)
@@ -1498,12 +1506,19 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             requestThoughtTokens += thoughts
                             requestCachedTokens += cached
                             requestTokens += tokens
+                            attemptRow["usageKnown"] = true
+                            attemptRow["tokens"] = tokens
+                            attemptRow["inputTokens"] = input
+                            attemptRow["outputTokens"] = output
+                            attemptRow["thoughtTokens"] = thoughts
+                            attemptRow["cachedTokens"] = cached
                             if self.geminiPool().contains(where: { $0.id == credential.id }) {
                                 let usageKey = "hbook.gemini.tokens." + credential.id
                                 _ = self.geminiDailyUsage(credential, adding: tokens)
                                 UserDefaults.standard.set(UserDefaults.standard.integer(forKey: usageKey) + tokens, forKey: usageKey)
                             }
                         }
+                        attemptRows.append(attemptRow)
                         func finish(_ result: [String: Any]) {
                             self.geminiActiveTasks.removeValue(forKey: requestID)
                             self.geminiStreamTasks.removeValue(forKey: requestID)
@@ -1523,6 +1538,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                             payload["capacityTriedKeyIDs"] = Array(capacityTriedKeyIDs).sorted()
                             payload["apiCalls"] = requestCalls
                             payload["usageReports"] = usageReports
+                            payload["attempts"] = attemptRows
                             payload["tokens"] = requestTokens
                             payload["inputTokens"] = requestInputTokens
                             payload["outputTokens"] = requestOutputTokens

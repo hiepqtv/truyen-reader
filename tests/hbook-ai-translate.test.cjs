@@ -8,7 +8,7 @@ const native=fs.readFileSync('ios/ReaderViewController.swift','utf8');
 const html=fs.readFileSync('index.html','utf8');
 const workflow=fs.readFileSync('.github/workflows/build-safari-extension.yml','utf8');
 const start=src.indexOf('function aiIsChinese('),end=src.indexOf('let aiBook=null',start);
-const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork,aiRestoreLayout,aiSplitLongPart,aiHanRepairPlan,aiApplyHanRepair})');
+const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork,aiRestoreLayout,aiSplitLongPart,aiHanRepairPlan,aiApplyHanRepair,aiSelectPromptRules,aiCompactSystem,aiCompactStyle})');
 const data={index:0,chapter:'第1章 从矿星开始',body:'第1章 从矿星开始\n\n秦铮看着曦辉LY2-01机甲。\n\n“开始！”'};
 
 function capacityHarness(){
@@ -1817,4 +1817,74 @@ test('V18 fragment-only repair uses one small request, then stores validated par
   assert.equal(h.job(),null);assert.equal(posts.length,1);
   assert.equal(job.metrics.tokens,1400);assert.equal(job.metrics.input,750);assert.equal(job.metrics.output,540);assert.equal(job.metrics.thoughts,110);
   assert.equal(completed.body,'Người lính miêu nhân đi tới AB-12.\n\nHắn đã trở về.');
+});
+
+
+test('Compact preset fills only shared draft fields and does not mutate saved configuration or book rules',()=>{
+  const {ctx,prefs,book,fields,events}=settingsHarness();
+  const before=JSON.stringify({prefs,book});
+  const a=src.indexOf('function aiUseCompactPreset('),b=src.indexOf('function aiConfigHasChanges(',a);
+  const run=vm.runInNewContext(src.slice(a,b)+'\naiUseCompactPreset',{
+    aiStopPaste(){},aiEl:id=>fields[id],aiCompactSystem:f.aiCompactSystem,aiCompactStyle:f.aiCompactStyle,
+    aiConfigChanged(){},aiStatus(){}
+  });
+  const bookPrompt=fields.epubAIBookPrompt.value,dict=fields.epubAIBookDictionary.value;
+  run();
+  assert.equal(JSON.stringify({prefs,book}),before);
+  assert.equal(fields.epubAIBookPrompt.value,bookPrompt);
+  assert.equal(fields.epubAIBookDictionary.value,dict);
+  assert.equal(fields.epubAISystemPrompt.value,f.aiCompactSystem());
+  assert.equal(fields.epubAIStylePrompt.value,f.aiCompactStyle());
+  assert.ok(html.includes('id="epubAICompactPreset"'));
+  assert.ok(f.aiCompactSystem().length<650&&f.aiCompactStyle().length<500);
+});
+
+test('Conditional prompt blocks are filtered locally; ordinary and malformed rules remain intact',()=>{
+  const value='Global rule.\n\n@KHI 秦铮|秦錚\nKeep Tần Tranh.\n@HET\n\n@KHI 曦族\nKeep Hi tộc.\n@HET';
+  assert.equal(f.aiSelectPromptRules(value,'秦铮看着机甲。'),'Global rule.\n\nKeep Tần Tranh.');
+  assert.equal(f.aiSelectPromptRules(value,'其他人。'),'Global rule.');
+  for(const broken of ['@KHI 秦铮\nmissing end','@HET\nGlobal','@KHI 秦铮\n@KHI 曦族\nnested\n@HET','@KHI \nempty\n@HET']){
+    assert.equal(f.aiSelectPromptRules(broken,'其他'),broken);
+  }
+  const parts=f.aiBuildTranslationParts(data);
+  const book={aiPrompt:value,aiDictionary:'秦铮=Tần Tranh'};
+  const prefs={translationSystem:f.aiCompactSystem(),translationStyle:f.aiCompactStyle()};
+  const before=JSON.stringify({book,prefs});
+  const p=f.aiPromptFor({parts,book,prefs,index:0,prose:true},0);
+  assert.match(p.system,/Keep Tần Tranh/);assert.doesNotMatch(p.system,/Keep Hi tộc|@KHI|@HET/);
+  assert.match(p.system,/Số đoạn đầu ra bắt buộc: 3/);
+  assert.equal(JSON.stringify({book,prefs}),before);
+});
+
+test('First repair of a single failed paragraph in the live prose pipeline is plain and keeps relevant book rules',()=>{
+  const parts=f.aiBuildTranslationParts(data),group=parts[0];
+  const checked=f.aiInspectTranslation('[P0000] Chương 1: Thử\n[P0001] 秦铮 LY2-01\n[P0002] “Bắt đầu!”',group,'STOP');
+  const repair=f.aiPlanRepair(group,checked);
+  const book={aiPrompt:'Giữ tên.\n\n@KHI 秦铮\nGọi hắn.\n@HET\n\n@KHI 其他\nOTHER_SENTINEL\n@HET',aiDictionary:'秦铮=Tần Tranh'};
+  const job={parts,index:0,book,prefs:{translationSystem:'LONG_SYSTEM_SENTINEL',translationStyle:'Văn phong hiện đại.'},repair,repairAttempts:1,prose:true};
+  const out=f.aiPromptFor(job,0);
+  assert.equal(out.plainRepair,true);
+  assert.match(out.system,/Giữ tên|Gọi hắn/);assert.match(out.system,/Văn phong hiện đại/);
+  assert.doesNotMatch(out.system,/LONG_SYSTEM_SENTINEL|OTHER_SENTINEL/);
+  assert.match(out.prompt,/秦铮看着曦辉/);
+  assert.match(out.prompt,/\[\[HBC1_0\|LY2-01\]\]/);
+});
+
+test('Usage trace records each returned provider attempt and validation outcome without storing prompts or credentials',()=>{
+  const {h,job,context,receive,elements}=capacityHarness();
+  const a=src.indexOf('function aiRenderTrace('),b=src.indexOf('function aiPersistWork(',a);
+  const trace=vm.runInNewContext(src.slice(a,b)+'\n({aiRecordTrace,aiMarkTrace})',context);
+  job.index=0;job.requestKind='Dịch liền mạch';job.requestSystemChars=500;job.requestDataChars=1200;
+  const d={apiCalls:2,tokens:300,inputTokens:180,outputTokens:100,thoughtTokens:20,cachedTokens:50,
+    attempts:[{keyLabel:'API 5',httpStatus:503,usageKnown:false,apiKey:'SECRET_KEY'},
+    {keyLabel:'API 6',httpStatus:200,finishReason:'STOP',usageKnown:true,tokens:300,inputTokens:180,outputTokens:100,thoughtTokens:20,cachedTokens:50,elapsedMs:1000}],text:'SECRET_RESPONSE'};
+  trace.aiRecordTrace(job,d);trace.aiMarkTrace(job,'Thiếu 1 đoạn; chỉ dịch bổ sung.');
+  assert.equal(job.trace.length,1);assert.equal(job.trace[0].attempts.length,2);
+  assert.equal(job.trace[0].systemChars,500);assert.equal(job.trace[0].tokens,300);
+  assert.match(elements.epubAITrace.textContent,/HTTP 503/);
+  assert.match(elements.epubAITrace.textContent,/HTTP 200/);
+  assert.match(elements.epubAITrace.textContent,/Thiếu 1 đoạn/);
+  assert.doesNotMatch(JSON.stringify(job.trace),/SECRET_KEY|SECRET_RESPONSE/);
+  assert.match(native,/payload\["attempts"\] = attemptRows/);
+  assert.match(native,/attemptRows\.append\(attemptRow\)/);
 });
