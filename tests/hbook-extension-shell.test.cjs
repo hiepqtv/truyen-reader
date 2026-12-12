@@ -56,3 +56,32 @@ test('Native confirmation labels distinguish extension installation from destruc
  assert.match(ext,/confirm\('Cài /);
  assert.doesNotMatch(body,/UIAlertAction\(title: "Xóa", style: \.destructive/);
 });
+
+
+test('Read previews and offline downloads do not add extension books to the shelf',()=>{
+ const a=app.indexOf('  addExtensionBook(p,row,toShelf=false){'),z=app.indexOf('\n  async jump',a);
+ assert.ok(a>=0&&z>a);
+ const books=[];let writes=0,renders=0;
+ const ctx={books,crypto:{randomUUID:()=>String(books.length+1)},window:{HbookExtensions:{scoped:(p,url)=>new URL(url,p.source).href}},URL,validCoverUrl:u=>u||null,save:()=>writes++,renderBooks:()=>renders++};
+ const api=vm.runInNewContext('({'+app.slice(a,z)+'})',ctx);
+ const p={id:'ixdzs',name:'iXdzs',source:'https://ixdzs.tw/'},row={url:'/read/1/',title:'Test'};
+ const preview=api.addExtensionBook(p,row,false);
+ assert.equal(preview.inLibrary,false);assert.equal(books.length,1);assert.equal(renders,0);
+ preview.epubIndex=3;preview.epubEdits={3:{body:'Bản dịch giữ lại'}};
+ preview.lastReadAt=123;
+ const again=api.addExtensionBook(p,{...row,url:'https://ixdzs.tw/read/1/'},false);
+ assert.equal(again,preview);assert.equal(again.inLibrary,false);
+ const saved=api.addExtensionBook(p,row,true);
+ assert.equal(saved,preview);assert.equal(saved.inLibrary,true);assert.equal(books.length,1);assert.equal(saved.epubIndex,3);assert.equal(saved.epubEdits[3].body,'Bản dịch giữ lại');assert.equal(saved.lastReadAt,123);
+ assert.equal(api.addExtensionBook(p,row,false).inLibrary,true);assert.equal(renders,1);assert.equal(writes,2);
+ books.push({id:'legacy',source:'extension',extensionId:p.id,url:'https://ixdzs.tw/read/2/'});
+ assert.equal(api.addExtensionBook(p,{url:'/read/2/'},false).inLibrary,undefined);
+ assert.equal(api.addExtensionBook(p,{url:'/read/3/'},true).inLibrary,true);
+ const read=shell.slice(shell.indexOf('async function readDetail('),shell.indexOf('function renderDetail('));
+ const detail=shell.slice(shell.indexOf('function renderDetail('),shell.indexOf('async function openDetail('));
+ const download=shell.slice(shell.indexOf('function downloadSheet('),shell.indexOf('function renderSettings('));
+ assert.match(read,/getBook\(d,false\)/);assert.match(download,/getBook\(d,false\)/);
+ assert.match(detail,/getBook\(d,true\)/);assert.match(detail,/current\.inLibrary!==false/);
+ assert.match(app,/const shelf=books\.filter\(b=>b\.inLibrary!==false\)/);
+ assert.match(app,/recent:\(\)=>sortRecentLibrary\(books\)/);
+});

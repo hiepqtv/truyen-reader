@@ -346,12 +346,14 @@ function sortRecentLibrary(items){
 function renderBooks(){
   const host=$('books');host.replaceChildren();
   const query=libraryQuery.trim().toLocaleLowerCase('vi');
-  let visible=books.filter(b=>(bookDisplayTitle(b)+' '+(b.title||'')+' '+(b.chapter||'')+' '+(b.libraryAuthor??b.author??b.fanqieAuthor??'')).toLocaleLowerCase('vi').includes(query));
+  // Reading history and offline caches are independent of explicit shelf membership.
+  const shelf=books.filter(b=>b.inLibrary!==false);
+  let visible=shelf.filter(b=>(bookDisplayTitle(b)+' '+(b.title||'')+' '+(b.chapter||'')+' '+(b.libraryAuthor??b.author??b.fanqieAuthor??'')).toLocaleLowerCase('vi').includes(query));
   if(librarySort==='recent')visible=sortRecentLibrary(visible);
   $('librarySortBtn').setAttribute('aria-pressed',String(librarySort==='recent'));
   if(!visible.length){
     const empty=document.createElement('p');empty.className='library-empty';
-    empty.textContent=books.length?'Không tìm thấy truyện phù hợp.':'Thư viện trống. Bấm ＋ để thêm truyện.';
+    empty.textContent=shelf.length?'Không tìm thấy truyện phù hợp.':'Thư viện trống. Bấm ＋ để thêm truyện.';
     host.append(empty);return;
   }
   for(const b of visible){
@@ -980,17 +982,20 @@ window.HbookShellAPI={
   cover:makeLibraryCover,recent:()=>sortRecentLibrary(books),open:openBook,renderLibrary:renderBooks,
   settings:()=>({...settings}),setAppearance:change=>{Object.assign(settings,change);saveSettings();setAppearance();},
   openDictionary,
-  addExtensionBook(p,row){
+  addExtensionBook(p,row,toShelf=false){
     const url=window.HbookExtensions.scoped(p,row.url);
     if(!url)throw Error('Link truyện không thuộc nguồn extension.');
     let b=books.find(x=>x.source==='extension'&&x.extensionId===p.id&&x.url===url);
-    if(b)return b;
-    b={id:crypto.randomUUID?.()||('ext-'+Date.now()),type:'epub',source:'extension',
+    if(b){
+      if(toShelf&&b.inLibrary===false){b.inLibrary=true;save();renderBooks();}
+      return b;
+    }
+    b={id:crypto.randomUUID?.()||('ext-'+Date.now()),type:'epub',source:'extension',inLibrary:!!toShelf,
       extensionId:p.id,extensionName:p.name,url,onlineId:url,title:String(row.title||'Truyện mới').slice(0,500),
       author:String(row.author||'').slice(0,200),coverUrl:validCoverUrl(row.coverUrl),
       description:String(row.description||'').slice(0,20000),chapter:'',body:'',position:0,epubIndex:0,
       epubChapters:[],fanqieOriginals:{},aiGlossaryEnabled:true};
-    books.unshift(b);save();renderBooks();return b;
+    books.unshift(b);save();if(toShelf)renderBooks();return b;
   },
   async jump(b,index){
     activeId=b.id;

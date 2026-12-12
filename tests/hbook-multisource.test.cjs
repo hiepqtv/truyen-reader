@@ -239,7 +239,7 @@ test('Each library card owns exactly one information button after sorting and fi
     return {tag,children:[],style:{setProperty(){}},append(...items){this.children.push(...items);},replaceChildren(){this.children=[];},setAttribute(k,v){this[k]=v;}};
   }
   const host=element('div'),sortBtn=element('button'),opened=[],read=[];
-  const books=[{id:'web',title:'Danh Sách',lastReadAt:1},{id:'epub',title:'Cơ Giáp',lastReadAt:2},{id:'legacy',title:'Mạt Thế',lastReadAt:3}];
+  const books=[{id:'web',title:'Danh Sách',lastReadAt:1},{id:'epub',title:'Cơ Giáp',lastReadAt:2},{id:'legacy',title:'Mạt Thế',lastReadAt:3},{id:'preview',title:'Đọc thử Mạt Thế',lastReadAt:4,inLibrary:false},{id:'pinned',title:'Đã thêm',lastReadAt:0,inLibrary:true}];
   const ctx={books,librarySort:'added',libraryQuery:'',document:{createElement:element},$:id=>id==='books'?host:sortBtn,bookDisplayTitle:b=>b.title,makeLibraryCover:()=>element('span'),libraryBookSummary:()=>({}),openBookInfo:id=>opened.push(id),openBook:id=>read.push(id)};
   const render=vm.runInNewContext(app.slice(a,b)+'\nrenderBooks',ctx);
   function verify(ids){
@@ -253,9 +253,10 @@ test('Each library card owns exactly one information button after sorting and fi
       reader.onclick();assert.equal(read.at(-1),ids[i]);
     }
   }
-  render();verify(['web','epub','legacy']);
-  ctx.librarySort='recent';render();verify(['legacy','epub','web']);
+  render();verify(['web','epub','legacy','pinned']);
+  ctx.librarySort='recent';render();verify(['legacy','epub','web','pinned']);
   ctx.libraryQuery='Mạt Thế';render();verify(['legacy']);
+  ctx.libraryQuery='Đọc thử';render();assert.equal(host.children.length,1);assert.equal(host.children[0].className,'library-empty');
 });
 
 

@@ -193,8 +193,12 @@ window.addEventListener('hbook-extension-picked',async e=>{
   catch(e){alert(msg(e));}
 });
 window.addEventListener('hbook-extensions-changed',()=>{if(S.page==='discover'&&(E.selected()?.id||'')!==S.sourceId)loadSource();});
-function savedBook(p,row){return api.books().find(b=>b.source==='extension'&&b.extensionId===p.id&&b.url===row.url)||null;}
-function getBook(d){return savedBook(d.p,d.row)||api.addExtensionBook(d.p,d.row);}
+function existingBook(p,row){
+  const url=E.scoped(p,row.url);
+  return api.books().find(b=>b.source==='extension'&&b.extensionId===p.id&&b.url===url)||null;
+}
+// Only the explicit shelf action may promote a history entry.
+function getBook(d,toShelf=false){return api.addExtensionBook(d.p,d.row,toShelf);}
 async function getToc(d,b){
   if(b?.epubChapters?.length)return b.epubChapters;
   if(d.chapters?.length)return d.chapters;
@@ -204,7 +208,7 @@ async function getToc(d,b){
 async function readDetail(d,index=null){
   if(d.busy)return;d.busy=true;renderDetail();
   try{
-    const b=getBook(d),chapters=await getToc(d,b);
+    const b=getBook(d,false),chapters=await getToc(d,b);
     if(!b.epubChapters?.length){b.epubChapters=chapters;api.save();}
     if(S.detail!==d||S.page!=='extensionDetail')return;
     const target=index===null?b.epubIndex||0:index;
@@ -214,18 +218,18 @@ async function readDetail(d,index=null){
 function renderDetail(){
   const d=S.detail;if(!d)return;
   warmQT();
-  const host=$('hbExtensionDetailBody'),b=d.row,saved=savedBook(d.p,b);host.replaceChildren();
+  const host=$('hbExtensionDetailBody'),b=d.row,current=existingBook(d.p,b),saved=!!current&&current.inLibrary!==false;host.replaceChildren();
   const head=node('div','hb-detail-head');head.append(iconButton('back','Quay lại',()=>api.show('discover')),node('span','hb-muted',d.p.name));host.append(head);
   const hero=node('div','hb-detail-hero'),display=discoverDisplay(b),cover=api.cover(display);
   hero.append(cover,node('h1','',title(display)),node('p','hb-muted',display.libraryAuthor||' '));
   if(typeof b.ongoing==='boolean')hero.append(node('span','hb-status-pill',b.ongoing?'ĐANG RA':'HOÀN THÀNH'));host.append(hero);
-  const actions=node('div','hb-detail-actions'),add=button(saved?'Đã lưu':'Thêm vào kệ',()=>{getBook(d);renderDetail();},'hb-secondary'),dl=button('Tải chương',()=>downloadSheet(d),'hb-secondary'),read=button(saved?'Tiếp tục':'Đọc truyện',()=>readDetail(d),'hb-primary');
-  add.disabled=!!saved;dl.disabled=read.disabled=d.busy;actions.append(add,dl,read);host.append(actions);
+  const actions=node('div','hb-detail-actions'),add=button(saved?'Đã lưu':'Thêm vào kệ',()=>{getBook(d,true);renderDetail();},'hb-secondary'),dl=button('Tải chương',()=>downloadSheet(d),'hb-secondary'),read=button(current?.lastReadAt?'Tiếp tục':(saved?'Đọc truyện':'Đọc thử'),()=>readDetail(d),'hb-primary');
+  add.disabled=saved||d.busy;dl.disabled=read.disabled=d.busy;actions.append(add,dl,read);host.append(actions);
   if(d.status||d.busy)host.append(node('p','hb-muted',d.busy?'Đang tải chương…':d.status));
   const info=node('div','hb-panel');heading(info,'Thông tin');info.append(node('p','hb-description',[b.author?'Tác giả: '+qtAuthor(b.author):'',qtText(b.detail)].filter(Boolean).join('\n')||'Nguồn: '+d.p.name));host.append(info);
   const desc=node('div','hb-panel');heading(desc,'Giới thiệu');desc.append(node('p','hb-description',qtText(b.description)||'Chưa có giới thiệu.'));host.append(desc);
   const toc=node('div','hb-panel');heading(toc,'Mục lục');
-  const chapters=saved?.epubChapters?.length?saved.epubChapters:d.chapters;
+  const chapters=current?.epubChapters?.length?current.epubChapters:d.chapters;
   if(chapters?.length){
     toc.append(node('p','hb-muted',chapters.length+' chương'));
     const search=node('input','hb-input');search.type='search';search.placeholder='Tìm chương';search.value=d.tocQuery||'';
@@ -238,7 +242,7 @@ function renderDetail(){
     };
     search.oninput=()=>{d.tocQuery=search.value;d.tocPage=0;render();};toc.append(search,tools,list);render();
   }else{
-    const load=button('Tải mục lục',async()=>{load.disabled=true;load.textContent='Đang tải…';try{d.chapters=await getToc(d,saved);if(S.detail===d)renderDetail();}catch(e){d.status=msg(e);if(S.detail===d)renderDetail();}},'hb-secondary');toc.append(load);
+    const load=button('Tải mục lục',async()=>{load.disabled=true;load.textContent='Đang tải…';try{d.chapters=await getToc(d,current);if(S.detail===d)renderDetail();}catch(e){d.status=msg(e);if(S.detail===d)renderDetail();}},'hb-secondary');toc.append(load);
   }
   host.append(toc);
 }
@@ -252,7 +256,7 @@ function downloadSheet(d){
   const b=button('Tải xuống',async()=>{
     b.disabled=true;
     try{
-      const book=getBook(d),chapters=await getToc(d,book);if(!book.epubChapters?.length){book.epubChapters=chapters;api.save();}
+      const book=getBook(d,false),chapters=await getToc(d,book);if(!book.epubChapters?.length){book.epubChapters=chapters;api.save();}
       const start=book.epubIndex||0,end=Math.min(chapters.length,start+Number(select.value));let count=0;
       for(let i=start;i<end;i++){status.textContent='Đang tải '+(i-start+1)+'/'+(end-start)+'…';await window.HbookEpub.originalChapter(book,i);count++;}
       status.textContent='Đã lưu '+count+' chương nguyên tác.';
