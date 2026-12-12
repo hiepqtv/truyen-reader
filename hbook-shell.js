@@ -1,4 +1,4 @@
-/* Main screens: home, library, discover and settings. Existing reader is unchanged. */
+/* Main screens: library, discover and settings. Existing reader is unchanged. */
 (()=>{'use strict';
 const $=id=>document.getElementById(id),api=window.HbookShellAPI,E=window.HbookExtensions;
 if(!api||!E)return;
@@ -23,7 +23,7 @@ function discoverDisplay(row){
   return {...row,type:'epub',source:'extension',libraryTitle:qtTitle(row.title),libraryAuthor:qtAuthor(row.author)};
 }
 function icon(name){
-  const paths={home:'<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 21v-7h6v7"/>',library:'<rect x="3" y="4" width="6" height="16" rx="1.3"/><path d="M5 8h2m-2 8h2M12 5l5-1 4 15-5 1z"/>',discover:'<circle cx="12" cy="12" r="9"/><path d="m16 8-2.6 5.4L8 16l2.6-5.4z" fill="currentColor"/>',settings:'<path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.2 2.2m8.4 8.4 2.2 2.2m-12.8 0 2.2-2.2m8.4-8.4 2.2-2.2"/><circle cx="12" cy="12" r="5"/>',search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',more:'<circle cx="12" cy="5" r="1.1"/><circle cx="12" cy="12" r="1.1"/><circle cx="12" cy="19" r="1.1"/>',down:'<path d="m6 9 6 6 6-6"/>',back:'<path d="m15 5-7 7 7 7"/>',plus:'<path d="M12 4v16M4 12h16"/>',check:'<path d="m4 12 5 5L20 6"/>'};
+  const paths={library:'<rect x="3" y="4" width="6" height="16" rx="1.3"/><path d="M5 8h2m-2 8h2M12 5l5-1 4 15-5 1z"/>',discover:'<circle cx="12" cy="12" r="9"/><path d="m16 8-2.6 5.4L8 16l2.6-5.4z" fill="currentColor"/>',settings:'<path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.2 2.2m8.4 8.4 2.2 2.2m-12.8 0 2.2-2.2m8.4-8.4 2.2-2.2"/><circle cx="12" cy="12" r="5"/>',search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',more:'<circle cx="12" cy="5" r="1.1"/><circle cx="12" cy="12" r="1.1"/><circle cx="12" cy="19" r="1.1"/>',down:'<path d="m6 9 6 6 6-6"/>',back:'<path d="m15 5-7 7 7 7"/>',plus:'<path d="M12 4v16M4 12h16"/>',check:'<path d="m4 12 5 5L20 6"/>'};
   const n=node('span','hb-icon');n.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(paths[name]||paths.more)+'</svg>';return n;
 }
 function iconButton(name,label,fn){const b=button('',fn,'hb-icon-button');b.setAttribute('aria-label',label);b.append(icon(name));return b;}
@@ -34,31 +34,15 @@ function card(b,onOpen){
   return btn;
 }
 function grid(host,books,onOpen,display=b=>b){host.replaceChildren();for(const b of books)host.append(card(display(b),()=>onOpen(b)));}
-function renderHome(){
-  const host=$('hbHomeCurrent'),recent=$('hbHomeRecent');if(!host||!recent)return;
-  const ordered=api.recent().filter(b=>Number(b.lastReadAt)>0);
-  host.replaceChildren();recent.replaceChildren();
-  const current=ordered[0];
-  if(!current){host.append(node('p','hb-empty','Chưa có truyện đang đọc.'));recent.append(node('p','hb-empty','Chưa có lịch sử đọc.'));return;}
-  const s=api.summary(current),b=button('',()=>api.open(current.id),'hb-current');
-  const info=node('div','hb-current-meta');
-  info.append(node('strong','hb-current-title',title(current)),node('span','hb-muted',s.author||' '),node('span','hb-current-chapter',current.chapter||'Chưa đọc'));
-  const progress=node('div','hb-progress'),fill=node('span');fill.style.width=(s.percent??0)+'%';progress.append(fill);
-  info.append(progress,node('span','hb-muted',s.total!=null?(s.index+1)+'/'+s.total+' chương · '+(s.percent??0)+'%':' '),node('strong','hb-continue','Tiếp tục →'));
-  b.append(api.cover(current),info);host.append(b);
-  const rest=ordered.slice(1,10);
-  if(rest.length)grid(recent,rest,b=>api.open(b.id));else recent.append(node('p','hb-empty','Chưa có truyện khác.'));
-}
-const S={page:'home',sourceId:'',sourcePlugin:null,cats:[],cat:null,rows:[],next:null,query:'',gen:0,loading:false,detail:null,detailGen:0};
+const S={page:'library',sourceId:'',sourcePlugin:null,cats:[],cat:null,rows:[],next:null,query:'',gen:0,loading:false,detail:null,detailGen:0};
 const nav=$('hbookDock');
-for(const [page,ico,label] of [['home','home','Trang chủ'],['library','library','Thư viện'],['discover','discover','Khám phá'],['settingsHub','settings','Cài đặt']]){
+for(const [page,ico,label] of [['library','library','Thư viện'],['discover','discover','Khám phá'],['settingsHub','settings','Cài đặt']]){
   const b=button('',()=>{if(S.page!==page)api.show(page);},'hb-nav-item');b.dataset.page=page;b.append(icon(ico),node('span','',label));nav.append(b);
 }
 function screenChanged(page){
   S.page=page;
-  nav.classList.toggle('hidden',!['home','library','discover','settingsHub'].includes(page));
+  nav.classList.toggle('hidden',!['library','discover','settingsHub'].includes(page));
   for(const b of nav.children)b.setAttribute('aria-pressed',String(b.dataset.page===page));
-  if(page==='home')renderHome();
   if(page==='library')api.renderLibrary();
   if(page==='discover'){
     const p=E.selected();if((p?.id||'')!==S.sourceId||(p&&p!==S.sourcePlugin)||(!S.cats.length&&!S.loading))loadSource();else renderDiscover();
@@ -298,6 +282,6 @@ function openSharedDictionary(){
 function restoreSharedDictionary(){
   if(movedDict){const el=$('dictionaryScreen');el.classList.remove('hb-global-dictionary');movedDict.parent.insertBefore(el,movedDict.next);movedDict=null;}
 }
-window.HbookShell={screenChanged,renderHome,restoreSharedConfig,restoreSharedDictionary,refreshDiscover:loadSource};
-screenChanged(['home','library','discover','settingsHub','extensionDetail','form','reader'].find(id=>!$(id).classList.contains('hidden'))||'home');
+window.HbookShell={screenChanged,restoreSharedConfig,restoreSharedDictionary,refreshDiscover:loadSource};
+screenChanged(['library','discover','settingsHub','extensionDetail','form','reader'].find(id=>!$(id).classList.contains('hidden'))||'library');
 })();

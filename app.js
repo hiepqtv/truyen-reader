@@ -29,11 +29,11 @@ function hbookBrightnessMessage(action,value){
     if(handler)handler.postMessage({action,value});
   }catch(e){console.warn('Hbook brightness:',e)}
 }
-let lastBrowseScreen='home';
+let lastBrowseScreen='library';
 function show(name){
   if(name!=='library')closeBookInfo(false);
-  if(['home','library','discover','settingsHub','extensionDetail'].includes(name))lastBrowseScreen=name;
-  for(const x of ['home','library','discover','settingsHub','extensionDetail','form','reader'])$(x).classList.toggle('hidden',x!==name);
+  if(['library','discover','settingsHub','extensionDetail'].includes(name))lastBrowseScreen=name;
+  for(const x of ['library','discover','settingsHub','extensionDetail','form','reader'])$(x).classList.toggle('hidden',x!==name);
   if(name!=='reader'){for(const id of ['readerMenu','epubToc','dictionaryScreen'])$(id).classList.add('hidden');window.HbookEpub?.closeCatalog?.();window.HbookEpub?.readerClosed?.();}
   hbookBrightnessMessage('readerVisibility',name==='reader');
   window.HbookShell?.screenChanged(name);
@@ -99,7 +99,7 @@ window.hbookCoverUpdated=id=>{
   if(!book)return;
   save();
   if(!$('library').classList.contains('hidden'))renderBooks();
-  if(!$('home').classList.contains('hidden'))window.HbookShell?.renderHome();
+
 };
 window.hbookApplyWebCoverBase64=encoded=>{
   try{
@@ -117,7 +117,7 @@ window.hbookApplyWebCoverBase64=encoded=>{
     if(changed){
       save();
       if(!$('library').classList.contains('hidden'))renderBooks();
-      if(!$('home').classList.contains('hidden'))window.HbookShell?.renderHome();
+
     }
   }catch(error){console.warn('Hbook cover import:',error)}
 };
@@ -1002,7 +1002,7 @@ window.HbookShellAPI={
     await window.HbookEpub.jump(b,index);
   }
 };
-show('home');
+show('library');
 receiveChapterFromHash();
 window.addEventListener('hashchange',receiveChapterFromHash);
 window.postMessage({type:'TR_READER_READY'},'*');

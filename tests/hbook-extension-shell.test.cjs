@@ -2,14 +2,16 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const read=p=>fs.readFileSync(p,'utf8');
 const app=read('app.js'),html=read('index.html'),css=read('style.css'),shell=read('hbook-shell.js'),ext=read('hbook-extensions.js'),epub=read('epub.js'),native=read('ios/ReaderViewController.swift');
-test('Home default, four navigation tabs and add only in library',()=>{
- assert.match(html,/<section id="home" class="screen hb-main-screen">/);
- assert.match(html,/<section id="library" class="screen hidden">/);
- assert.doesNotMatch(html.slice(html.indexOf('<section id="home"'),html.indexOf('<section id="discover"')),/addBtn|Tiếp tục hành trình/);
+test('Library is the default screen, with exactly three navigation tabs and no Home page',()=>{
+ assert.doesNotMatch(html,/<section id="home"/);
+ assert.match(html,/<section id="library" class="screen">/);
  assert.equal((html.match(/id="addBtn"/g)||[]).length,1);
- assert.match(shell,/\[\['home','home','Trang chủ'\],\['library','library','Thư viện'\],\['discover','discover','Khám phá'\],\['settingsHub','settings','Cài đặt'\]\]/);
+ assert.match(shell,/\[\['library','library','Thư viện'\],\['discover','discover','Khám phá'\],\['settingsHub','settings','Cài đặt'\]\]/);
+ assert.doesNotMatch(shell,/\['home','home'|renderHome\(/);
+ assert.doesNotMatch(app,/\$\('home'\)|show\('home'\)/);
  assert.match(shell,/if\(S\.page!==page\)api\.show\(page\)/);
- assert.match(app,/show\('home'\);\s*receiveChapterFromHash/);
+ assert.match(app,/let lastBrowseScreen='library'/);
+ assert.match(app,/show\('library'\);\s*receiveChapterFromHash/);
 });
 test('Book grid and source chooser follow approved design',()=>{
  assert.match(css,/\.hb-book-card \.cover,[^}]*#books \.cover\{[^}]*aspect-ratio:2\/3/);
@@ -86,22 +88,24 @@ test('Read previews and offline downloads do not add extension books to the shel
  assert.match(app,/recent:\(\)=>sortRecentLibrary\(books\)/);
 });
 
-test('Home dock opens directly, highlights the selected tab and hides while reading',()=>{
+test('Three-tab dock selects Library at launch and hides while reading',()=>{
  const a=shell.indexOf("const nav=$('hbookDock')"),z=shell.indexOf('const overlay=',a);
  assert.ok(a>=0&&z>a);
  const nav={children:[],append(b){this.children.push(b);},classList:{toggle(k,v){nav.hidden=v;}}};
- const S={page:'home',sourceId:'',cats:[],loading:true};
+ const S={page:'library',sourceId:'',cats:[],loading:true};
  const calls=[];
  const api={show:p=>calls.push(p),renderLibrary(){}};
- const ctx={S,api,$:()=>nav,button:(label,fn)=>({onclick:fn,dataset:{},append(){},setAttribute(k,v){this[k]=v;}}),node:()=>({}),icon:()=>({}),renderHome(){},renderSettings(){},renderDiscover(){},loadSource(){},E:{selected:()=>null}};
+ const ctx={S,api,$:()=>nav,button:(label,fn)=>({onclick:fn,dataset:{},append(){},setAttribute(k,v){this[k]=v;}}),node:()=>({}),icon:()=>({}),renderSettings(){},renderDiscover(){},loadSource(){},E:{selected:()=>null}};
  const screen=vm.runInNewContext(shell.slice(a,z)+'\nscreenChanged',ctx);
- assert.deepEqual(nav.children.map(b=>b.dataset.page),['home','library','discover','settingsHub']);
- screen('home');assert.equal(nav.children[0]['aria-pressed'],'true');assert.equal(nav.hidden,false);
+ assert.deepEqual(nav.children.map(b=>b.dataset.page),['library','discover','settingsHub']);
+ screen('library');assert.equal(nav.children[0]['aria-pressed'],'true');assert.equal(nav.hidden,false);
  nav.children[0].onclick();assert.equal(calls.length,0);
- nav.children[1].onclick();assert.equal(calls.at(-1),'library');
- screen('library');assert.equal(nav.children[1]['aria-pressed'],'true');assert.equal(nav.children[0]['aria-pressed'],'false');
- nav.children[0].onclick();assert.equal(calls.at(-1),'home');
+ nav.children[1].onclick();assert.equal(calls.at(-1),'discover');
+ screen('discover');assert.equal(nav.children[1]['aria-pressed'],'true');assert.equal(nav.children[0]['aria-pressed'],'false');
+ nav.children[2].onclick();assert.equal(calls.at(-1),'settingsHub');
+ screen('settingsHub');assert.equal(nav.children[2]['aria-pressed'],'true');
+ nav.children[0].onclick();assert.equal(calls.at(-1),'library');
  screen('reader');assert.equal(nav.hidden,true);
  screen('extensionDetail');assert.equal(nav.hidden,true);
- screen('home');assert.equal(nav.hidden,false);
+ screen('library');assert.equal(nav.hidden,false);
 });
