@@ -8,7 +8,7 @@ const native=fs.readFileSync('ios/ReaderViewController.swift','utf8');
 const html=fs.readFileSync('index.html','utf8');
 const workflow=fs.readFileSync('.github/workflows/build-safari-extension.yml','utf8');
 const start=src.indexOf('function aiThinkingLevel('),end=src.indexOf('let aiBook=null',start);
-const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork,aiRestoreLayout,aiSplitLongPart,aiHanRepairPlan,aiApplyHanRepair,aiSelectPromptRules,aiCompactSystem,aiCompactStyle,aiThinkingLevel})');
+const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork,aiRestoreLayout,aiSplitLongPart,aiHanRepairPlan,aiApplyHanRepair,aiSelectPromptRules,aiCompactSystem,aiCompactStyle,aiThinkingLevel,aiDialogueReviewPlan,aiApplyDialogueReview})');
 const data={index:0,chapter:'第1章 从矿星开始',body:'第1章 从矿星开始\n\n秦铮看着曦辉LY2-01机甲。\n\n“开始！”'};
 
 function capacityHarness(){
@@ -2129,4 +2129,28 @@ test('Local dialogue fallback preserves narration, dashes and existing quotes; r
   const merged=f.aiMergeRepair(group,repair.accepted,fixed);
   assert.equal(merged.length,group.entries.length);
   assert.equal(merged[5].text,'Hắn hỏi: “Chuẩn bị xong chưa?” Sau đó mọi người im lặng.');
+});
+
+
+test('Unmarked chat is reviewed in context and only quotation punctuation is added',()=>{
+  const e=[{id:0,title:true,text:'第7章 意外收获'},{id:1,text:'陆明看着聊天信息。'},{id:2,text:'也不要太过消极。'},{id:3,text:'切，说的头头是道。'},{id:4,text:'我会全程录制，后面是长达5秒钟的沉默。'},{id:5,text:'显然，众人都被陈海的话语触动。'},{id:6,text:'“好！”'}];
+  const values=['Chương 7: Thu hoạch bất ngờ','Lục Minh đọc tin nhắn.','Đừng quá bi quan.','Chậc, nói thì hay lắm.','Tôi sẽ ghi hình toàn bộ. Sau đó là năm giây im lặng.','Mọi người đều xúc động trước lời nói của Trần Hải.','“Được!”'];
+  const accepted=e.map((v,i)=>({...v,text:values[i]})),group={entries:e,source:e.map(x=>x.text).join('\n\n')};
+  const plan=f.aiDialogueReviewPlan(group,accepted);
+  assert.ok(plan.ids.includes(2)&&plan.ids.includes(3)&&plan.ids.includes(4));
+  assert.ok(!plan.ids.includes(0)&&!plan.ids.includes(6));
+  const prompt=f.aiPromptFor({dialogueReview:plan},0);
+  assert.match(prompt.system,/CHỈ gồm các mục/);
+  const changed=f.aiApplyDialogueReview(plan,accepted,JSON.stringify({translations:[
+    {id:2,text:'“Đừng quá bi quan.”'},{id:3,text:'“Chậc, nói thì hay lắm.”'},
+    {id:4,text:'“Tôi sẽ ghi hình toàn bộ.”\nSau đó là năm giây im lặng.'}
+  ]}),'STOP');
+  assert.equal(changed.changed,3);assert.equal(changed.rejected,0);
+  assert.equal(changed.items[4].text,'“Tôi sẽ ghi hình toàn bộ.”\nSau đó là năm giây im lặng.');
+  assert.equal(changed.items[5].text,values[5]);assert.equal(accepted[4].text,values[4]);
+  const bad=f.aiApplyDialogueReview(plan,accepted,JSON.stringify({translations:[{id:2,text:'“Đừng buồn.”'},{id:3,text:'“Chậc, nói thì hay lắm.'},{id:4,text:'“Tôi sẽ ghi hình toàn bộ. Sau đó là 5 giây im lặng.”'}]}),'STOP');
+  assert.equal(bad.changed,0);assert.equal(bad.rejected,3);
+  assert.throws(()=>f.aiApplyDialogueReview(plan,accepted,JSON.stringify({translations:[{id:0,text:'“Chương 7”'}]}),'STOP'));
+  assert.equal(f.aiApplyDialogueReview(plan,accepted,'{"translations":[]}','STOP').changed,0);
+  assert.equal(f.aiDialogueReviewPlan({entries:[{id:0,title:true,text:'第1章'},{id:1,text:'他走进房间。'}]},[{id:0,text:'Chương 1'},{id:1,text:'Hắn bước vào phòng.'}]),null);
 });
