@@ -1665,3 +1665,47 @@ test('All reader settings sheets share three tabs, with font import in the selec
   assert.match(css,/#epubAIScreen #epubAICancel\{[^}]*border:1px solid var\(--sheet-border\)/);
   assert.match(css,/\.reader-settings-save\{flex:0 0 auto/);
 });
+
+
+test('V18 comparison sends contiguous source, ignores all saved customization, and preserves settings',()=>{
+  const book={aiPrompt:'CUSTOM_SENTINEL',aiDictionary:'秦铮=DICTIONARY_SENTINEL',aiGlossaryEnabled:true,epubEdits:{0:{body:'PREVIOUS_SENTINEL'}}};
+  const prefs={translationSystem:'SYSTEM_SENTINEL',translationStyle:'STYLE_SENTINEL',glossary:true};
+  const parts=f.aiBuildTranslationParts({...data,index:1});
+  const before=JSON.stringify({book,prefs});
+  const job={book,prefs,parts,index:1,baseline:true};
+  const p=f.aiPromptFor(job,0);
+  assert.equal(p.plainChapter,true);assert.equal(p.prompt,parts[0].source);
+  assert.doesNotMatch(p.system+p.prompt,/CUSTOM_SENTINEL|DICTIONARY_SENTINEL|SYSTEM_SENTINEL|STYLE_SENTINEL|PREVIOUS_SENTINEL|\[P0000\]|\[\[HBC/);
+  assert.match(p.system,/lỗi nhận dạng âm thanh/);
+  assert.equal(JSON.stringify({book,prefs}),before);
+  assert.match(html,/id="epubAIBaseline" type="button"/);
+  assert.match(src,/aiEl\('epubAIBaseline'\)\.onclick=\(\)=>aiManual\(false,true\)/);
+  assert.match(native,/"temperature": baseline \? 0\.2 : 0\.25/);
+});
+
+test('Plain chapter mode accepts complete translations and rejects missing paragraphs, numbers, codes and Han',()=>{
+  const parts=f.aiBuildTranslationParts(data),g=parts[0];
+  const plain='Chương 1: Bắt đầu từ hành tinh mỏ\n\nTần Tranh nhìn cỗ cơ giáp Hi Huy LY2-01.\n\n“Bắt đầu!”';
+  assert.equal(f.aiAssemble(parts,[f.aiDecodeTranslation(plain,g,'STOP','plain-chapter')]).body,'Tần Tranh nhìn cỗ cơ giáp Hi Huy LY2-01.\n\n“Bắt đầu!”');
+  for(const bad of [plain.replace('\n\n“Bắt đầu!”',''),plain+'\n\nThừa',plain.replace('Chương 1:','Chương 2:'),plain.replace('Chương 1: ',''),
+    plain.replace('LY2-01','LY201'),plain.replace('Tần Tranh','秦铮'),plain.replace('“Bắt đầu!”','[P0002] “Bắt đầu!”')]){
+    assert.throws(()=>f.aiDecodeTranslation(bad,g,'STOP','plain-chapter'));
+  }
+  assert.throws(()=>f.aiDecodeTranslation(plain,g,'MAX_TOKENS','plain-chapter'));
+});
+
+test('Baseline retry uses the normal protected paragraph protocol without custom dictionary or overwriting checkpoints',()=>{
+  const book={aiPrompt:'CUSTOM_SENTINEL',aiDictionary:'秦铮=DICTIONARY_SENTINEL',aiGlossaryEnabled:true,epubAIWork:{index:0,signature:'old',results:[]}};
+  const prefs={translationSystem:'Dịch Trung Việt tự nhiên',translationStyle:'',glossary:false};
+  const parts=f.aiBuildTranslationParts(data),job={book,prefs,parts,index:0,baseline:true,baselineMarked:true};
+  const p=f.aiPromptFor(job,0);
+  assert.match(p.prompt,/\[P0000\]/);assert.match(p.prompt,/\[\[HBC/);
+  assert.doesNotMatch(p.system+p.prompt,/CUSTOM_SENTINEL|DICTIONARY_SENTINEL/);
+  const original=book.epubAIWork;
+  const a=src.indexOf('function aiPersistWork('),b=src.indexOf('function aiQueueCapacityRetry(',a);
+  let writes=0;
+  const persist=vm.runInNewContext(src.slice(a,b)+'\naiPersistWork',{window:{hbookAISaveBooks:()=>writes++}});
+  persist(job);assert.equal(book.epubAIWork,original);assert.equal(writes,0);
+  assert.match(src,/j\.baseline&&j\.plainChapter\)\{j\.baselineMarked=true;j\.usedMarkedFallback=true/);
+  assert.match(src,/if\(active&&!j\.baseline\)aiSchedulePrefetch/);
+});

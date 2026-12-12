@@ -83,7 +83,7 @@
   <label class="ai-field">Chế độ dịch <select id="epubAITransport"><option value="stream">Streaming</option><option value="full">Non-streaming</option></select></label>
   <label class="dictionary-switch"><input id="epubAIAuto" type="checkbox" checked> Tự dịch chương</label>
   <label class="dictionary-switch"><input id="epubAIPrefetch" type="checkbox" checked> Dịch trước 1 chương</label>
-  <div class="controls"><button id="epubAIRun" type="button">Dịch lại chương</button><button id="epubAICancel" type="button" disabled>Hủy dịch</button></div>
+  <div class="controls"><button id="epubAIRun" type="button">Dịch lại chương</button><button id="epubAIBaseline" type="button" title="Dịch liền mạch, không dùng prompt tùy chỉnh và từ điển riêng; chỉ lưu khi kiểm tra hợp lệ">Dịch mặc định</button><button id="epubAICancel" type="button" disabled>Hủy dịch</button></div>
   <p id="epubAIStatus" role="status" aria-live="polite">Sẵn sàng.</p><p id="epubAIMetrics" class="hint"></p>
   <details><summary>API Key</summary>
   <label class="ai-field">Khóa đang dùng <select id="epubAIKeyList"><option value="">Chưa có khóa</option></select></label>

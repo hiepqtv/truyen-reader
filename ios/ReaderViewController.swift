@@ -1295,7 +1295,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 useFull = true
             }
             let fast = sample || (packet["fastTranslation"] as? Bool ?? true)
-            var generation: [String: Any] = ["temperature": 0.25, "maxOutputTokens": sample ? 2048 : 16384]
+            let baseline = !sample && packet["baseline"] as? Bool == true
+            var generation: [String: Any] = ["temperature": baseline ? 0.2 : 0.25, "maxOutputTokens": sample ? 2048 : 16384]
             if !sample && packet["structured"] as? Bool == true {
                 generation["responseMimeType"] = "application/json"
                 generation["responseJsonSchema"] = ["type": "object", "properties": [
@@ -1303,7 +1304,13 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                         "properties": ["id": ["type": "integer"], "text": ["type": "string"]],
                         "required": ["id", "text"]]]], "required": ["translations"]]
             }
-            if fast {
+            if baseline {
+                // Compare with the v18 defaults: LOW for Gemini 3+, provider
+                // defaults for older models. Keep the normal quota/safety path.
+                if model.range(of: "^gemini-[3-9]", options: .regularExpression) != nil {
+                    generation["thinkingConfig"] = ["thinkingLevel": "LOW"]
+                }
+            } else if fast {
                 let minimalModels = ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-3.1-flash-lite"]
                 let lowModels = ["gemini-3.7-flash", "gemini-3.8-flash", "gemini-3.1-pro-preview", "gemini-3-pro-preview"]
                 if minimalModels.contains(model) {
