@@ -1151,6 +1151,14 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private func handleGeminiEditor(_ packet: [String: Any]) {
         guard let action = packet["action"] as? String else { return }
         switch action {
+        case "copyFailureReport":
+            // Explicit local UI tap: write only the bounded diagnostic report.
+            // This does not read the clipboard, credentials or any remote data.
+            let requestID = packet["requestId"] as? String ?? ""
+            guard !requestID.isEmpty, requestID.count < 100,
+                  let text = packet["text"] as? String, !text.isEmpty, text.utf16.count <= 30000 else { return }
+            UIPasteboard.general.string = text
+            geminiRespond(["action": "copiedFailureReport", "requestId": requestID, "ok": true])
         case "pasteText":
             // Only the local translation settings page can request this, on a user tap.
             // iOS can require explicit permission to paste from another app.

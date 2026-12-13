@@ -8,7 +8,7 @@ const native=fs.readFileSync('ios/ReaderViewController.swift','utf8');
 const html=fs.readFileSync('index.html','utf8');
 const workflow=fs.readFileSync('.github/workflows/build-safari-extension.yml','utf8');
 const start=src.indexOf('function aiThinkingLevel('),end=src.indexOf('let aiBook=null',start);
-const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork,aiRestoreLayout,aiSplitLongPart,aiHanRepairPlan,aiApplyHanRepair,aiSelectPromptRules,aiCompactSystem,aiCompactStyle,aiThinkingLevel,aiDialogueReviewPlan,aiApplyDialogueReview})');
+const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork,aiRestoreLayout,aiSplitLongPart,aiHanRepairPlan,aiApplyHanRepair,aiSelectPromptRules,aiCompactSystem,aiCompactStyle,aiThinkingLevel,aiDialogueReviewPlan,aiApplyDialogueReview,aiFailureReport})');
 const data={index:0,chapter:'第1章 从矿星开始',body:'第1章 从矿星开始\n\n秦铮看着曦辉LY2-01机甲。\n\n“开始！”'};
 
 function capacityHarness(){
@@ -20,10 +20,10 @@ function capacityHarness(){
     aiEl:id=>elements[id] ||= {},aiPost:p=>{posts.push(p);return true;},
     aiStatus:()=>{},aiBanner:()=>{},aiQuotaMessage:()=>'',aiFlushConfig:()=>{},clearInterval:()=>{},
     aiActive:()=>book,aiVisible:()=>true,aiAutoEnabled:()=>prefs.auto,aiPrefs:()=>prefs,
-    aiGlossaryEnabled:()=>true,aiThinkingLevel:f.aiThinkingLevel,aiHanRepairPlan:f.aiHanRepairPlan,aiPromptFor:()=>({system:'same system',prompt:'same remaining part'})};
+    aiGlossaryEnabled:()=>true,aiThinkingLevel:f.aiThinkingLevel,aiHanRepairPlan:f.aiHanRepairPlan,aiFailureReport:f.aiFailureReport,aiPromptFor:()=>({system:'same system',prompt:'same remaining part'})};
   const begin=src.indexOf('function aiSetBusy('),end=src.indexOf('function aiStart(',begin);
   const receive=src.slice(src.indexOf('function aiReceive('),src.indexOf('async function aiOpen('));
-  const h=vm.runInNewContext('let aiJob=null,aiTicker=1,aiPending=null,aiPrefetchEpoch=0,aiBlock="",aiQuotaBlockedUntil=0;\n'+src.slice(begin,end)+receive+'\n({set:j=>aiJob=j,job:()=>aiJob,send:aiSendPart,aiQueueCapacityRetry,aiResumeCapacityRetry,aiProgress,aiCancel,aiHandleVisibility,aiReceive})',context);
+  const h=vm.runInNewContext('let aiJob=null,aiTicker=1,aiPending=null,aiPrefetchEpoch=0,aiBlock="",aiQuotaBlockedUntil=0;\n'+src.slice(begin,end)+receive+'\n({set:j=>aiJob=j,job:()=>aiJob,send:aiSendPart,aiQueueCapacityRetry,aiResumeCapacityRetry,aiProgress,aiCancel,aiHandleVisibility,aiReceive,aiRenderFailure,aiCopyFailure})',context);
   h.set(job);
   return {h,clock,posts,book,job,prefs,context,elements,receive:d=>h.aiReceive(Buffer.from(JSON.stringify(d)).toString('base64'))};
 }
@@ -2254,4 +2254,60 @@ test('Partial fragment progress survives restart without resetting the paragraph
   assert.equal(b.h.job(),null);assert.equal(b.posts.length,1);
   assert.equal(result.find(e=>e.id===13).text,'Lâm Ân nhìn miêu nhân, người mèo đã trở về.');
   for(const e of result.filter(e=>e.id!==13))assert.equal(e.text,output[e.id].text);
+});
+
+test('A stopped repair exposes the failed source and draft locally without resending accepted paragraphs',()=>{
+  const {group,output}=hanCheckpointFixture();
+  const checked=f.aiInspectTranslation(JSON.stringify({translations:output}),group,'STOP',true,true);
+  const a=capacityHarness();installHanFixture(a,group,f.aiPlanRepair(group,checked));a.h.send();
+  a.receive({action:'translated',requestId:a.posts[0].requestId,finishReason:'STOP',text:'invalid fragment JSON',apiCalls:1});
+  a.receive({action:'translated',requestId:a.posts[1].requestId,finishReason:'STOP',text:output[13].text,apiCalls:1});
+  a.receive({action:'translated',requestId:a.posts[2].requestId,finishReason:'STOP',text:output[13].text,apiCalls:1});
+  assert.equal(a.h.job(),null);
+  const saved=JSON.parse(JSON.stringify(a.book.epubAIWork));
+  assert.equal(saved.partial.sources.length,1);assert.equal(saved.partial.sources[0].text,group.entries[13].text);
+  const before=JSON.stringify({book:a.book,job:a.job,prefs:a.prefs}),calls=a.posts.length;
+  a.h.aiRenderFailure(a.book,1);
+  assert.equal(a.posts.length,calls);assert.equal(a.elements.epubAIFailureBox.hidden,false);
+  const text=a.elements.epubAIFailureText.value;
+  assert.match(text,/Đoạn 13/);assert.match(text,/猫 U\+732B/);assert.match(text,/人 U\+4EBA/);
+  assert.match(text,/林恩看着门外的猫人/);assert.match(text,/Lâm Ân nhìn 猫人 ngoài cửa/);
+  assert.doesNotMatch(text,/Đoạn dịch 12|其他段落12|same system|same remaining part/);
+  assert.equal(JSON.stringify({book:a.book,job:a.job,prefs:a.prefs}),before);
+  a.h.aiCopyFailure();
+  assert.equal(a.posts.length,calls+1);assert.equal(a.posts.at(-1).action,'copyFailureReport');
+  assert.equal(a.posts.at(-1).text,text);
+  const requestId=a.posts.at(-1).requestId;
+  a.receive({action:'copiedFailureReport',requestId:'old',ok:true});
+  assert.equal(a.elements.epubAIFailureFeedback.textContent,'');
+  a.receive({action:'copiedFailureReport',requestId,ok:true});
+  assert.match(a.elements.epubAIFailureFeedback.textContent,/Đã sao chép/);
+  delete a.book.epubAIWork;a.h.aiRenderFailure(a.book,1);
+  assert.equal(a.elements.epubAIFailureBox.hidden,true);assert.equal(a.elements.epubAIFailureText.value,'');
+  a.h.aiCopyFailure();assert.equal(a.posts.length,calls+1);
+});
+
+test('Build335 checkpoints can show their saved Han draft without source retrieval or another API call',()=>{
+  const work={index:1,partial:{accepted:[{id:1,text:'ACCEPTED_PRIVATE'}],invalid:[{id:13,reason:'Đoạn 13 còn chữ Hán.',han:'猫人'}],drafts:[{id:13,text:'Hắn nhìn 猫人.'}]},trace:[{kind:'Sửa cụm chữ Hán',note:'Chưa đạt.'}],system:'PRIVATE_PROMPT',apiKey:'PRIVATE_KEY'};
+  const original=JSON.stringify(work),text=f.aiFailureReport(work,1);
+  assert.match(text,/Hắn nhìn 猫人/);assert.match(text,/Checkpoint cũ chưa kèm nguồn/);
+  assert.match(text,/Lượt cuối: Sửa cụm chữ Hán/);
+  assert.doesNotMatch(text,/ACCEPTED_PRIVATE|PRIVATE_PROMPT|PRIVATE_KEY/);
+  assert.equal(f.aiFailureReport(work,2),'');assert.equal(JSON.stringify(work),original);
+  assert.match(f.aiFailureReport(work,1,[{id:13,text:'原文猫人'}]),/原文猫人/);
+  const a=capacityHarness(),{group}=hanCheckpointFixture();
+  a.book.epubAIWork=work;a.book.epubChapters=[{}, {id:'cached',title:group.entries[0].text}];
+  a.book.fanqieOriginals={cached:group.source};
+  Object.assign(a.context,{aiBuildTranslationParts:f.aiBuildTranslationParts,fanqiePlainText:x=>x});
+  a.h.aiRenderFailure(a.book,1);
+  assert.equal(a.posts.length,0);assert.match(a.elements.epubAIFailureText.value,/林恩看着门外的猫人/);
+  assert.match(html,/epubAIFailureText[^>]*readonly/);
+  assert.match(native,/case "copyFailureReport":[\s\S]*?text\.utf16\.count <= 30000[\s\S]*?UIPasteboard\.general\.string = text/);
+});
+
+test('Local failure reports bound size and reject ambiguous drafts, with Han Unicode outside the BMP',()=>{
+  const work={index:0,partial:{invalid:Array.from({length:30},(_,id)=>({id,reason:'còn chữ Hán',han:'𠀀'})),drafts:[{id:0,text:'Hắn nhìn 𠀀.'},{id:1,text:'ambiguous A'},{id:1,text:'ambiguous B'}],sources:[{id:0,text:'𠀀'.repeat(40000)}]}};
+  const report=f.aiFailureReport(work,0);
+  assert.ok(report.length<=30000);assert.match(report,/U\+20000/);
+  assert.doesNotMatch(report,/ambiguous A|ambiguous B|Đoạn 8 ·/);
 });

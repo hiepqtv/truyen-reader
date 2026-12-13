@@ -90,6 +90,7 @@
   <label class="dictionary-switch"><input id="epubAIPrefetch" type="checkbox" checked> Dịch trước 1 chương</label>
   <div class="controls"><button id="epubAIRun" type="button">Dịch lại chương</button><button id="epubAICancel" type="button" disabled>Hủy dịch</button></div>
   <p id="epubAIStatus" role="status" aria-live="polite">Sẵn sàng.</p><p id="epubAIMetrics" class="hint"></p><details id="epubAITraceBox" hidden><summary>Chi tiết token từng lượt</summary><pre id="epubAITrace"></pre></details>
+  <details id="epubAIFailureBox" hidden><summary>Xem đoạn chưa dịch xong</summary><p class="hint">Dữ liệu đã lưu trên máy; xem không gọi Gemini.</p><textarea id="epubAIFailureText" rows="10" readonly aria-label="Chi tiết đoạn dịch lỗi" spellcheck="false"></textarea><button id="epubAICopyFailure" type="button">Sao chép đoạn lỗi</button><p id="epubAIFailureFeedback" class="hint" role="status"></p></details>
   <details><summary>API Key</summary>
   <label class="ai-field">Khóa đang dùng <select id="epubAIKeyList"><option value="">Chưa có khóa</option></select></label>
   <p id="epubAIKeyInfo" class="hint hidden" role="status"></p>

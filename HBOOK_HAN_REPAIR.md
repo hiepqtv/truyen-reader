@@ -42,3 +42,31 @@ Validation uses simulated provider replies, not a paid live Gemini request:
 The user's actual ID13 text is not yet available, so the specific Chinese phrase
 in the screenshot has not been tested against live Gemini. The reproduced state
 and recovery paths use the same 78-valid/one-failed shape.
+
+## Build335 follow-up: expose the actual failure before another repair change
+
+The user still reports ID13 failing on Build335, now at25 cumulative provider
+calls /59114 tokens. The previous regression fix is insufficient for that text;
+this update does not claim to resolve the unknown phrase or relax validation.
+
+The local translation panel now offers “Xem đoạn chưa dịch xong” and an explicit
+“Sao chép đoạn lỗi” action. It reads existing pending work, reports the failed
+ID, Han spans and Unicode code points, failed draft, and locally available
+source. New checkpoints retain bounded failed source paragraphs separately from
+accepted output. Build335 checkpoints can show their existing failed drafts
+immediately; cached online originals supply source without a network request.
+Older checkpoints without that content explicitly report it unavailable.
+
+The report excludes accepted paragraphs, prompts and credential metadata. Its
+size is capped at30000 UTF-16 units and at8 failed IDs. Native clipboard writing
+occurs only on the explicit copy action. Viewing or copying makes no Gemini or
+chapter-fetch request. The API usage trace remains separate and now reopens from
+the incomplete checkpoint rather than incorrectly displaying only a saved edit.
+The validation error also names the Han span instead of hiding it behind a
+generic message. Chapter storage, model, prompts and retry bounds are unchanged.
+
+Local validation:162 tests,161 pass, one local Swift check skipped. New tests
+cover zero-API diagnostics/copy for the78-valid/one-failed case, Build335
+checkpoint compatibility, privacy of unrelated saved content, duplicate drafts,
+size bounds, supplementary Han Unicode and copy-response correlation. No paid
+Gemini test or actual-user ID13 validation has been performed.

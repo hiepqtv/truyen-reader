@@ -818,6 +818,10 @@ body.white #readerText{--chapter-accent:#18364d;--chapter-subtitle:#526975;--cha
 #epubAIScreen #epubAITraceBox{margin:4px 0 10px;padding:10px 12px;border:1px solid var(--sheet-border);border-radius:8px;color:var(--sheet-muted);font-size:13px}
 #epubAIScreen #epubAITraceBox summary{cursor:pointer;color:var(--sheet-text);font-size:14px}
 #epubAIScreen #epubAITrace{margin:10px 0 0;font-family:inherit;font-size:12px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+#epubAIScreen #epubAIFailureBox[hidden]{display:none!important}
+#epubAIScreen #epubAIFailureBox{margin:4px 0 10px;padding:10px 12px;border:1px solid var(--sheet-border);border-radius:8px}
+#epubAIScreen #epubAIFailureBox summary{cursor:pointer;color:var(--sheet-text);font-size:14px}
+#epubAIScreen #epubAIFailureText{box-sizing:border-box;width:100%;margin:8px 0;font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
 
 /* Hbook main shell. All covers and caption baselines share fixed geometry. */
 .hb-main-screen,#library{background:#0b0b0d;color:#eee;padding-bottom:calc(env(safe-area-inset-bottom) + 99px);overscroll-behavior:contain}
