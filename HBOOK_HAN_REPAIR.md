@@ -70,3 +70,44 @@ cover zero-API diagnostics/copy for the78-valid/one-failed case, Build335
 checkpoint compatibility, privacy of unrelated saved content, duplicate drafts,
 size bounds, supplementary Han Unicode and copy-response correlation. No paid
 Gemini test or actual-user ID13 validation has been performed.
+
+## Actual chapter11 evidence and source-echo recovery
+
+The Build336 report supplies the actual ID13 from 第11章 走出教堂安全区！
+of 人在诡异，靠第四天灾登顶至高. Its failed draft exactly copies the
+original: a quoted remark about the Wall Street elite followed by the player
+nickname【路过的纯爱战神】and narration. This is an untranslated paragraph,
+not a short Han span embedded in otherwise valid Vietnamese. The fragment
+planner correctly rejects it for lacking a Vietnamese scaffold. The remaining
+plain paragraph retry previously used the same protocol again, without progress.
+The report does not establish why the provider copied the source.
+
+A separate recovery now recognizes a failed draft equal to its source after
+NFC/whitespace normalization and protected-code restoration. It is limited to
+one non-title paragraph,1800 UTF-16 units, at least4 Han characters and at most8
+coherent units. Balanced dialogue utterances and narrative sentences become
+temporary JSON IDs in one request; Chinese commas do not split units, nor does
+punctuation inside a bracketed nickname. Whole-paragraph source context keeps
+meaning available. Translation style, story instructions and relevant existing
+dictionary entries remain in the repair request. The target-language instruction
+is explicit in Vietnamese and Chinese, including translation of Chinese account
+names inside【】. No particular novel phrase or translated name is hardcoded in
+production code, and no stored user prompt or dictionary is rewritten.
+
+The resulting units must pass the existing paragraph validator before merging
+under original ID13; the assembled paragraph is validated again. Missing,
+foreign, duplicate, reordered IDs, changed/missing codes and remaining Han are
+rejected. The78 accepted paragraphs are retained. This route runs once per part
+in a processing pass, on a fresh failure or a compatible saved checkpoint.
+Malformed/Chinese/token-limited recovery uses the remaining existing paragraph
+fallback budget and cannot restart the same sentence recovery in that pass.
+Saved model, reasoning choice and transport preference remain unchanged; the
+bounded recovery uses Non-streaming without forcing the native fragment/Low mode.
+
+Tests now include the exact user-supplied paragraph, fresh and resumed paths,
+unchanged neighbors/settings, one-request success with simulated Vietnamese
+output, duplicate replies, failure bounds, code integrity and nickname boundaries.
+Local full suite:166 tests,165 pass, one local Swift check skipped. These tests
+verify app control flow and validation; no paid/live Gemini request has been made,
+so the selected model's translation quality and source-copy behavior still need
+device confirmation.

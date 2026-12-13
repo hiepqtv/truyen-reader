@@ -8,7 +8,7 @@ const native=fs.readFileSync('ios/ReaderViewController.swift','utf8');
 const html=fs.readFileSync('index.html','utf8');
 const workflow=fs.readFileSync('.github/workflows/build-safari-extension.yml','utf8');
 const start=src.indexOf('function aiThinkingLevel('),end=src.indexOf('let aiBook=null',start);
-const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork,aiRestoreLayout,aiSplitLongPart,aiHanRepairPlan,aiApplyHanRepair,aiSelectPromptRules,aiCompactSystem,aiCompactStyle,aiThinkingLevel,aiDialogueReviewPlan,aiApplyDialogueReview,aiFailureReport})');
+const f=vm.runInNewContext(src.slice(start,end)+'\n({aiIsChinese,aiBookTerms,aiLocalBookTerms,aiBuildTranslationParts,aiDecodeTranslation,aiAssemble,aiTranslationInstructions,aiFingerprint,aiPromptFor,aiInspectTranslation,aiPlanRepair,aiMergeRepair,aiProtectCodes,aiRestoreCodes,aiCheckCodes,aiRestoreWork,aiRestoreLayout,aiSplitLongPart,aiHanRepairPlan,aiApplyHanRepair,aiEchoRepairPlan,aiApplyEchoRepair,aiSelectPromptRules,aiCompactSystem,aiCompactStyle,aiThinkingLevel,aiDialogueReviewPlan,aiApplyDialogueReview,aiFailureReport})');
 const data={index:0,chapter:'第1章 从矿星开始',body:'第1章 从矿星开始\n\n秦铮看着曦辉LY2-01机甲。\n\n“开始！”'};
 
 function capacityHarness(){
@@ -20,7 +20,7 @@ function capacityHarness(){
     aiEl:id=>elements[id] ||= {},aiPost:p=>{posts.push(p);return true;},
     aiStatus:()=>{},aiBanner:()=>{},aiQuotaMessage:()=>'',aiFlushConfig:()=>{},clearInterval:()=>{},
     aiActive:()=>book,aiVisible:()=>true,aiAutoEnabled:()=>prefs.auto,aiPrefs:()=>prefs,
-    aiGlossaryEnabled:()=>true,aiThinkingLevel:f.aiThinkingLevel,aiHanRepairPlan:f.aiHanRepairPlan,aiFailureReport:f.aiFailureReport,aiPromptFor:()=>({system:'same system',prompt:'same remaining part'})};
+    aiGlossaryEnabled:()=>true,aiThinkingLevel:f.aiThinkingLevel,aiHanRepairPlan:f.aiHanRepairPlan,aiEchoRepairPlan:f.aiEchoRepairPlan,aiApplyEchoRepair:f.aiApplyEchoRepair,aiFailureReport:f.aiFailureReport,aiPromptFor:()=>({system:'same system',prompt:'same remaining part'})};
   const begin=src.indexOf('function aiSetBusy('),end=src.indexOf('function aiStart(',begin);
   const receive=src.slice(src.indexOf('function aiReceive('),src.indexOf('async function aiOpen('));
   const h=vm.runInNewContext('let aiJob=null,aiTicker=1,aiPending=null,aiPrefetchEpoch=0,aiBlock="",aiQuotaBlockedUntil=0;\n'+src.slice(begin,end)+receive+'\n({set:j=>aiJob=j,job:()=>aiJob,send:aiSendPart,aiQueueCapacityRetry,aiResumeCapacityRetry,aiProgress,aiCancel,aiHandleVisibility,aiReceive,aiRenderFailure,aiCopyFailure})',context);
@@ -2310,4 +2310,98 @@ test('Local failure reports bound size and reject ambiguous drafts, with Han Uni
   const report=f.aiFailureReport(work,0);
   assert.ok(report.length<=30000);assert.match(report,/U\+20000/);
   assert.doesNotMatch(report,/ambiguous A|ambiguous B|Đoạn 8 ·/);
+});
+
+const actualChapter11Source='“哟，咱们的华尔街精英终于补完课上线了？”【路过的纯爱战神】吹了个口哨，停下脚步转头看去。';
+const actualChapter11Translation=[
+  '“Ồ, tinh anh Phố Wall của chúng ta cuối cùng cũng học bù xong để vào game rồi à?”',
+  '【Chiến Thần Thuần Ái Đi Ngang Qua】 huýt sáo, dừng bước rồi ngoảnh đầu nhìn lại.'
+];
+function echoCheckpointFixture(){
+  const {group,output}=hanCheckpointFixture();
+  group.entries[0].text='第11章 走出教堂安全区！';output[0].text='Chương 11: Rời khỏi vùng an toàn của nhà thờ!';
+  group.entries[13].text=actualChapter11Source;output[13].text=actualChapter11Source;
+  group.source=group.entries.map(e=>e.text).join('\n\n');
+  const checked=f.aiInspectTranslation(JSON.stringify({translations:output}),group,'STOP',true,true);
+  return {group,output,plan:f.aiPlanRepair(group,checked)};
+}
+
+test('Actual chapter11 source echo resumes through a short sentence JSON request and merges ID13 with 78 accepted paragraphs',()=>{
+  const {group,output,plan}=echoCheckpointFixture();
+  assert.equal(f.aiHanRepairPlan(group,{invalid:plan.invalid,drafts:[...plan.accepted,...plan.drafts]}),null);
+  const work={index:1,signature:'same',results:[null],partial:{partNo:0,accepted:plan.accepted,invalid:plan.invalid,drafts:plan.drafts}};
+  const restored=f.aiRestoreWork([group],JSON.parse(JSON.stringify(work)),1,'same');
+  const a=capacityHarness();installHanFixture(a,group,restored.repair);
+  a.book.aiDictionary='华尔街=Phố Wall\n路过的纯爱战神=Chiến Thần Thuần Ái Đi Ngang Qua\n其他=UNRELATED_TERM';
+  a.book.aiPrompt='Giữ biệt danh nhất quán.\n\n@KHI 不匹配\nUNRELATED_RULE\n@HET';
+  a.job.prefs.translationStyle='Khẩu ngữ tự nhiên, giữ đúng người nói.';
+  a.job.prefs.translationSystem='SAVED_SYSTEM_SENTINEL';
+  const before=JSON.stringify({prefs:a.job.prefs,prompt:a.book.aiPrompt,dict:a.book.aiDictionary});
+  let result;a.context.aiComplete=()=>{result=a.job.results[0];a.h.set(null);};
+  a.h.send();
+  assert.equal(a.posts.length,1);const request=a.posts[0],payload=JSON.parse(request.prompt);
+  assert.equal(request.structured,true);assert.equal(request.fragment,false);assert.equal(request.transport,'full');
+  assert.equal(request.model,'gemini-3.5-flash-lite');assert.equal(request.thinkingLevel,'default');
+  assert.equal(payload.context,actualChapter11Source);assert.equal(payload.segments.length,2);
+  assert.equal(payload.segments[0].source,'“哟，咱们的华尔街精英终于补完课上线了？”');
+  assert.equal(payload.segments[1].source,'【路过的纯爱战神】吹了个口哨，停下脚步转头看去。');
+  assert.match(request.system,/华尔街 = Phố Wall/);assert.match(request.system,/Giữ biệt danh nhất quán/);
+  assert.match(request.system,/Khẩu ngữ tự nhiên/);assert.match(request.system,/越南语/);
+  assert.doesNotMatch(request.system,/UNRELATED_TERM|UNRELATED_RULE/);
+  assert.doesNotMatch(request.prompt,/Đoạn dịch 12|其他段落12/);
+  const response={action:'translated',requestId:request.requestId,finishReason:'STOP',apiCalls:1,tokens:100,text:JSON.stringify({translations:actualChapter11Translation.map((text,id)=>({id,text}))})};
+  a.receive(response);
+  assert.equal(a.h.job(),null);assert.equal(a.posts.length,1);assert.equal(result.length,79);
+  assert.equal(result[13].text,actualChapter11Translation.join(' '));
+  for(const e of result.filter(e=>e.id!==13))assert.equal(e.text,output[e.id].text);
+  assert.equal(JSON.stringify({prefs:a.job.prefs,prompt:a.book.aiPrompt,dict:a.book.aiDictionary}),before);
+  a.receive(response);assert.equal(a.posts.length,1);assert.equal(a.job.metrics.calls,1);
+});
+
+test('Source echo recovery does not loop when JSON is malformed, still Chinese, or exceeds token limit',()=>{
+  for(const kind of ['malformed','chinese','MAX_TOKENS']){
+    const {group,plan}=echoCheckpointFixture(),a=capacityHarness();installHanFixture(a,group,plan);a.h.send();
+    const first={action:'translated',requestId:a.posts[0].requestId,finishReason:'STOP',apiCalls:1,tokens:30};
+    if(kind==='MAX_TOKENS')Object.assign(first,{error:'Too long',finishReason:'MAX_TOKENS'});
+    else first.text=kind==='malformed'?'bad JSON':JSON.stringify({translations:a.job.echoRepair.segments.map(e=>({id:e.id,text:e.text}))});
+    a.receive(first);
+    assert.equal(a.posts.length,2);assert.equal(a.job.echoRepair,null);assert.equal(a.job.echoRepairAttempted,true);
+    assert.match(a.job.requestKind,/Dịch bổ sung/);
+    a.receive({action:'translated',requestId:a.posts[1].requestId,finishReason:'STOP',apiCalls:1,tokens:30,text:actualChapter11Source});
+    assert.equal(a.h.job(),null);assert.equal(a.posts.length,2);
+    assert.equal(a.book.epubAIWork.partial.accepted.length,78);assert.equal(a.book.epubEdits,undefined);
+  }
+});
+
+test('A fresh chapter echo is repaired automatically without requiring a manual restart',()=>{
+  const {group,output}=echoCheckpointFixture(),a=capacityHarness();installHanFixture(a,group,null);
+  Object.assign(a.job,{repairResumed:false,repairAttempts:0,markedQuality:true,qualityJSON:true,plainChapter:false});
+  let result;a.context.aiComplete=()=>{result=a.job.results[0];a.h.set(null);};
+  a.receive({action:'translated',requestId:a.job.requestId,finishReason:'STOP',apiCalls:1,tokens:100,text:JSON.stringify({translations:output})});
+  assert.equal(a.posts.length,1);assert.ok(a.job.echoRepair);assert.equal(a.job.repair.accepted.length,78);
+  a.receive({action:'translated',requestId:a.posts[0].requestId,finishReason:'STOP',apiCalls:1,tokens:20,text:JSON.stringify({translations:actualChapter11Translation.map((text,id)=>({id,text}))})});
+  assert.equal(a.h.job(),null);assert.equal(result.length,79);assert.equal(a.posts.length,1);
+  assert.equal(a.job.metrics.calls,2);assert.equal(result[13].text,actualChapter11Translation.join(' '));
+});
+
+test('Sentence recovery preserves codes and rejects missing, reordered or foreign unit IDs and source echoes',()=>{
+  const source='“看AB-12，开始！”他转头看去。';
+  const group={entries:[{id:13,text:source,title:false}],source};
+  const checked={invalid:[{id:13,reason:'còn chữ Hán'}],drafts:[{id:13,text:source}]};
+  const plan=f.aiEchoRepairPlan(group,checked);assert.equal(plan.segments.length,2);
+  const valid=[{id:0,text:'“Nhìn [[HBC0_0|AB-12]], bắt đầu!”'},{id:1,text:'Hắn ngoảnh đầu nhìn lại.'}];
+  const good=f.aiApplyEchoRepair(plan,JSON.stringify({translations:valid}),'STOP');
+  assert.equal(good.id,13);assert.match(good.text,/AB-12/);assert.doesNotMatch(good.text,/HBC|\p{Script=Han}/u);
+  for(const translations of [valid.slice(0,1),valid.slice().reverse(),[...valid,{id:2,text:'Thêm'}],[valid[0],valid[0]],plan.segments.map(e=>({id:e.id,text:e.text}))]){
+    assert.throws(()=>f.aiApplyEchoRepair(plan,JSON.stringify({translations}),'STOP'));
+  }
+  assert.throws(()=>f.aiApplyEchoRepair(plan,JSON.stringify({translations:[{id:0,text:'“Bắt đầu!”'},valid[1]]}),'STOP'),/mã hiệu/);
+  assert.equal(f.aiEchoRepairPlan(group,{...checked,drafts:[...checked.drafts,...checked.drafts]}),null);
+  assert.equal(f.aiEchoRepairPlan(group,{...checked,drafts:[{id:13,text:'Hắn nhìn AB-12.'}]}),null);
+  assert.ok(f.aiEchoRepairPlan(group,{...checked,drafts:[{id:13,text:f.aiProtectCodes(group.entries[0]).text}]}));
+  assert.equal(f.aiEchoRepairPlan(group,{...checked,drafts:[{id:13,text:source.replace('AB-12','[[HBC99_0|AB-12]]')}]}),null);
+  assert.equal(f.aiEchoRepairPlan({entries:[{...group.entries[0],title:true}],source},checked),null);
+  const nickname='“来啦？”【真的！？路过玩家】停下脚步。';
+  const n=f.aiEchoRepairPlan({entries:[{id:13,text:nickname}],source:nickname},{invalid:checked.invalid,drafts:[{id:13,text:nickname}]});
+  assert.equal(n.segments.length,2);assert.equal(n.segments[1].text,'【真的！？路过玩家】停下脚步。');
 });
