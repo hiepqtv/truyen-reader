@@ -20,10 +20,10 @@ function capacityHarness(){
     aiEl:id=>elements[id] ||= {},aiPost:p=>{posts.push(p);return true;},
     aiStatus:()=>{},aiBanner:()=>{},aiQuotaMessage:()=>'',aiFlushConfig:()=>{},clearInterval:()=>{},
     aiActive:()=>book,aiVisible:()=>true,aiAutoEnabled:()=>prefs.auto,aiPrefs:()=>prefs,
-    aiGlossaryEnabled:()=>true,aiThinkingLevel:f.aiThinkingLevel,aiPromptFor:()=>({system:'same system',prompt:'same remaining part'})};
+    aiGlossaryEnabled:()=>true,aiThinkingLevel:f.aiThinkingLevel,aiHanRepairPlan:f.aiHanRepairPlan,aiPromptFor:()=>({system:'same system',prompt:'same remaining part'})};
   const begin=src.indexOf('function aiSetBusy('),end=src.indexOf('function aiStart(',begin);
   const receive=src.slice(src.indexOf('function aiReceive('),src.indexOf('async function aiOpen('));
-  const h=vm.runInNewContext('let aiJob=null,aiTicker=1,aiPending=null,aiPrefetchEpoch=0,aiBlock="",aiQuotaBlockedUntil=0;\n'+src.slice(begin,end)+receive+'\n({set:j=>aiJob=j,job:()=>aiJob,aiQueueCapacityRetry,aiResumeCapacityRetry,aiProgress,aiCancel,aiHandleVisibility,aiReceive})',context);
+  const h=vm.runInNewContext('let aiJob=null,aiTicker=1,aiPending=null,aiPrefetchEpoch=0,aiBlock="",aiQuotaBlockedUntil=0;\n'+src.slice(begin,end)+receive+'\n({set:j=>aiJob=j,job:()=>aiJob,send:aiSendPart,aiQueueCapacityRetry,aiResumeCapacityRetry,aiProgress,aiCancel,aiHandleVisibility,aiReceive})',context);
   h.set(job);
   return {h,clock,posts,book,job,prefs,context,elements,receive:d=>h.aiReceive(Buffer.from(JSON.stringify(d)).toString('base64'))};
 }
@@ -2153,4 +2153,105 @@ test('Unmarked chat is reviewed in context and only quotation punctuation is add
   assert.throws(()=>f.aiApplyDialogueReview(plan,accepted,JSON.stringify({translations:[{id:0,text:'“Chương 7”'}]}),'STOP'));
   assert.equal(f.aiApplyDialogueReview(plan,accepted,'{"translations":[]}','STOP').changed,0);
   assert.equal(f.aiDialogueReviewPlan({entries:[{id:0,title:true,text:'第1章'},{id:1,text:'他走进房间。'}]},[{id:0,text:'Chương 1'},{id:1,text:'Hắn bước vào phòng.'}]),null);
+});
+
+function hanCheckpointFixture(){
+  const entries=Array.from({length:79},(_,id)=>({id,title:id===0,text:id===0?'第5章 试验':id===13?'林恩看着门外的猫人。':'其他段落'+id+'。'}));
+  const group={entries,source:entries.map(e=>e.text).join('\n\n')};
+  const output=entries.map(e=>({id:e.id,text:e.id===0?'Chương 5: Thử nghiệm':e.id===13?'Lâm Ân nhìn 猫人 ngoài cửa.':'Đoạn dịch '+e.id+'.'}));
+  const checked=f.aiInspectTranslation(JSON.stringify({translations:output}),group,'STOP',true);
+  return {group,output,plan:f.aiPlanRepair(group,checked)};
+}
+
+test('A resumed Han-only failure switches to one fragment request and preserves 78 accepted paragraphs',()=>{
+  const {group,output,plan}=hanCheckpointFixture(),{h,job,context,receive,posts,book}=capacityHarness();
+  Object.assign(job,{index:1,prose:true,parts:[group],partNo:0,results:[null],repair:plan,repairResumed:true,repairAttempts:1,plainRepair:true,prefetch:false});
+  Object.assign(job.prefs,{translationTransport:'full',translationSpeed:'default'});
+  book.aiDictionary='林恩=Lâm Ân\n猫人=miêu nhân';
+  Object.assign(context,{aiInspectTranslation:f.aiInspectTranslation,aiPlanRepair:f.aiPlanRepair,aiMergeRepair:f.aiMergeRepair,aiHanRepairPlan:f.aiHanRepairPlan,aiApplyHanRepair:f.aiApplyHanRepair,aiPromptFor:(j,n)=>f.aiPromptFor(j,n)});
+  let completed;context.aiComplete=()=>{completed=job.results[0];h.set(null);};
+  receive({action:'translated',requestId:job.requestId,finishReason:'STOP',text:output[13].text,apiCalls:1,tokens:300});
+  assert.equal(posts.length,1);assert.equal(posts[0].fragment,true);assert.equal(posts[0].transport,'full');
+  assert.equal(JSON.parse(posts[0].prompt)[0].source,'猫人');
+  assert.equal(book.epubAIWork.partial.accepted.length,78);
+  assert.equal(book.epubAIWork.partial.drafts.length,1);assert.equal(book.epubAIWork.partial.drafts[0].id,13);
+  const id=posts[0].requestId;
+  receive({action:'translated',requestId:id,finishReason:'STOP',text:'{"translations":[{"id":0,"text":"miêu nhân"}]}',apiCalls:1,tokens:100});
+  assert.equal(h.job(),null);assert.equal(posts.length,1);assert.equal(completed.length,79);
+  assert.equal(completed.find(e=>e.id===13).text,'Lâm Ân nhìn miêu nhân ngoài cửa.');
+  for(const e of completed.filter(e=>e.id!==13))assert.equal(e.text,output[e.id].text);
+  // A duplicated native reply after completion never sends or counts a request.
+  receive({action:'translated',requestId:id,finishReason:'STOP',text:'{"translations":[]}',apiCalls:1,tokens:100});
+  assert.equal(job.metrics.calls,2);assert.equal(posts.length,1);
+});
+
+function installHanFixture(harness,group,repair){
+  const {h,job,context,book}=harness;
+  Object.assign(job,{index:1,prose:true,parts:[group],partNo:0,results:[null],repair,repairResumed:true,repairAttempts:1,plainRepair:false,prefetch:false});
+  Object.assign(job.prefs,{translationTransport:'full',translationSpeed:'default'});
+  book.aiDictionary='林恩=Lâm Ân\n猫人=miêu nhân';
+  Object.assign(context,{aiInspectTranslation:f.aiInspectTranslation,aiPlanRepair:f.aiPlanRepair,aiMergeRepair:f.aiMergeRepair,aiHanRepairPlan:f.aiHanRepairPlan,aiApplyHanRepair:f.aiApplyHanRepair,aiPromptFor:(j,n)=>f.aiPromptFor(j,n)});
+  return h;
+}
+
+test('A serialized checkpoint retains only failed drafts and resumes with a small contextual fragment request',()=>{
+  const {group,output}=hanCheckpointFixture();
+  const checked=f.aiInspectTranslation(JSON.stringify({translations:output}),group,'STOP',true,true);
+  const plan=f.aiPlanRepair(group,checked);
+  assert.equal(plan.drafts.length,1);assert.equal(plan.drafts[0].id,13);
+  const checkpoint=JSON.parse(JSON.stringify({index:1,signature:'same',results:[null],partial:{partNo:0,accepted:plan.accepted,invalid:plan.invalid,drafts:plan.drafts}}));
+  const restored=f.aiRestoreWork([group],checkpoint,1,'same');
+  assert.equal(restored.repair.accepted.length,78);assert.equal(restored.repair.drafts.length,1);
+  const a=capacityHarness();installHanFixture(a,group,restored.repair);a.h.send();
+  assert.equal(a.posts.length,1);assert.equal(a.posts[0].fragment,true);
+  const request=JSON.parse(a.posts[0].prompt);
+  assert.equal(request.length,1);assert.equal(request[0].source,'猫人');
+  assert.equal(request[0].originalContext,group.entries[13].text);
+  assert.match(a.posts[0].system,/猫人 = miêu nhân/);
+  assert.doesNotMatch(a.posts[0].prompt,/其他段落|Chương 5/);
+  assert.equal(a.book.epubEdits,undefined);
+  // Checkpoint corruption cannot turn duplicate/foreign draft IDs into results.
+  checkpoint.partial.drafts.push({...plan.drafts[0]},{id:999,text:'Chữ lạ 猫人.'});
+  const corrupt=f.aiRestoreWork([group],checkpoint,1,'same');
+  assert.equal(corrupt.repair.accepted.length,78);assert.equal(corrupt.repair.drafts,undefined);
+});
+
+test('Invalid fragment output or a token limit allows bounded paragraph fallback and never discards accepted text',()=>{
+  for(const fail of ['malformed','MAX_TOKENS']){
+    const {group,output}=hanCheckpointFixture();
+    const plan=f.aiPlanRepair(group,f.aiInspectTranslation(JSON.stringify({translations:output}),group,'STOP',true,true));
+    const a=capacityHarness();installHanFixture(a,group,plan);a.h.send();
+    const id=a.posts[0].requestId;
+    a.receive({action:'translated',requestId:id,finishReason:fail==='MAX_TOKENS'?'MAX_TOKENS':'STOP',...(fail==='MAX_TOKENS'?{error:'Token limit'}:{}),text:'broken',apiCalls:1});
+    assert.equal(a.posts.length,2);assert.equal(a.posts[1].fragment,false);
+    a.receive({action:'translated',requestId:a.posts[1].requestId,finishReason:'STOP',text:output[13].text,apiCalls:1});
+    assert.equal(a.posts.length,3);assert.equal(a.posts[2].fragment,false);
+    a.receive({action:'translated',requestId:a.posts[2].requestId,finishReason:'STOP',text:output[13].text,apiCalls:1});
+    assert.equal(a.h.job(),null);assert.equal(a.posts.length,3);
+    assert.equal(a.posts.filter(p=>p.fragment).length,1);
+    assert.equal(a.book.epubAIWork.partial.accepted.length,78);
+    assert.equal(a.book.epubAIWork.partial.drafts[0].text,output[13].text);
+    assert.equal(a.book.epubEdits,undefined);
+  }
+});
+
+test('Partial fragment progress survives restart without resetting the paragraph retry budget',()=>{
+  const {group,output}=hanCheckpointFixture();
+  group.entries[13].text='林恩看着猫人，猫人回来了。';
+  group.source=group.entries.map(e=>e.text).join('\n\n');
+  output[13].text='Lâm Ân nhìn 猫人, 猫人 đã trở về.';
+  const plan=f.aiPlanRepair(group,f.aiInspectTranslation(JSON.stringify({translations:output}),group,'STOP',true,true));
+  const a=capacityHarness();installHanFixture(a,group,plan);a.job.repairAttempts=2;a.h.send();
+  a.receive({action:'translated',requestId:a.posts[0].requestId,finishReason:'STOP',text:'{"translations":[{"id":0,"text":"miêu nhân"}]}',apiCalls:1});
+  assert.equal(a.job.repairAttempts,2);assert.equal(a.posts.length,2);assert.equal(a.posts[1].fragment,false);
+  const partial=a.book.epubAIWork.partial;
+  assert.equal(partial.drafts[0].text,'Lâm Ân nhìn miêu nhân, 猫人 đã trở về.');
+  const restored=f.aiRestoreWork([group],JSON.parse(JSON.stringify(a.book.epubAIWork)),1,a.job.signature);
+  const b=capacityHarness();installHanFixture(b,group,restored.repair);b.h.send();
+  assert.equal(b.posts[0].fragment,true);assert.equal(JSON.parse(b.posts[0].prompt).length,1);
+  let result;b.context.aiComplete=()=>{result=b.job.results[0];b.h.set(null);};
+  b.receive({action:'translated',requestId:b.posts[0].requestId,finishReason:'STOP',text:'{"translations":[{"id":0,"text":"người mèo"}]}',apiCalls:1});
+  assert.equal(b.h.job(),null);assert.equal(b.posts.length,1);
+  assert.equal(result.find(e=>e.id===13).text,'Lâm Ân nhìn miêu nhân, người mèo đã trở về.');
+  for(const e of result.filter(e=>e.id!==13))assert.equal(e.text,output[e.id].text);
 });
