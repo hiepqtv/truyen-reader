@@ -265,8 +265,6 @@ function downloadSheet(d){
 }
 function renderSettings(){
   const host=$('hbSettingsBody'),s=api.settings();host.replaceChildren();
-  heading(host,'Nguồn sách');
-  const opds=node('div','hb-panel');opds.append(button('Danh mục OPDS',()=>window.HbookOPDS?.open(),'hb-setting-button'));host.append(opds);
   heading(host,'Giao diện đọc');
   const p=node('div','hb-panel');
   const row=(label,control)=>{const n=node('label','hb-setting-row');n.append(node('span','',label),control);p.append(n);};

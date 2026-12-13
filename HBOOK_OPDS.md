@@ -1,6 +1,7 @@
 # OPDS catalogs in Hbook
 
-Open **Cài đặt → Nguồn sách → Danh mục OPDS**, or **Thêm sách → Danh mục OPDS**.
+Open **Thư viện → ＋ Thêm sách → Danh mục OPDS**.
+OPDS is a third book source beside EPUB files and story links, not a Settings item.
 Add a catalog name and its complete HTTPS URL, then choose **Lưu và đồng bộ**.
 The URL is stored on-device in a separate native-backed catalog store; private
 feed URLs and query keys are not compiled into the app or committed here.

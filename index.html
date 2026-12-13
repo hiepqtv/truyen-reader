@@ -42,7 +42,6 @@
   <section class="add-section" aria-labelledby="epubAddTitle">
     <h2 id="epubAddTitle">Nhập sách EPUB</h2>
     <button id="epubChooseFiles" class="epub-choose-button" type="button">Chọn tệp EPUB</button>
-    <button id="opdsOpen" class="epub-choose-button" type="button">Danh mục OPDS</button>
     <div id="epubSelectedFiles" class="epub-selected-files hidden" aria-live="polite"></div>
     <div id="epubImportProgress" class="epub-import-progress hidden" role="status" aria-live="polite"></div>
     <button id="epubImportConfirm" class="epub-import-confirm hidden" type="button" disabled>Nhập vào thư viện</button>
@@ -53,6 +52,12 @@
     <h2 id="linkAddTitle">Thêm truyện từ liên kết</h2><p class="hint">Dán link truyện chữ tiếng Trung (Fanqie, ixdzs hoặc website khác). Hbook thử nhận diện mục lục công khai.</p>
     <input id="urlInput" type="url" inputmode="url" autocomplete="off" placeholder="https://…">
     <button id="saveBtn" class="epub-import-confirm" type="button">Thêm truyện từ liên kết</button>
+  </section>
+  <div class="add-section-separator"><span>HOẶC</span></div>
+  <section class="add-section" aria-labelledby="opdsAddTitle">
+    <h2 id="opdsAddTitle">Danh mục OPDS</h2>
+    <p class="hint">Thêm nguồn sách, tải EPUB và đồng bộ truyện mới.</p>
+    <button id="opdsOpen" class="epub-choose-button" type="button">Mở danh mục OPDS</button>
   </section>
   <input id="titleInput" type="hidden"><input id="coverInput" type="hidden">
   <input id="chapterInput" type="hidden"><textarea id="bodyInput" hidden></textarea>
