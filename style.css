@@ -823,6 +823,27 @@ body.white #readerText{--chapter-accent:#18364d;--chapter-subtitle:#526975;--cha
 #epubAIScreen #epubAIFailureBox summary{cursor:pointer;color:var(--sheet-text);font-size:14px}
 #epubAIScreen #epubAIFailureText{box-sizing:border-box;width:100%;margin:8px 0;font-size:14px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
 
+/* OPDS occupies its own sheet and never changes reader appearance settings. */
+body.hb-opds-open{overflow:hidden}
+.hb-opds-screen{position:fixed;inset:0;z-index:12000;overflow:auto;background:#151515;color:#eee;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);box-sizing:border-box}
+.hb-opds-head{position:sticky;top:0;display:flex;align-items:center;gap:12px;justify-content:space-between;padding:12px 18px;background:#151515;z-index:1;border-bottom:1px solid #333}
+.hb-opds-head h1{font-size:20px;margin:0;overflow-wrap:anywhere}
+.hb-opds-head .hb-secondary,.hb-opds-row .hb-secondary{width:auto;flex:0 0 auto;margin:0;padding:10px 14px;min-height:40px}
+.hb-opds-head h1{flex:1;min-width:0}
+.hb-opds-body{max-width:720px;margin:auto;padding:20px 18px 50px;display:grid;gap:14px}
+.hb-opds-card{padding:18px;border:1px solid #454545;border-radius:18px;background:#222;display:grid;gap:12px;min-width:0}
+.hb-opds-card h2{font-size:18px;margin:0;overflow-wrap:anywhere}
+.hb-opds-card p{margin:0;line-height:1.5;overflow-wrap:anywhere}
+.hb-opds-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.hb-opds-name{font-size:19px;font-weight:700;text-align:left;border:0;background:transparent;color:#eee;padding:0;overflow-wrap:anywhere}
+.hb-opds-url{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hb-opds-status{font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.hb-opds-books{display:grid;gap:14px}
+.hb-opds-new{font-size:12px;font-weight:600;color:#e1c58a}
+.hb-opds-screen input[type=checkbox]{appearance:none;-webkit-appearance:none;position:relative;flex:0 0 46px;width:46px;height:28px;margin:0;border:1px solid #666;border-radius:20px;background:#444}
+.hb-opds-screen input[type=checkbox]:before{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#eee;transition:transform .15s}
+.hb-opds-screen input[type=checkbox]:checked{background:#b99a5c}
+.hb-opds-screen input[type=checkbox]:checked:before{transform:translateX(18px)}
 /* Hbook main shell. All covers and caption baselines share fixed geometry. */
 .hb-main-screen,#library{background:#0b0b0d;color:#eee;padding-bottom:calc(env(safe-area-inset-bottom) + 99px);overscroll-behavior:contain}
 .hb-main-head{display:flex;align-items:center;justify-content:space-between;gap:9px;padding:19px 18px 16px}

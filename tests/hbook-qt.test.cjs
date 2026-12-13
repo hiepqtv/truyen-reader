@@ -22,7 +22,7 @@ test('QT uses raw rows for extension operations and only projects display metada
  assert.match(shell,/E\.run\(p,cat\.script,\[cat\.input,String\(next/);
  assert.match(shell,/qtText\(b\.description\)/);
  assert.match(shell,/api\.settings\(\)\.qtDiscover!==false/);
- assert.match(html,/hbook-qt\.js" defer><\/script><script src="hbook-title-ai\.js" defer><\/script><script src="hbook-covers\.js" defer><\/script><script src="hbook-shell\.js/);
+ assert.match(html,/hbook-qt\.js" defer><\/script><script src="hbook-title-ai\.js" defer><\/script><script src="hbook-covers\.js" defer><\/script><script src="hbook-opds\.js" defer><\/script><script src="hbook-shell\.js/);
  assert.match(workflow,/cp build\/qt\/hbook-qt-data\.js build\/qt\/QT-UNICODE-LICENSE\.txt/);
  assert.doesNotMatch(code,/fetch\(|gemini|nativeRequest|webkit\.messageHandlers/i);
 });

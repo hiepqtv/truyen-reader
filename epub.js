@@ -202,17 +202,21 @@ async function importFile(file,openAfter=true){
 // Files selected with UIDocumentPicker are copied to the same native EPUB
 // directory first. Read their bytes through the existing native bridge,
 // then parse the book and add it without uploading those bytes again.
-async function importNative(id,name){
+async function importNative(id,name,origin=null){
   if(!/^[A-Za-z0-9_-]{1,96}$/.test(id))throw Error('Mã sách không hợp lệ.');
   const bytes=await restoreFile(id);
   const parsed=await parse(bytes);
   const book={id,type:'epub',aiGlossaryEnabled:true,title:parsed.title||name.replace(/\.epub$/i,''),author:parsed.author,
     chapter:'',body:'',position:0,epubIndex:0,epubChapters:parsed.chapters};
+  if(origin&&typeof origin.catalogId==='string'&&origin.catalogId.length<=100&&typeof origin.entryId==='string'&&origin.entryId.length<=1000&&typeof origin.url==='string'&&origin.url.length<=4096){
+    book.opds={catalogId:origin.catalogId,entryId:origin.entryId,url:origin.url};
+  }
   book.coverData=await thumbnailCover(parsed.zip,parsed.coverPath);
   const first=await readableChapter(parsed.zip,book,0,1);
   book.epubIndex=first.index;book.chapter=first.chapter;book.body=first.body;
   zips.set(id,parsed.zip);
   window.hbookAddEpub(book,false);
+  return book;
 }
 function selectNative(){
   const target=bridge();

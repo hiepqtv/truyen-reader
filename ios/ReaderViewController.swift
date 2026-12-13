@@ -31,6 +31,58 @@ private final class HbookPublicPageDelegate: NSObject, URLSessionTaskDelegate {
     }
 }
 
+// OPDS feeds and EPUB acquisitions commonly redirect (Apps Script/Drive).
+// Follow only bounded HTTPS redirects, without cookies or stored credentials;
+// cap incoming bytes during transfer, not after allocating an entire response.
+private final class HbookOPDSTransfer: NSObject, URLSessionDataDelegate {
+    static func publicURL(_ value: String) -> URL? {
+        guard value.count <= 4096, let url = URL(string: value), url.scheme == "https",
+              let host = url.host?.lowercased(), url.user == nil, url.password == nil, url.port == nil,
+              url.fragment == nil,
+              host.range(of: "^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z][a-z0-9-]*$", options: .regularExpression) != nil,
+              host.range(of: "\\.(localhost|local|lan|home|internal|onion)$", options: .regularExpression) == nil else { return nil }
+        return url
+    }
+    let limit: Int
+    var completion: ((Data, HTTPURLResponse?, String?) -> Void)?
+    private var bytes = Data()
+    private var response: HTTPURLResponse?
+    private var problem: String?
+    private var redirects = 0
+    init(limit: Int) { self.limit = limit }
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        redirects += 1
+        guard redirects <= 5, let link = request.url?.absoluteString, Self.publicURL(link) != nil else {
+            problem = "Chuyển hướng OPDS không hợp lệ hoặc quá nhiều bước."
+            completionHandler(nil); return
+        }
+        var next = request
+        next.setValue(nil, forHTTPHeaderField: "Cookie")
+        next.setValue(nil, forHTTPHeaderField: "Authorization")
+        completionHandler(next)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        self.response = response as? HTTPURLResponse
+        guard response.expectedContentLength <= Int64(limit) else {
+            problem = "Tệp OPDS/EPUB vượt giới hạn cho phép."
+            completionHandler(.cancel); return
+        }
+        completionHandler(.allow)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard bytes.count + data.count <= limit else {
+            problem = "Tệp OPDS/EPUB vượt giới hạn cho phép."
+            dataTask.cancel(); return
+        }
+        bytes.append(data)
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let callback = completion; completion = nil
+        callback?(bytes, response, problem ?? (error == nil ? nil : "Không kết nối được nguồn OPDS. Hãy thử lại."))
+        session.finishTasksAndInvalidate()
+    }
+}
+
 final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UIDocumentPickerDelegate {
     // The paginated reader is designed for portrait. Keep all reader screens
     // in the same orientation even when the device is turned sideways.
@@ -73,7 +125,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         "truyen-reader-settings-v1",
         "truyen-reader-global-dictionary-v1",
         "reader-bookerly-default-v1",
-        "hbook-extensions-v1"
+        "hbook-extensions-v1",
+        "hbook-opds-v1"
     ]
     private var snapshotFolder: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
@@ -383,6 +436,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         readerScripts.add(self, name: "hbookGemini")
         readerScripts.add(self, name: "hbookFanqie")
         readerScripts.add(self, name: "hbookExtension")
+        readerScripts.add(self, name: "hbookOpds")
         readerScripts.add(discoveryCovers, name: "hbookCovers")
 #if HBOOK_TITLE_AI
         readerScripts.add(titleAI, name: "hbookTitleAI")
@@ -2006,9 +2060,72 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         }.resume()
     }
 
+    private var opdsSessions: [String: URLSession] = [:]
+    private func opdsReply(_ payload: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        let token = data.base64EncodedString()
+        DispatchQueue.main.async { [weak self] in
+            self?.reader?.evaluateJavaScript("window.HbookOPDS?.receive('\(token)')", completionHandler: nil)
+        }
+    }
+    private func handleOPDS(_ packet: [String: Any]) {
+        guard let action = packet["action"] as? String,
+              let id = packet["requestId"] as? String, !id.isEmpty, id.count < 120 else { return }
+        if action == "cancel" { opdsSessions.removeValue(forKey: id)?.invalidateAndCancel(); return }
+        func fail(_ message: String) { opdsReply(["requestId": id, "error": message]) }
+        guard ["feed", "download"].contains(action),
+              let link = packet["url"] as? String, let url = HbookOPDSTransfer.publicURL(link) else {
+            fail("Đường dẫn OPDS phải là HTTPS hợp lệ."); return
+        }
+        guard opdsSessions.count < 4, opdsSessions[id] == nil else { fail("Đang có nhiều lượt tải OPDS. Hãy chờ lượt hiện tại."); return }
+        let downloading = action == "download"
+        let transfer = HbookOPDSTransfer(limit: downloading ? 24 * 1024 * 1024 : 5_000_000)
+        transfer.completion = { [weak self] data, http, error in
+            DispatchQueue.main.async {
+                guard let self = self, self.opdsSessions.removeValue(forKey: id) != nil else { return }
+                if let error = error { self.opdsReply(["requestId": id, "error": error]); return }
+                guard let http = http, http.statusCode == 200 else {
+                    self.opdsReply(["requestId": id, "error": "Nguồn OPDS trả HTTP \(http?.statusCode ?? 0)."]); return
+                }
+                if downloading {
+                    guard data.count >= 100, data.starts(with: [0x50, 0x4b, 0x03, 0x04]), let folder = self.epubFolder else {
+                        self.opdsReply(["requestId": id, "error": "Nguồn chưa trả tệp EPUB. Kiểm tra quyền chia sẻ công khai; liên kết có thể đang trả trang đăng nhập hoặc xác nhận tải."]); return
+                    }
+                    let fileID = "opds-" + UUID().uuidString.lowercased()
+                    do {
+                        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                        guard let path = self.epubPath(fileID) else { throw CocoaError(.fileWriteInvalidFileName) }
+                        try data.write(to: path, options: .atomic)
+                        self.opdsReply(["requestId": id, "fileId": fileID, "size": data.count])
+                    } catch { self.opdsReply(["requestId": id, "error": "Không đủ bộ nhớ hoặc không ghi được EPUB trên máy."]) }
+                } else {
+                    self.opdsReply(["requestId": id, "status": http.statusCode,
+                                    "url": http.url?.absoluteString ?? link, "data": data.base64EncodedString()])
+                }
+            }
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 40
+        configuration.timeoutIntervalForResource = downloading ? 150 : 55
+        let session = URLSession(configuration: configuration, delegate: transfer, delegateQueue: nil)
+        opdsSessions[id] = session
+        var request = URLRequest(url: url)
+        request.setValue(downloading ? "application/epub+zip, application/octet-stream" : "application/atom+xml, application/opds+json, application/xml, text/xml", forHTTPHeaderField: "Accept")
+        session.dataTask(with: request).resume()
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         // Sandboxed extension frames cannot invoke any of the reader bridges.
         if message.webView === reader && !message.frameInfo.isMainFrame { return }
+        if message.name == "hbookOpds" {
+            guard message.webView === reader, message.frameInfo.isMainFrame,
+                  let payload = message.body as? [String: Any] else { return }
+            handleOPDS(payload); return
+        }
         if message.name == "hbookExtension" {
             guard message.webView === reader, message.frameInfo.isMainFrame,
                   let payload = message.body as? [String: Any] else { return }

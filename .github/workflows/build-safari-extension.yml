@@ -34,6 +34,7 @@ jobs:
           node --test tests/hbook-multisource.test.cjs tests/hbook-footer-cleanup.test.cjs
           node --check epub.js
           node --check hbook-shell.js
+          node --check hbook-opds.js
           node --check hbook-qt.js
           node --check hbook-title-ai.js
           node --check hbook-covers.js
@@ -134,7 +135,7 @@ jobs:
           build/epub-deps/node_modules/.bin/esbuild build/epub-deps/worker.mjs --bundle --format=iife --platform=browser --target=safari17 --outfile=build/extension-runtime/worker.js
           node -e "const fs=require('fs');fs.writeFileSync('build/extension-runtime/hbook-extension-worker-bundle.js','window.HbookExtensionWorkerSource='+JSON.stringify(fs.readFileSync('build/extension-runtime/worker.js','utf8'))+';')"
           node --check build/extension-runtime/hbook-extension-worker-bundle.js
-          node --test tests/hbook-extension-runtime.test.cjs tests/hbook-discovery-media.test.cjs
+          node --test tests/hbook-extension-runtime.test.cjs tests/hbook-discovery-media.test.cjs tests/hbook-opds.test.cjs
           test -s build/epub-deps/node_modules/jszip/dist/jszip.min.js
           node --check build/epub-deps/node_modules/jszip/dist/jszip.min.js
       - name: Prepare offline QT discovery dictionary
@@ -153,7 +154,7 @@ jobs:
           test -n "$APP"
           mkdir -p "$APP/VibookWeb"
           cp index.html app.js style.css manifest.webmanifest icon.png icon-512.png "$APP/VibookWeb/"
-          cp epub.js hbook-extensions.js hbook-shell.js hbook-qt.js hbook-title-ai.js hbook-covers.js QT-DATA-LICENSES.txt "$APP/VibookWeb/"
+          cp epub.js hbook-extensions.js hbook-shell.js hbook-qt.js hbook-title-ai.js hbook-covers.js hbook-opds.js QT-DATA-LICENSES.txt "$APP/VibookWeb/"
           cp ios/qt/ZIPFoundation-LICENSE.txt build/qt-runtime/MNN-LICENSE.txt "$APP/VibookWeb/"
           cp build/qt/hbook-qt-data.js build/qt/QT-UNICODE-LICENSE.txt "$APP/VibookWeb/"
           test -s "$APP/VibookWeb/hbook-qt-data.js"

@@ -44,6 +44,7 @@ function card(b,onOpen){
 }
 function grid(host,books,onOpen,display=b=>b){host.replaceChildren();for(const b of books)host.append(card(display(b),()=>onOpen(b)));}
 const S={page:'library',sourceId:'',sourcePlugin:null,cats:[],cat:null,rows:[],next:null,query:'',gen:0,loading:false,detail:null,detailGen:0};
+if($('opdsOpen'))$('opdsOpen').onclick=()=>window.HbookOPDS?.open();
 const nav=$('hbookDock');
 for(const [page,ico,label] of [['library','library','Thư viện'],['discover','discover','Khám phá'],['settingsHub','settings','Cài đặt']]){
   const b=button('',()=>{if(S.page!==page)api.show(page);},'hb-nav-item');b.dataset.page=page;b.append(icon(ico),node('span','',label));nav.append(b);
@@ -264,6 +265,8 @@ function downloadSheet(d){
 }
 function renderSettings(){
   const host=$('hbSettingsBody'),s=api.settings();host.replaceChildren();
+  heading(host,'Nguồn sách');
+  const opds=node('div','hb-panel');opds.append(button('Danh mục OPDS',()=>window.HbookOPDS?.open(),'hb-setting-button'));host.append(opds);
   heading(host,'Giao diện đọc');
   const p=node('div','hb-panel');
   const row=(label,control)=>{const n=node('label','hb-setting-row');n.append(node('span','',label),control);p.append(n);};
